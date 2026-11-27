@@ -5,3 +5,5 @@
 Created in DeepAI Code.
 
 <!-- note 1: fix typo in readme -->
+
+<!-- note 2: tweak fog density -->
