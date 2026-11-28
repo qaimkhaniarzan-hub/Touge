@@ -11,3 +11,5 @@ Created in DeepAI Code.
 <!-- note 3: adjust camera shake -->
 
 <!-- note 4: minor ui fix -->
+
+<!-- note 5: fix typo -->
