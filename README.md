@@ -17,3 +17,5 @@ Created in DeepAI Code.
 <!-- note 6: tweak handling -->
 
 <!-- note 7: small fix -->
+
+<!-- note 8: adjust tire smoke -->
