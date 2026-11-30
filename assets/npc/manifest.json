@@ -1,0 +1,462 @@
+[
+ {
+  "car": "Compact",
+  "id": "compact",
+  "length": 3.257,
+  "width": 1.607,
+  "height": 1.199,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.573,
+     1.107,
+     0.237
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.573,
+     1.107,
+     0.237
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.573,
+     -0.976,
+     0.237
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.573,
+     -0.976,
+     0.237
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Coupe",
+  "id": "coupe",
+  "length": 2.503,
+  "width": 4.203,
+  "height": 1.162,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -1.352,
+     0.265,
+     0.298
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     1.349,
+     -0.266,
+     0.298
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.95,
+     -0.998,
+     0.298
+    ]
+   },
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.947,
+     0.997,
+     0.298
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Hatchback",
+  "id": "hatchback",
+  "length": 3.956,
+  "width": 1.741,
+  "height": 1.218,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.697,
+     1.223,
+     0.304
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.694,
+     -1.18,
+     0.304
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.694,
+     1.223,
+     0.304
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.697,
+     -1.18,
+     0.304
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Minivan",
+  "id": "minivan",
+  "length": 4.609,
+  "width": 1.868,
+  "height": 1.597,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.709,
+     1.321,
+     0.313
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.709,
+     -1.519,
+     0.313
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.709,
+     1.321,
+     0.313
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.709,
+     -1.519,
+     0.313
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Offroad",
+  "id": "offroad",
+  "length": 3.939,
+  "width": 1.96,
+  "height": 1.378,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.735,
+     1.168,
+     0.358
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.735,
+     -1.153,
+     0.358
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.735,
+     1.168,
+     0.358
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.735,
+     -1.153,
+     0.358
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Pickup",
+  "id": "pickup",
+  "length": 5.18,
+  "width": 2.068,
+  "height": 1.513,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.729,
+     1.478,
+     0.376
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.729,
+     -1.716,
+     0.376
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.729,
+     1.478,
+     0.376
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.729,
+     -1.716,
+     0.376
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Sedan",
+  "id": "sedan",
+  "length": 4.359,
+  "width": 1.942,
+  "height": 1.197,
+  "wheel_radius": 0.001,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.697,
+     1.285,
+     0.307
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.697,
+     -1.337,
+     0.307
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.697,
+     1.285,
+     0.307
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.7,
+     -1.323,
+     0.308
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Sport",
+  "id": "sport",
+  "length": 3.912,
+  "width": 1.768,
+  "height": 0.964,
+  "wheel_radius": 0.01,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.677,
+     1.285,
+     0.317
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.694,
+     -1.167,
+     0.298
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.677,
+     1.285,
+     0.317
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.694,
+     -1.167,
+     0.298
+    ]
+   }
+  ]
+ },
+ {
+  "car": "SUV",
+  "id": "suv",
+  "length": 4.611,
+  "width": 2.068,
+  "height": 1.576,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.729,
+     1.269,
+     0.374
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.729,
+     -1.462,
+     0.374
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.729,
+     1.269,
+     0.374
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.729,
+     -1.462,
+     0.374
+    ]
+   }
+  ]
+ },
+ {
+  "car": "Wagon",
+  "id": "wagon",
+  "length": 4.383,
+  "width": 1.95,
+  "height": 1.236,
+  "wheel_radius": 0.0,
+  "wheels": [
+   {
+    "key": "RL",
+    "bone": "Wheel_RL",
+    "pos": [
+     0.7,
+     1.334,
+     0.308
+    ]
+   },
+   {
+    "key": "RR",
+    "bone": "Wheel_RR",
+    "pos": [
+     -0.7,
+     1.334,
+     0.308
+    ]
+   },
+   {
+    "key": "FL",
+    "bone": "Wheel_FL",
+    "pos": [
+     0.7,
+     -1.3,
+     0.308
+    ]
+   },
+   {
+    "key": "FR",
+    "bone": "Wheel_FR",
+    "pos": [
+     -0.7,
+     -1.3,
+     0.308
+    ]
+   }
+  ]
+ }
+]
