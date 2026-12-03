@@ -6805,8 +6805,8 @@ let bloomPass = null;
 let motionBlurPass = null;
 
 async function setupPostProcessing() {
-  if (!TOUGE_CONFIG.graphics.bloom) return;
-  setLoadStatus("POLISHING THE GOLDEN HOUR");
+  if (!TOUGE_CONFIG.graphics.bloom && !TOUGE_CONFIG.graphics.motionBlur) return;
+  setLoadStatus("SETTLING THE EVENING FOG");
   try {
     const modules = await Promise.all([
       import("three/addons/postprocessing/EffectComposer.js"),
@@ -6832,8 +6832,10 @@ async function setupPostProcessing() {
       rr.toneMapping = toneMapping;
     };
     composer.addPass(scenePass);
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.32, 1.35);
+    if (TOUGE_CONFIG.graphics.bloom) {
+ bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight).multiplyScalar(0.85), 0.12, 0.2, 0.9);
     composer.addPass(bloomPass);
+ }
     const motionShader = {
       uniforms: {
         tDiffuse: { value: null },
@@ -6873,7 +6875,8 @@ async function setupPostProcessing() {
           col.b = mix(col.b, texture2D(tDiffuse, vUv - ca).b, 0.55);
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
           col = mix(col * vec3(0.92, 0.98, 1.09), col * vec3(1.08, 1.0, 0.91), smoothstep(0.06, 0.85, lum));
-          col = mix(vec3(lum), col, 1.06);
+          col = mix(vec3(lum), col, 1.22);
+ col = (col - 0.5) * 1.04 + 0.5;
           col *= 1.0 - 0.24 * smoothstep(0.36, 0.98, r);
           float grain = fract(sin(dot(vUv * vec2(1271.0, 2317.0) + uTime, vec2(12.9898, 78.233))) * 43758.5453);
           col += (grain - 0.5) * 0.012;
@@ -6902,6 +6905,8 @@ function resize() {
   if (composer) {
     composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TOUGE_CONFIG.graphics.maxPixelRatio));
     composer.setSize(w, h);
+ // bloom is a blur; run it at half resolution and let the upscale hide it
+ if (bloomPass) bloomPass.setSize(Math.max(64, Math.floor(w * 0.5)), Math.max(64, Math.floor(h * 0.5)));
   }
   const pr = renderer.getPixelRatio();
   if (smokeFX) smokeFX.material.uniforms.uPixelRatio.value = pr;
@@ -6910,6 +6915,7 @@ function resize() {
 }
 
 function openGarage() {
+  if (player.crashTimer > 0) return;
   game.garageOpen = true;
   heldKeys.clear();
   $("garagePanel").classList.add("open");
@@ -7050,18 +7056,40 @@ function animate(now) {
   updateMessages(dt);
   smokeFX.update(dt);
   sparkFX.update(dt);
-  updateHud();
+  if (raw > 0.0001) game.fps = game.fps ? game.fps * 0.9 + (1 / raw) * 0.1 : 1 / raw;
+ updateHud();
   if (audio) audio.updateEngine(player.speed, player.throttle, player.boosting, player.drifting, controls.handbrake);
   if (atmosphereMat) atmosphereMat.uniforms.uTime.value += dt;
   if (motionBlurPass) {
+ motionBlurPass.enabled = game.started && !game.finished && player.speed > 13.5;
     const speedT = clamp(player.speed / 55, 0, 1);
-    const target = (game.started && !game.finished ? speedT * 0.065 + (player.boosting ? 0.025 : 0) : 0);
+    const target = (game.started && !game.finished && player.speed > 13.5 ? clamp((player.speed - 13.5) / 45, 0, 1) * 0.072 + (player.boosting ? 0.018 : 0) : 0);
     motionBlurPass.uniforms.uStrength.value = damp(motionBlurPass.uniforms.uStrength.value, target, 6, dt);
     motionBlurPass.uniforms.uAberration.value = 0.0012 * speedT + (player.boosting ? 0.0007 : 0);
     motionBlurPass.uniforms.uTime.value += dt;
   }
-  if (composer) composer.render();
-  else renderer.render(scene, camera);
+  game.perfClock = (game.perfClock || 0) + raw;
+ game.perfFrames = (game.perfFrames || 0) + 1;
+ if (game.perfClock > 2.2) {
+  const fpsNow = game.perfFrames / game.perfClock;
+  const cap = TOUGE_CONFIG.graphics.maxPixelRatio;
+  if (game.started && fpsNow < 46 && cap > 0.55) {
+ TOUGE_CONFIG.graphics.maxPixelRatio = Math.max(0.55, cap - 0.1);
+   resize();
+  } else if (game.started && fpsNow > 58 && cap < 1.0) {
+ TOUGE_CONFIG.graphics.maxPixelRatio = Math.min(1.0, cap + 0.05);
+   resize();
+  }
+  game.perfClock = 0;
+  game.perfFrames = 0;
+ }
+ if (composer) {
+ renderer.info.reset();
+ composer.render();
+ } else {
+ renderer.info.reset();
+ renderer.render(scene, camera);
+ }
 }
 
 async function init() {
@@ -7079,7 +7107,7 @@ async function init() {
       await nextFrame();
       await loadCustomCarModel(TOUGE_CONFIG.car.modelUrl, "TOUGE COUPE");
     }
-    await loadNpcTraffic();
+    if (TOUGE_CONFIG.gameplay.trafficEnabled !== false) await loadNpcTraffic();
     setLoadStatus("SETTING THE MOUNTAIN IN MOTION");
     await nextFrame();
     placeVehicleAt(START_INDEX);
@@ -7118,6 +7146,7 @@ window.Touge = {
   cameraState,
   reset: resetToCheckpoint,
   start: startRun,
+  stats: () => ({ fps: game.fps || 0, s: player.frame ? player.frame.distance : 0, speed: player.speed, pos: player.pos.clone(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
   track: null,
   ready: false,
   get composer() { return composer; },
