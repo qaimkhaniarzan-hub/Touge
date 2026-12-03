@@ -80,6 +80,16 @@ button { color: inherit; }
 }
 #crashFlash.hit { animation: crashPulse 0.65s ease-out; }
 @keyframes crashPulse { 0% { opacity: 0.95; } 18% { opacity: 0.72; } 100% { opacity: 0; } }
+#cinemaBars {
+position: fixed; inset: 0; z-index: 5; pointer-events: none;
+--cinema-bar: clamp(24px, 6.2vh, 76px);
+}
+#cinemaBars::before, #cinemaBars::after {
+content: ""; position: absolute; left: 0; right: 0; height: var(--cinema-bar);
+background: #000;
+}
+#cinemaBars::before { top: 0; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06); }
+#cinemaBars::after { bottom: 0; box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.06); }
 #hud {
   position: fixed; inset: 0; z-index: 6; pointer-events: none; opacity: 1;
   transition: opacity 0.7s ease, transform 0.7s ease;
@@ -140,7 +150,7 @@ button { color: inherit; }
 }
 .speed-wrap { display: flex; align-items: flex-end; gap: 10px; }
 .speed-number {
-  font-family: var(--font-display); font-size: clamp(54px, 7vw, 84px); line-height: 0.78;
+  font-family: var(--font-display); font-size: clamp(54px, 7vw, 84px); line-height: 1; padding-bottom: 4px;
   font-weight: 300; letter-spacing: -0.045em; font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 30px rgba(0, 0, 0, 0.34);
 }
@@ -366,6 +376,7 @@ kbd {
 <div id="speedLines"></div>
 <div id="boostWash"></div>
 <div id="crashFlash"></div>
+<div id="cinemaBars" aria-hidden="true"></div>
 
 <div id="hud" class="is-hidden" aria-hidden="true">
   <div class="hud-corner hud-top-left">
@@ -381,7 +392,7 @@ kbd {
       <div class="score-row"><span>TOTAL SCORE</span><strong id="totalScoreHud">0</strong></div>
       <div class="score-row small"><span>BEST RUN</span><strong id="bestScoreHud">0</strong></div>
     </div>
-    <div class="asset-chips"><span class="chip" id="carChip">CAR &middot; PROCEDURAL</span><span class="chip" id="audioChip">AUDIO &middot; SYNTH</span><span class="chip" id="ghostChip">GHOST &middot; NONE</span></div>
+    <div class="asset-chips"><span class="chip" id="carChip">CAR &middot; PROCEDURAL</span><span class="chip" id="cameraChip">CAM &middot; CHASE</span><span class="chip" id="audioChip">AUDIO &middot; SYNTH</span><span class="chip" id="ghostChip">GHOST &middot; NONE</span></div>
   </div>
   <div class="hud-corner hud-bottom-left">
     <div class="speed-wrap"><span class="speed-number" id="speedHud">0</span><div class="speed-unit"><b>KM/H</b><span id="gearHud">GEAR 1</span></div></div>
@@ -411,7 +422,7 @@ kbd {
     <h2>FUJI // TOUGE</h2>
     <p id="loadStatus">WARMING THE ASPHALT</p>
     <div class="load-track"><i></i></div>
-    <small>PROCEDURAL TOUGE ENGINE &middot; THREE.JS</small>
+    <small>CINEMATIC TOUGE ENGINE &middot; THREE.JS</small>
   </div>
 </div>
 
@@ -421,9 +432,9 @@ kbd {
     <div class="start-meta">35.3606&deg; N &nbsp; 138.7274&deg; E<br>SEKIYADO PASS &nbsp; ALT 2,140 M</div>
   </div>
   <div class="start-main">
-    <div class="kicker"><i></i> SEKIYADO PASS / DESCENT 01</div>
+    <div class="kicker"><i></i> SEKIYADO PASS / EVENING DESCENT</div>
     <h1><span>FUJI</span><em>TOUGE</em></h1>
-    <p class="start-sub">A golden-hour drift descent carved into the shoulder of Mount Fuji. Chase the line. Hold the slide. Bank the run.</p>
+    <p class="start-sub">A fog-drowned evening descent on the old Sekiyado pass. Two narrow lanes, no safety net. Hold the slide. Bank the run.</p>
     <button class="primary-btn" id="startBtn">START DESCENT <span class="arrow">&rarr;</span></button>
     <div class="start-assets">
       <button class="quiet-btn" id="startCarBtn">01 &nbsp; LOAD CAR .GLB</button>
@@ -515,13 +526,13 @@ import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
    ============================================================ */
 const TOUGE_CONFIG = {
   car: {
-    modelUrl: "assets/car.glb",   // rigged Touge coupe (Body / BL / BR / FL / FR)
-    targetLength: 4.45,           // normalized bumper-to-bumper length in meters
+    modelUrl: "assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb",   // rigged Touge coupe (Body / BL / BR / FL / FR)
+    targetLength: 4.28,           // normalized bumper-to-bumper length in meters
     forwardAxis: "+Z",            // source model forward axis: +Z, -Z, +X, -X
     autoOrient: true,             // rotate longest horizontal axis onto Z
     yawOffset: 0,                 // radians; add Math.PI to flip a model
     rideHeight: 0.0,              // meters above normalized wheel contact plane
-    wheelRadius: 0.34,            // used for wheel-spin speed
+    wheelRadius: 0.29,            // used for wheel-spin speed
     headlightColor: 0xfff1cf,
     brakeLightColor: 0xff2b16,
   },
@@ -533,16 +544,18 @@ const TOUGE_CONFIG = {
     bpm: 130,
   },
   gameplay: {
-    roadHalfWidth: 6.4,
-    guardrailOffset: 7.0,
-    collisionLimit: 6.05,
+    roadHalfWidth: 2.2,
+    guardrailOffset: 2.95,
+    collisionLimit: 2.0,
+trafficEnabled: false,
     resetFade: true,
     ghost: true,                 // replay your best-scoring run as a translucent ghost
   },
   graphics: {
-    bloom: true,
-    maxPixelRatio: 1.35,
-    shadows: true,
+    bloom: false,
+ motionBlur: true,
+    maxPixelRatio: 0.75,
+    shadows: false,
   },
 };
 window.TOUGE_CONFIG = TOUGE_CONFIG;
@@ -551,10 +564,10 @@ window.TOUGE_CONFIG = TOUGE_CONFIG;
 const CAR_RIG_CONFIG = {
   root: ["carroot", "vehicleroot", "vehicle", "car", "root"],
   chassis: ["chassis", "carbody", "body", "suspension", "bodyshell"],
-  wheelFL: ["wheel_fl", "wheel.front.left", "wheel_front_left", "frontleftwheel", "front_left_wheel", "flwheel", "tyre_fl", "tire_fl", "rim_fl", "fl", "frontleft"],
-  wheelFR: ["wheel_fr", "wheel.front.right", "wheel_front_right", "frontrightwheel", "front_right_wheel", "frwheel", "tyre_fr", "tire_fr", "rim_fr", "fr", "frontright"],
-  wheelRL: ["wheel_rl", "wheel.rear.left", "wheel_rear_left", "rearleftwheel", "rear_left_wheel", "rlwheel", "tyre_rl", "tire_rl", "rim_rl", "bl", "backleft", "rearleft"],
-  wheelRR: ["wheel_rr", "wheel.rear.right", "wheel_rear_right", "rearrightwheel", "rear_right_wheel", "rrwheel", "tyre_rr", "tire_rr", "rim_rr", "br", "backright", "rearright"],
+  wheelFL: ["wheel_fl", "wheel.front.left", "wheel_front_left", "frontleftwheel", "front_left_wheel", "flwheel", "tyre_fl", "tire_fl", "rim_fl", "hub_fl", "hubfl", "sm_hub_l", "smhubl"],
+  wheelFR: ["wheel_fr", "wheel.front.right", "wheel_front_right", "frontrightwheel", "front_right_wheel", "frwheel", "tyre_fr", "tire_fr", "rim_fr", "hub_fr", "hubfr", "sm_hub_r", "smhibr", "smhubr"],
+  wheelRL: ["wheel_rl", "wheel.rear.left", "wheel_rear_left", "rearleftwheel", "rear_left_wheel", "rlwheel", "tyre_rl", "tire_rl", "rim_rl", "hub_rl", "hubrl", "sm_hub_rl", "smhubrl", "bl", "backleft", "rearleft"],
+  wheelRR: ["wheel_rr", "wheel.rear.right", "wheel_rear_right", "rearrightwheel", "rear_right_wheel", "rrwheel", "tyre_rr", "tire_rr", "rim_rr", "hub_rr", "hubrr", "sm_hub_rr", "smhubrr", "br", "backright", "rearright"],
   steerFL: ["steer_fl", "steer.front.left", "steering_fl", "steerfrontleft", "front_left_steer", "fl_steer"],
   steerFR: ["steer_fr", "steer.front.right", "steering_fr", "steerfrontright", "front_right_steer", "fr_steer"],
   exhaust: ["exhaust", "exhaust_l", "exhaust_r", "tailpipe", "flame"],
@@ -684,24 +697,25 @@ try { game.bestScore = Number(localStorage.getItem("fuji-touge-best") || 0) || 0
    ============================================================ */
 const stage = $("stage");
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0xcfc8bb, 0.00015);
+scene.fog = new THREE.FogExp2(0x2f4038, 0.0115);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 12000);
 camera.position.set(-360, 210, 640);
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", alpha: false, stencil: false });
+  renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance", alpha: false, stencil: false });
 } catch (err) {
   $("loadStatus").textContent = "WEBGL COULD NOT START";
   $("loadStatus").classList.add("load-error");
   throw err;
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TOUGE_CONFIG.graphics.maxPixelRatio));
+ renderer.info.autoReset = false;
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.1;
 renderer.shadowMap.enabled = TOUGE_CONFIG.graphics.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.domElement.setAttribute("aria-label", "Fuji Touge 3D game view");
@@ -795,7 +809,7 @@ skyDome.renderOrder = -100;
 scene.add(skyDome);
 
 /* ---------------- Lights ---------------- */
-const sunLight = new THREE.DirectionalLight(0xffd0a0, 2.35);
+const sunLight = new THREE.DirectionalLight(0xffc48f, 1.85);
 sunLight.position.copy(SUN_DIR).multiplyScalar(260);
 sunLight.castShadow = TOUGE_CONFIG.graphics.shadows;
 sunLight.shadow.mapSize.set(2048, 2048);
@@ -810,14 +824,14 @@ sunLight.shadow.normalBias = 0.7;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-const hemiLight = new THREE.HemisphereLight(0xffd4ae, 0x5b5448, 0.82);
+const hemiLight = new THREE.HemisphereLight(0xb4cbb8, 0x1d3818, 0.74);
 scene.add(hemiLight);
 
-const fillLight = new THREE.DirectionalLight(0xffc7a1, 0.26);
+const fillLight = new THREE.DirectionalLight(0x9fb6c4, 0.4);
 fillLight.position.set(220, 180, -260);
 scene.add(fillLight);
 
-const ambientLight = new THREE.AmbientLight(0xe1d9cc, 0.2);
+const ambientLight = new THREE.AmbientLight(0x5f7a58, 0.2);
 scene.add(ambientLight);
 
 /* ---------------- Environment map for paint reflections ---------------- */
@@ -852,7 +866,7 @@ function buildEnvironmentMap() {
   pmrem.compileEquirectangularShader();
   const envRT = pmrem.fromEquirectangular(tex);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.46;
+  scene.environmentIntensity = 0.48;
   tex.dispose();
   pmrem.dispose();
 }
@@ -974,8 +988,16 @@ async function loadSkyHDRI() {
   // panorama-specific UV remap.
   try {
     const loader = new EXRLoader();
-    const tex = await loader.loadAsync("assets/evening_sky.exr");
-    applySkyTexture(tex, new THREE.Color(0.94, 0.91, 0.86), false, false);
+    const tex = await loader.loadAsync("assets/touge/EveningSkyHDRI046B_4K_HDR.exr");
+    applySkyTexture(tex, new THREE.Color(0.93, 0.92, 0.90), false, false);
+ // Drive car paint and wet asphalt reflections from the same supplied HDRI.
+ try {
+ const pmrem = new THREE.PMREMGenerator(renderer);
+ const envRT = pmrem.fromEquirectangular(tex);
+ scene.environment = envRT.texture;
+ scene.environmentIntensity = 0.48;
+ pmrem.dispose();
+ } catch (envErr) { console.warn("HDRI environment unavailable", envErr); }
     // Frame the HDRI sunset ahead-right of the starting descent. Keeping the
     // scene's key light fixed preserves readable car paint while the sunset
     // gives the opening vista its actual evening colour.
@@ -1210,9 +1232,13 @@ function createRidgeRing(radius, baseHeight, amplitude, phase, palette, snowTint
    04. PROCEDURAL MOUNTAIN PASS - ROAD & MARKINGS
    ============================================================ */
 const ROAD_HALF = TOUGE_CONFIG.gameplay.roadHalfWidth;
-const SHOULDER_WIDTH = 1.35;
+const SHOULDER_WIDTH = 0.72;
 const RAIL_OFFSET = TOUGE_CONFIG.gameplay.guardrailOffset;
 const COLLISION_LIMIT = TOUGE_CONFIG.gameplay.collisionLimit;
+// A true two-lane country pass: one metalled lane each side of a double yellow.
+const LANE_WIDTH = (ROAD_HALF * 2) / 2;
+const LANE_OFFSETS = [-0.5, 0.5].map((lane) => lane * LANE_WIDTH);
+const PLAYER_LANE = LANE_OFFSETS[0];
 const TRACK_SAMPLE_COUNT = 2300;
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -1225,6 +1251,8 @@ const UP = new THREE.Vector3(0, 1, 0);
    ============================================================ */
 let RAPIER = null;
 let physicsWorld = null;
+let physicsGroundBody = null;
+let physicsGroundS = -Infinity;
 let carSim = null;
 let physicsAccumulator = 0;
 const PHYSICS_STEP = 1 / 120;
@@ -1599,12 +1627,19 @@ function createRoadTexture() {
       ctx.bezierCurveTo(x + rand(-20, 20), h * 0.35, x + rand(-20, 20), h * 0.7, x + rand(-15, 15), h);
       ctx.stroke();
     }
+    // Four-lane expressway markings: white edge lines, a double solid centre
+    // split, and broken white dividers between the two lanes each way.
     ctx.fillStyle = "#e8e2d0";
     ctx.fillRect(w * 0.026, 0, 4, h);
     ctx.fillRect(w * 0.974 - 4, 0, 4, h);
+    ctx.fillStyle = "#ecd08a";
+    ctx.fillRect(w * 0.4925 - 2, 0, 4, h);
+    ctx.fillRect(w * 0.5075 - 2, 0, 4, h);
     ctx.fillStyle = "#efe7d2";
-    ctx.fillRect(w * 0.5 - 2.5, 0, 5, h * 0.32);
-    ctx.fillRect(w * 0.5 - 2.5, h * 0.52, 5, h * 0.32);
+    for (const u of [0.25, 0.75]) {
+      ctx.fillRect(w * u - 2, 0, 3, h * 0.24);
+      ctx.fillRect(w * u - 2, h * 0.5, 3, h * 0.24);
+    }
     ctx.fillStyle = "rgba(255,255,255,0.04)";
     ctx.fillRect(w * 0.055, 0, 2, h);
     ctx.fillRect(w * 0.945 - 2, 0, 2, h);
@@ -1659,13 +1694,182 @@ function createGravelTexture() {
   return tex;
 }
 
+function createGrassTexture() {
+  const tex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#5d8a3d";
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 3800; i++) {
+      const g = 86 + Math.floor(rand(0, 94));
+      const r = 42 + Math.floor(rand(0, 44));
+      ctx.strokeStyle = `rgba(${r},${g},${34 + Math.floor(rand(0, 46))},${rand(0.25, 0.8).toFixed(2)})`;
+      ctx.lineWidth = rand(0.7, 1.8);
+      const x = rand(0, w), y = rand(0, h), len = rand(3, 11);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + rand(-2.4, 2.4), y - len);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 140; i++) {
+      ctx.fillStyle = `rgba(${120 + Math.floor(rand(0, 60))},${140 + Math.floor(rand(0, 70))},${60 + Math.floor(rand(0, 55))},${rand(0.16, 0.5).toFixed(2)})`;
+      ctx.fillRect(rand(0, w), rand(0, h), rand(1, 3), rand(1, 3));
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = MAX_ANISO;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function createStoneTexture() {
+  // weathered concrete blocks: cool grey aggregate with moss in the joints
+  const tex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#3c4038";
+    ctx.fillRect(0, 0, w, h);
+    const rows = 7;
+    for (let r = 0; r < rows; r++) {
+      const y = (r / rows) * h;
+      const bh = h / rows;
+      let x = r % 2 === 0 ? 0 : -20;
+      while (x < w) {
+        const bw = 28 + Math.floor(rand(0, 34));
+        const g = 82 + Math.floor(rand(0, 40));
+        ctx.fillStyle = `rgb(${g - 4},${g},${g - 9})`;
+        ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+        ctx.strokeStyle = "rgba(28,32,26,0.85)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, bw - 2, bh - 2);
+        for (let k = 0; k < 9; k++) {
+          const v = 60 + Math.floor(rand(0, 42));
+          ctx.fillStyle = `rgba(${v},${v + 4},${v - 4},0.35)`;
+          ctx.fillRect(x + rand(4, bw - 8), y + rand(4, bh - 8), rand(1, 6), rand(1, 3));
+        }
+        x += bw;
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = "rgba(45,58,34,0.4)";
+      ctx.fillRect(rand(0, w), rand(0, h), rand(1, 4), rand(2, 12));
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = MAX_ANISO;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function createChevronTexture() {
+  const tex = makeCanvasTexture(256, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#171814";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#e7c73e";
+    for (let x = -80; x < w + 80; x += 70) {
+      ctx.beginPath();
+      ctx.moveTo(x, h);
+      ctx.lineTo(x + 38, h);
+      ctx.lineTo(x + 104, 0);
+      ctx.lineTo(x + 66, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = "#0d0e0b";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+  });
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 const roadTexture = createRoadTexture();
+const stoneTexture = createStoneTexture();
+const chevronTexture = createChevronTexture();
+function createTaillightTexture() {
+  const tex = makeCanvasTexture(256, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#080706";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#2a2620";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    for (const cx of [w * 0.3, w * 0.7]) {
+      const grad = ctx.createRadialGradient(cx, h * 0.5, 2, cx, h * 0.5, 38);
+      grad.addColorStop(0, "#ff8a5c");
+      grad.addColorStop(0.18, "#ff1a08");
+      grad.addColorStop(0.72, "#b80c04");
+      grad.addColorStop(1, "#2a0503");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.5, 38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#52100a";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#d7b25a";
+    ctx.fillRect(w * 0.46, h * 0.42, w * 0.08, h * 0.16);
+  });
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const taillightTexture = createTaillightTexture();
 const gravelTexture = createGravelTexture();
+const grassTexture = createGrassTexture();
 const railTexture = createRailTexture();
-const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture, color: 0xd6d0c4, roughness: 0.86, metalness: 0.02, envMapIntensity: 0.28 });
-const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTexture, color: 0xb0a892, roughness: 1, metalness: 0, envMapIntensity: 0.12 });
+const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture, color: 0x9b978c, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.2 });
+const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTexture, color: 0x7a7261, roughness: 1, metalness: 0, envMapIntensity: 0.1 });
+const grassMat = new THREE.MeshStandardMaterial({ color: 0x4d7a2c, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, vertexColors: false });
+const laneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+function createGrassTuftGeometry() {
+  // A handful of tapered blades fanning out of a common root. Cheap to
+  // draw and reads as real clumped grass instead of opaque billboard cards.
+  const pos = [], idx = [];
+  let vi = 0;
+  const BLADES = 11;
+  for (let b = 0; b < BLADES; b++) {
+    const angle = (b / BLADES) * Math.PI * 2 + Math.sin(b * 7.13) * 0.55;
+    const radius = 0.018 + Math.abs(Math.sin(b * 3.71)) * 0.085;
+    const width = 0.045 + Math.abs(Math.cos(b * 5.17)) * 0.045;
+    const height = 0.36 + Math.abs(Math.sin(b * 2.71)) * 0.34;
+    const lean = 0.08 + Math.abs(Math.sin(b * 1.93)) * 0.17;
+    const ox = Math.cos(angle) * radius, oz = Math.sin(angle) * radius;
+    const tx = Math.cos(angle + 1.57), tz = Math.sin(angle + 1.57);
+    const lx = ox + Math.cos(b * 4.1) * lean, lz = oz + Math.sin(b * 4.1) * lean;
+    pos.push(
+      ox - tx * width, 0.015, oz - tz * width,
+      ox + tx * width, 0.015, oz + tz * width,
+      lx + tx * 0.004, height, lz + tz * 0.004,
+      lx - tx * 0.004, height, lz - tz * 0.004
+    );
+    idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+    vi += 4;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+function createFlowerGeometry() {
+  const geos = [];
+  for (let i = 0; i < 2; i++) {
+    const g = new THREE.PlaneGeometry(0.15, 0.15);
+    g.translate(0, 0.42, 0);
+    g.rotateY(i * Math.PI / 2);
+    geos.push(g);
+  }
+  return mergeGeometries(geos, false);
+}
+const grassTuftGeo = createGrassTuftGeometry();
+const grassTuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.12 });
+const flowerGeo = createFlowerGeometry();
+const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.1 });
+const bushGeo = new THREE.IcosahedronGeometry(0.32, 1);
+bushGeo.translate(0, 0.24, 0);
+const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, flatShading: true, envMapIntensity: 0.1 });
 const skirtMat = new THREE.MeshStandardMaterial({ color: 0x5b5141, roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.12 });
-const railMat = new THREE.MeshStandardMaterial({ map: railTexture, color: 0xc1c1b9, roughness: 0.7, metalness: 0.32, side: THREE.DoubleSide, envMapIntensity: 0.3 });
+const railMat = new THREE.MeshStandardMaterial({ map: railTexture, color: 0xa9aca3, roughness: 0.8, metalness: 0.28, side: THREE.DoubleSide, envMapIntensity: 0.24 });
+const stoneMat = new THREE.MeshBasicMaterial({ map: stoneTexture, color: 0x767a6e, side: THREE.DoubleSide, fog: true });
+const chevronMat = new THREE.MeshStandardMaterial({ map: chevronTexture, color: 0xffffff, roughness: 0.7, metalness: 0.1, side: THREE.DoubleSide, emissive: 0x2a2410, emissiveIntensity: 0.35, envMapIntensity: 0.2 });
+const chevronSignGeo = new THREE.PlaneGeometry(0.92, 0.55);
+const delineatorGeo = new THREE.CylinderGeometry(0.04, 0.055, 0.85, 6);
+delineatorGeo.translate(0, 0.425, 0);
+const delineatorMat = new THREE.MeshStandardMaterial({ color: 0xd8d6c8, roughness: 0.8, metalness: 0.05, envMapIntensity: 0.2 });
 const postMat = new THREE.MeshStandardMaterial({ color: 0x34383a, roughness: 0.66, metalness: 0.55 });
 const toriiMat = new THREE.MeshStandardMaterial({ color: 0x987276, roughness: 0.72, metalness: 0.04 });
 const toriiDarkMat = new THREE.MeshStandardMaterial({ color: 0x181616, roughness: 0.7, metalness: 0.25 });
@@ -5745,7 +5949,7 @@ function updateCountdown(dt) {
     }
   } else {
     game.lastCountdown = 0;
-    showCenter("GO", "FULL SEND  ·  HOLD THE SLIDE", "countdown gold", 1.15);
+    showCenter("GO", "HOLD THE SLIDE · BRAKE LATE", "countdown gold", 1.15);
     if (audio) audio.go();
   }
 }
