@@ -2452,27 +2452,55 @@ function terrainHeightAt(x, z) {
 const INF_START_S = 240;
 const INF_CHUNK = 96;
 const INF_STEP = 4;
-const INF_AHEAD = 6;
-const INF_BEHIND = 1;
+const INF_AHEAD = 1;
+const INF_BEHIND = 0;
 const INF_ROAD_Y = 176;
-
+// A constant 2.8% grade with a slow swell; the road drops ~28 m every
+// kilometre, so the pass reads as an endless descent rather than a flat
+// test track.
+const INF_GRADE = 0.028;
+function infRoadY(s) {
+  const t = s - INF_START_S;
+  return INF_ROAD_Y - t * INF_GRADE - 2.2 * Math.sin(s * 0.0045) + 2.2 * Math.sin(INF_START_S * 0.0045);
+}
+function infRoadDY(s) {
+  return -INF_GRADE - 2.2 * 0.0045 * Math.cos(s * 0.0045);
+}
+// Tight, stacked S-bends instead of a long shallow arc. Max grade of the
+// centreline derivative is ~0.9 (42 degrees), with a minimum bend radius
+// around 23 m - tight enough to feel like a mountain pass at speed.
 function infCenterX(s) {
-  return 30 * Math.sin(s * 0.00085) + 11 * Math.sin(s * 0.0032 + 1.1) + 4 * Math.sin(s * 0.012 + 0.4);
+  const t = s - INF_START_S;
+  return (
+    10.5 * Math.sin(t * 0.0123 + 0.3) +
+    13.5 * Math.sin(t * 0.0265 + 1.7) +
+    5.5 * Math.sin(t * 0.047 + 0.4) +
+    2.2 * Math.sin(t * 0.081 + 2.3) +
+    3.6 * Math.sin(t * 0.105 + 0.9)
+  );
 }
 function infCenterDX(s) {
-  return 30 * 0.00085 * Math.cos(s * 0.00085) + 11 * 0.0032 * Math.cos(s * 0.0032 + 1.1) + 4 * 0.012 * Math.cos(s * 0.012 + 0.4);
+  const t = s - INF_START_S;
+  return (
+    10.5 * 0.0123 * Math.cos(t * 0.0123 + 0.3) +
+    13.5 * 0.0265 * Math.cos(t * 0.0265 + 1.7) +
+    5.5 * 0.047 * Math.cos(t * 0.047 + 0.4) +
+    2.2 * 0.081 * Math.cos(t * 0.081 + 2.3) +
+    3.6 * 0.105 * Math.cos(t * 0.105 + 0.9)
+  );
 }
 function infTerrainProfile(s, side, d) {
   const wobble = Math.sin(s * 0.019 + d * 0.09 + side * 2.1) * 0.45 + Math.sin(s * 0.007 - d * 0.02) * 0.7;
   if (side < 0) {
-    let h = 0.045 * d + 0.0009 * d * d;
-    if (h > 48) h = 48 + (h - 48) * 0.3;
-    return h + wobble * (1 + d * 0.02);
+    let h = 0.30 * d + 0.004 * d * d;
+    if (h > 74) h = 74 + (h - 74) * 0.3;
+    return h + wobble * (1 + d * 0.01);
   }
-  // The right side falls into a shallow valley, then climbs back to a far
-  // ridge so the horizon is never an empty band of sky.
-  return -0.12 * d + 0.0012 * d * d + wobble * (1 + d * 0.02);
+  // The valley side falls away quickly, then climbs again far below so
+  // the outer edge of the frame is forest, not a flat band of fog.
+  return -0.30 * d + 0.0014 * d * d + wobble * (1 + d * 0.012);
 }
+const PINE_TREE_URL = "assets/touge/pine_tree__low_poly_stylized_tree.glb";
 
 class InfinitePass {
   constructor() {
@@ -2484,7 +2512,7 @@ class InfinitePass {
     this.startGateIndex = 0;
     this.treeAssets = [];
     this.barrierParts = [];
-    this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true, envMapIntensity: 0.18 });
+    this.terrainMat = new THREE.MeshStandardMaterial({ map: grassTexture, vertexColors: true, roughness: 1, metalness: 0, flatShading: true, envMapIntensity: 0.18 });
     this.trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4034, roughness: 0.96, metalness: 0 });
     this.trunkGeo = new THREE.CylinderGeometry(0.16, 0.3, 2.6, 5).translate(0, 1.3, 0);
     this._q = new THREE.Quaternion();
@@ -2493,8 +2521,8 @@ class InfinitePass {
     this._scale = new THREE.Vector3();
   }
 
-  centerAt(s, out = new THREE.Vector3()) { return out.set(infCenterX(s), INF_ROAD_Y, s); }
-  tangentAt(s, out = new THREE.Vector3()) { return out.set(infCenterDX(s), 0, 1).normalize(); }
+  centerAt(s, out = new THREE.Vector3()) { return out.set(infCenterX(s), infRoadY(s), s); }
+  tangentAt(s, out = new THREE.Vector3()) { return out.set(infCenterDX(s), infRoadDY(s), 1).normalize(); }
 
   frameAt(s, out = {}) {
     const dx = infCenterDX(s);
@@ -2508,7 +2536,7 @@ class InfinitePass {
     out.normal.set(0, 1, 0);
     out.bank = 0;
     out.yaw = Math.atan2(out.tangent.x, out.tangent.z);
-    out.groundY = INF_ROAD_Y;
+    out.groundY = out.center.y;
     out.distance = s;
     out.dist = s;
     out.fraction = s / 1000;
@@ -2541,57 +2569,81 @@ class InfinitePass {
 
   async init() {
     const loader = new GLTFLoader();
-    const paths = ["assets/cherry/tree_a.glb", "assets/cherry/tree_b.glb", "assets/cherry/tree_c.glb"];
-    const loaded = await Promise.all(paths.map((p) => loader.loadAsync(p).catch((err) => {
-      console.warn("Cherry tree load failed", p, err);
-      return null;
-    })));
-    for (const gltf of loaded) {
-      if (!gltf) continue;
-      const groups = new Map();
-      gltf.scene.updateMatrixWorld(true);
-      gltf.scene.traverse((obj) => {
-        if (!obj.isMesh) return;
-        const geo = obj.geometry.clone();
-        geo.applyMatrix4(obj.matrixWorld);
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        if (mats.length !== 1) return;
-        const mat = mats[0];
-        if (!mat) return;
-        const key = mat.uuid;
-        if (!groups.has(key)) groups.set(key, { mat, geos: [] });
-        groups.get(key).geos.push(geo);
-      });
-      const parts = [];
-      for (const { mat, geos } of groups.values()) {
-        const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-        if (!merged) continue;
-        const leaf = /foliage|leaf|blossom|petal/i.test(mat.name || "") || /foliage/i.test(mat.name || "");
-        const m = mat.clone();
-        m.side = THREE.DoubleSide;
-        m.roughness = leaf ? 0.82 : 0.94;
-        m.metalness = 0;
-        m.envMapIntensity = leaf ? 0.45 : 0.16;
-        if (leaf) {
-          m.color.set(0xffc4d4);
-          m.emissive = new THREE.Color(0x3a121c);
-          m.emissiveIntensity = 0.2;
-          m.transparent = false;
-          m.depthWrite = true;
-          m.alphaTest = Math.max(m.alphaTest || 0, 0.22);
-          if (m.map) {
-            m.map.anisotropy = 2;
-            m.map.minFilter = THREE.LinearMipmapLinearFilter;
-          }
-        } else {
-          m.color.set(0x6b4a3a);
-        }
-        parts.push({ geo: merged, mat: m });
-      }
-      if (parts.length) this.treeAssets.push(parts);
-    }
+    const pinePaths = [PINE_TREE_URL];
+const cherryPaths = ["assets/cherry/tree_a.glb","assets/cherry/tree_b.glb","assets/cherry/tree_c.glb"];
+const pineLoaded = await Promise.all(pinePaths.map((pp)=>loader.loadAsync(pp).catch((err)=>{console.warn("Pine tree load failed",pp,err); return null;})));
+let loadedTrees = pineLoaded.filter(Boolean);
+if (!loadedTrees.length) {
+ loadedTrees = (await Promise.all(cherryPaths.map((pp)=>loader.loadAsync(pp).catch(()=>null)))).filter(Boolean);
+}
+for (const gltf of loadedTrees) {
+ if (!gltf) continue;
+ const groups = new Map();
+ gltf.scene.updateMatrixWorld(true);
+ gltf.scene.traverse((obj) => {
+ if (!obj.isMesh) return;
+ const geo = obj.geometry.clone();
+ geo.applyMatrix4(obj.matrixWorld);
+ const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+ if (mats.length !== 1) return;
+ const mat = mats[0];
+ if (!mat) return;
+ const key = mat.uuid;
+ if (!groups.has(key)) groups.set(key, { mat, geos: [] });
+ groups.get(key).geos.push(geo);
+ });
+ const parts = [];
+ for (const { mat, geos } of groups.values()) {
+ const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+ if (!merged) continue;
+ const name = (mat.name || "").toLowerCase();
+ const leaf = /foliage|leaf|pine|needle|branch|crown|leaves|tree/i.test(name);
+ const m = mat.clone();
+ m.side = leaf ? THREE.DoubleSide : THREE.FrontSide;
+ if (leaf) {
+ m.flatShading = true;
+ const bark = /trunk|bark/i.test(name);
+ m.color.setHex(bark ? 0x4a3a2d : 0x3b6d30);
+ }
+ m.roughness = leaf ? 0.9 : 0.95;
+ m.metalness = 0;
+ m.envMapIntensity = leaf ? 0.1 : 0.06;
+ if (leaf) {
+ m.alphaTest = Math.max(m.alphaTest || 0, 0.18);
+ m.transparent = false;
+ m.depthWrite = true;
+ if (m.map) { m.map.anisotropy = MAX_ANISO; m.map.minFilter = THREE.LinearMipmapLinearFilter; }
+ } else {
+ m.color.multiplyScalar(0.85);
+ }
 
-    let barrierGltf = null;
+ parts.push({ geo: merged, mat: m });
+ }
+ if (parts.length) {
+ // Normalise every variant to a ground-level origin so an instance sits on
+ // the slope instead of sinking into it or hovering above it.
+ let trunkMin = Infinity;
+ let trunkMax = -Infinity;
+ for (const part of parts) {
+ part.geo.computeBoundingBox();
+ const bb = part.geo.boundingBox;
+ if (!bb) continue;
+ trunkMin = Math.min(trunkMin, bb.min.y);
+ trunkMax = Math.max(trunkMax, bb.max.y);
+ }
+ const naturalHeight = trunkMax - trunkMin;
+ // Normalise the supplied export to a 13.5 m tree regardless of its authored
+ // unit scale, while keeping the trunk and foliage in proportion.
+ const fix = 13.5 / Math.max(naturalHeight, 1e-4);
+ for (const part of parts) part.geo.scale(fix, fix, fix);
+ trunkMin *= fix;
+ // Sit the base on the ground without squashing the silhouette.
+ if (Number.isFinite(trunkMin)) for (const part of parts) part.geo.translate(0, -trunkMin, 0);
+ this.treeAssets.push(parts);
+ }
+}
+
+let barrierGltf = null;
     for (let attempt = 0; attempt < 3 && !barrierGltf; attempt++) {
       try {
         barrierGltf = await loader.loadAsync("assets/roadside/barrier.glb");
@@ -2629,6 +2681,36 @@ class InfinitePass {
       console.warn("Roadside barrier load failed", err);
     }
     if (!this.barrierParts.length) this.buildFallbackBarrier();
+// Use the supplied road PBR scans rather than a generated surface. The
+// albedo sheet carries the double yellow, edge lines and patches of wear;
+// only the asphalt span is mapped across the ribbon, so the concrete kerb
+// baked into the right of the sheet never bleeds onto the pass.
+try {
+ const texLoader = new THREE.TextureLoader();
+ const [roadMap, roadNormal, roadOrm] = await Promise.all([
+ texLoader.loadAsync("assets/touge/road_asphalt.jpg"),
+ texLoader.loadAsync("assets/touge/road_asphalt_normal.png"),
+ texLoader.loadAsync("assets/touge/road_asphalt_orm.png"),
+ ]);
+ for (const tex of [roadMap, roadNormal, roadOrm]) {
+ tex.wrapS = THREE.RepeatWrapping;
+ tex.wrapT = THREE.RepeatWrapping;
+ tex.anisotropy = MAX_ANISO;
+ }
+ roadMap.colorSpace = THREE.SRGBColorSpace;
+ roadMap.minFilter = THREE.LinearMipmapLinearFilter;
+ roadMat.map = roadMap;
+ roadMat.normalMap = roadNormal;
+ roadMat.normalScale.set(0.85, 0.85);
+ roadMat.roughnessMap = roadOrm;
+ roadMat.metalnessMap = roadOrm;
+ roadMat.roughness = 0.86;
+ roadMat.metalness = 0.06;
+ roadMat.color.set(0xd6d1c7);
+ roadMat.needsUpdate = true;
+} catch (err) {
+ console.warn("Supplied road scan unavailable, using the fallback asphalt", err);
+}
     this.ensureAround(INF_START_S);
     return this;
   }
@@ -2668,8 +2750,8 @@ class InfinitePass {
       for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
         for (const side of [-1, 1]) {
-          pos.push(f.center.x + f.right.x * ROAD_HALF * side, INF_ROAD_Y, f.center.z + f.right.z * ROAD_HALF * side);
-          uv.push(side < 0 ? 0 : 1, f.distance / 13.5);
+          pos.push(f.center.x + f.right.x * ROAD_HALF * side, f.center.y, f.center.z + f.right.z * ROAD_HALF * side);
+          uv.push(side < 0 ? 0.02 : 0.98, f.distance / 10.5);
         }
         if (i > 0) {
           const a = (i - 1) * 2;
@@ -2687,6 +2769,57 @@ class InfinitePass {
       group.add(mesh);
     }
 
+    // painted markings: a broken centre line and worn white edge lines
+    {
+      const pos = [], idx = [];
+      let vi = 0;
+      const addQuad = (a, b, lateralA, lateralB, width) => {
+        const ax = a.center.x + a.right.x * lateralA, az = a.center.z + a.right.z * lateralA;
+        const bx = b.center.x + b.right.x * lateralB, bz = b.center.z + b.right.z * lateralB;
+        const wobble = 0.014;
+        pos.push(
+          ax - a.right.x * width, a.center.y + wobble, az - a.right.z * width,
+          ax + a.right.x * width, a.center.y + wobble, az + a.right.z * width,
+          bx - b.right.x * width, b.center.y + wobble, bz - b.right.z * width,
+          bx + b.right.x * width, b.center.y + wobble, bz + b.right.z * width
+        );
+        idx.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+        vi += 4;
+      };
+      for (let i = 0; i < frames.length - 1; i++) {
+        const a = frames[i], b = frames[i + 1];
+        const s = a.distance;
+        // 4 m dash / 5 m gap, indexed off distance so it never crawls.
+        if (((s + 3.5) % 6.2) < 4.4) addQuad(a, b, 0, 0, 0.08);
+      }
+      for (const side of [-1, 1]) {
+        const edge = ROAD_HALF - 0.13;
+        for (let i = 0; i < frames.length - 1; i++) {
+          const a = frames[i], b = frames[i + 1];
+          const la = edge * side, lb = edge * side;
+          const ax = a.center.x + a.right.x * la, az = a.center.z + a.right.z * la;
+          const bx = b.center.x + b.right.x * lb, bz = b.center.z + b.right.z * lb;
+          pos.push(
+            ax - a.right.x * 0.045, a.center.y + 0.009, az - a.right.z * 0.045,
+            ax + a.right.x * 0.045, a.center.y + 0.009, az + a.right.z * 0.045,
+            bx - b.right.x * 0.045, b.center.y + 0.009, bz - b.right.z * 0.045,
+            bx + b.right.x * 0.045, b.center.y + 0.009, bz + b.right.z * 0.045
+          );
+          idx.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+          vi += 4;
+        }
+      }
+      if (pos.length) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, laneMat);
+        mesh.receiveShadow = true;
+        mesh.userData.ownedGeo = true;
+        group.add(mesh);
+      }
+    }
     // gravel shoulders
     {
       const pos = [], uv = [], idx = [];
@@ -2696,8 +2829,8 @@ class InfinitePass {
         for (let i = 0; i < frames.length; i++) {
           const f = frames[i];
           const inner = ROAD_HALF, outer = ROAD_HALF + SHOULDER_WIDTH;
-          pos.push(f.center.x + f.right.x * inner * side, INF_ROAD_Y + 0.005, f.center.z + f.right.z * inner * side);
-          pos.push(f.center.x + f.right.x * outer * side, INF_ROAD_Y - 0.045, f.center.z + f.right.z * outer * side);
+          pos.push(f.center.x + f.right.x * inner * side, f.center.y + 0.005, f.center.z + f.right.z * inner * side);
+          pos.push(f.center.x + f.right.x * outer * side, f.center.y - 0.045, f.center.z + f.right.z * outer * side);
           uv.push(0, f.distance / 4.2, 1, f.distance / 4.2);
           vi += 2;
           if (i > 0) {
@@ -2718,23 +2851,59 @@ class InfinitePass {
       group.add(mesh);
     }
 
+    // continuous grass verge from the gravel edge out under the guardrail
+    // and into the hillside; no bare tan gap at the barrier feet.
+    {
+      const inner = ROAD_HALF + SHOULDER_WIDTH - 0.015;
+      const outer = 5.32;
+      for (const side of [-1, 1]) {
+        const pos = [], uv = [], idx = [];
+        for (let i = 0; i < frames.length; i++) {
+          const f = frames[i];
+          const hOuter = infTerrainProfile(f.distance, side, outer);
+          for (const [d, y] of [[inner, f.center.y - 0.055], [outer, f.center.y + hOuter + 0.012]]) {
+            const wx = f.center.x + f.right.x * side * d;
+            const wz = f.center.z + f.right.z * side * d;
+            pos.push(wx, y, wz);
+            uv.push(wx * 0.34, wz * 0.34);
+          }
+          if (i > 0) {
+            const a = (i - 1) * 2;
+            if (side < 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+            else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, grassMat);
+        mesh.receiveShadow = true;
+        mesh.userData.ownedGeo = true;
+        group.add(mesh);
+      }
+    }
     // mountainside / valley terrain ribbons
     for (const side of [-1, 1]) {
-      const offsets = [7.8, 10.5, 15, 23, 34, 50, 74, 108, 150, 220, 320];
-      const pos = [], col = [], idx = [];
+      const offsets = [5.2, 6.4, 8.5, 12, 17, 25, 36, 52, 76, 110, 160, 230, 330];
+      const pos = [], col = [], uv = [], idx = [];
       const c = new THREE.Color();
       for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
         for (let j = 0; j < offsets.length; j++) {
           const d = offsets[j];
           const h = infTerrainProfile(f.distance, side, d);
-          pos.push(f.center.x + f.right.x * side * d, INF_ROAD_Y + h, f.center.z + f.right.z * side * d);
+          const wx = f.center.x + f.right.x * side * d;
+          const wz = f.center.z + f.right.z * side * d;
+          pos.push(wx, f.center.y + h, wz);
+          uv.push(wx * 0.19, wz * 0.19);
           const shade = clamp(0.85 + Math.sin(f.distance * 0.04 + j * 1.7 + side) * 0.12, 0.7, 1.04);
-          if (j < 2) c.setRGB(0.34, 0.39, 0.26);
-          else if (j < 5) c.setRGB(0.27, 0.35, 0.24);
-          else if (j < 7) c.setRGB(0.24, 0.31, 0.25);
-          else if (j < 9) c.setRGB(0.25, 0.29, 0.26);
-          else c.setRGB(0.29, 0.33, 0.35);
+          if (j < 2) c.setRGB(0.7, 0.8, 0.48);
+          else if (j < 5) c.setRGB(0.5, 0.72, 0.4);
+          else if (j < 7) c.setRGB(0.42, 0.6, 0.44);
+          else if (j < 9) c.setRGB(0.46, 0.58, 0.56);
+          else c.setRGB(0.58, 0.68, 0.76);
           c.multiplyScalar(shade);
           col.push(c.r, c.g, c.b);
         }
@@ -2750,6 +2919,7 @@ class InfinitePass {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, this.terrainMat);
@@ -2764,8 +2934,8 @@ class InfinitePass {
       const matsRight = [];
       for (let d = start + 4.2; d < start + INF_CHUNK; d += 8.4) {
         const f = this.frameAt(d);
-        for (const side of [-1, 1]) {
-          this._p.set(f.center.x + f.right.x * RAIL_OFFSET * side, INF_ROAD_Y - 0.035, f.center.z + f.right.z * RAIL_OFFSET * side);
+        for (const side of [1]) {
+          this._p.set(f.center.x + f.right.x * RAIL_OFFSET * side, f.center.y - 0.035, f.center.z + f.right.z * RAIL_OFFSET * side);
           this._q.setFromAxisAngle(UP, f.yaw + (side > 0 ? Math.PI : 0));
           this._scale.set(1, 1, 1);
           this._m.compose(this._p, this._q, this._scale);
@@ -2780,98 +2950,265 @@ class InfinitePass {
           inst.instanceMatrix.needsUpdate = true;
           inst.castShadow = false;
           inst.receiveShadow = true;
-          inst.frustumCulled = false;
+          inst.frustumCulled = true;
+          inst.computeBoundingSphere();
           group.add(inst);
         }
       }
     }
 
-    // cherry trees, grouped into instanced draws per variant/material
+    // Uphill stone retaining wall replaces the left guardrail: this is the
+    // layered concrete/stone edge that defines the reference pass.
     {
-      const rnd = this.seedFor(index);
-      const placements = [];
-      for (let k = 0; k < 9; k++) {
-        const side = rnd() < 0.5 ? -1 : 1;
-        const d = start + 4 + rnd() * (INF_CHUNK - 8);
-        const lateral = 13 + rnd() * 48;
+      const wallPos = [], wallUv = [], wallIdx = [];
+      let vi = 0;
+      const wallLateral = -(ROAD_HALF + 1.02);
+      for (let d = start; d <= start + INF_CHUNK + 4; d += 4) {
         const f = this.frameAt(d);
-        const h = infTerrainProfile(d, side, lateral);
-        const variant = Math.floor(rnd() * Math.max(1, this.treeAssets.length));
-        placements.push({
-          variant,
-          height: [9.2, 10.4, 8.8][variant] || 9.2,
-          x: f.center.x + f.right.x * side * lateral,
-          y: INF_ROAD_Y + h + 0.02,
-          z: f.center.z + f.right.z * side * lateral,
-          rot: rnd() * Math.PI * 2,
-          scale: 0.8 + rnd() * 0.36,
-        });
-      }
-      if (this.treeAssets.length) {
-        for (let v = 0; v < this.treeAssets.length; v++) {
-          const list = placements.filter((p) => p.variant === v);
-          if (!list.length) continue;
-          const matrices = list.map((p) => {
-            this._p.set(p.x, p.y, p.z);
-            this._q.setFromAxisAngle(UP, p.rot);
-            this._scale.set(p.scale, p.scale, p.scale);
-            return this._m.compose(this._p, this._q, this._scale).clone();
-          });
-          for (const part of this.treeAssets[v]) {
-            const inst = new THREE.InstancedMesh(part.geo, part.mat, matrices.length);
-            for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
-            inst.instanceMatrix.needsUpdate = true;
-            inst.castShadow = false;
-            inst.receiveShadow = true;
-            inst.frustumCulled = false;
-            group.add(inst);
-          }
+        const base = f.center.y - 0.14;
+        const top = base + 1.18 + 0.14 * Math.sin(d * 0.13);
+        const x = f.center.x + f.right.x * wallLateral;
+        const z = f.center.z + f.right.z * wallLateral;
+        wallPos.push(x, base, z, x, top, z);
+        wallUv.push(d / 5.2, 0, d / 5.2, 1.4);
+        if (vi >= 2) {
+          const a = vi - 2;
+          wallIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
         }
+        vi += 2;
       }
-      if (placements.length) {
-        // Solid blossom masses give the decimated cards real volume and keep
-        // the roadside pink from disappearing at a distance.
-        const puffGeo = new THREE.IcosahedronGeometry(1, 1);
-        const puffMat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          roughness: 0.92,
-          metalness: 0,
-          flatShading: true,
-          emissive: 0x3a1018,
-          emissiveIntensity: 0.12,
-          envMapIntensity: 0.25,
-        });
-        const count = placements.length * 5;
-        const puffs = new THREE.InstancedMesh(puffGeo, puffMat, count);
-        const palette = [0xf2c3d0, 0xe9aec1, 0xf7d7df, 0xdd9db4];
-        let pi = 0;
-        for (const p of placements) {
-          for (let c = 0; c < 5; c++) {
-            const ang = p.rot + c * 1.256 + (c % 2) * 0.48;
-            const rad = p.scale * (0.95 + (c % 3) * 0.42);
-            this._p.set(
-              p.x + Math.cos(ang) * rad,
-              p.y + p.height * p.scale * (0.64 + (c % 3) * 0.07),
-              p.z + Math.sin(ang) * rad
-            );
-            this._q.setFromAxisAngle(UP, ang);
-            this._scale.set(p.scale * (1.05 + (c % 2) * 0.3), p.scale * (0.85 + (c % 3) * 0.18), p.scale * (1.0 + (c % 2) * 0.22));
-            this._m.compose(this._p, this._q, this._scale);
-            puffs.setMatrixAt(pi, this._m);
-            puffs.setColorAt(pi, new THREE.Color(palette[(pi + c) % palette.length]));
-            pi++;
-          }
-        }
-        puffs.instanceMatrix.needsUpdate = true;
-        if (puffs.instanceColor) puffs.instanceColor.needsUpdate = true;
-        puffs.castShadow = false;
-        puffs.receiveShadow = true;
-        puffs.frustumCulled = false;
-        group.add(puffs);
+      const wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute("position", new THREE.Float32BufferAttribute(wallPos, 3));
+      wallGeo.setAttribute("uv", new THREE.Float32BufferAttribute(wallUv, 2));
+      wallGeo.setIndex(wallIdx);
+      wallGeo.computeVertexNormals();
+      const wall = new THREE.Mesh(wallGeo, stoneMat);
+      wall.receiveShadow = true;
+      wall.frustumCulled = true;
+      group.add(wall);
+      // Two reflective chevron boards per chunk, aimed back up the pass.
+      for (const d of [start + 22, start + 70]) {
+        const f = this.frameAt(d);
+        const sign = new THREE.Mesh(chevronSignGeo, chevronMat);
+        sign.position.set(
+          f.center.x + f.right.x * -(ROAD_HALF + 0.72),
+          f.center.y + 1.55,
+          f.center.z + f.right.z * -(ROAD_HALF + 0.72)
+        );
+        sign.rotation.y = f.yaw + Math.PI;
+        group.add(sign);
+      }
+      // White delineator posts on the open side, every 9.6 m.
+      const posts = [];
+      for (let d = start + 5; d < start + INF_CHUNK; d += 9.6) {
+        const f = this.frameAt(d);
+        this._p.set(f.center.x + f.right.x * (ROAD_HALF + 0.62), f.center.y - 0.02, f.center.z + f.right.z * (ROAD_HALF + 0.62));
+        this._q.setFromAxisAngle(UP, f.yaw);
+        this._scale.set(1, 1, 1);
+        posts.push(this._m.compose(this._p, this._q, this._scale).clone());
+      }
+      if (posts.length) {
+        const inst = new THREE.InstancedMesh(delineatorGeo, delineatorMat, posts.length);
+        for (let i = 0; i < posts.length; i++) inst.setMatrixAt(i, posts[i]);
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.frustumCulled = true;
+        inst.computeBoundingSphere();
+        group.add(inst);
       }
     }
 
-    scene.add(group);
+    // dense stylised pine forest, instanced from the supplied tree asset
+{
+ const rnd = this.seedFor(index);
+ const variants = Math.max(1, this.treeAssets.length);
+ const placements = [];
+ for (let k = 0; k < 15; k++) {
+ const side = k % 2 === 0 ? -1 : 1;
+ const d = start - 6 + rnd() * (INF_CHUNK + 12);
+ const lateral = 7.8 + Math.pow(rnd(), 1.55) * 54;
+ const h = infTerrainProfile(d, side, lateral);
+ const f = this.frameAt(d);
+ placements.push({
+ variant: Math.floor(rnd() * variants),
+ x: f.center.x + f.right.x * side * lateral,
+ y: f.center.y + h - 0.05,
+ z: f.center.z + f.right.z * side * lateral,
+ rot: rnd() * Math.PI * 2,
+ scale: 0.7 + rnd() * 0.9,
+ });
+ }
+ // A deterministic hedge of close pines frames the pass. Without this the
+// procedural scatter leaves long, bare stretches of hillside on either side.
+for (let k = 0; k < 9; k++) {
+ const side = k % 2 === 0 ? -1 : 1;
+ const d = start + ((k + 0.5) / 9) * INF_CHUNK;
+ const lateral = 6.2 + rnd() * 2.6;
+ const f = this.frameAt(d);
+ const h = infTerrainProfile(d, side, lateral);
+ placements.push({
+ variant: Math.floor(rnd() * variants),
+ x: f.center.x + f.right.x * side * lateral,
+ y: f.center.y + h - 0.05,
+ z: f.center.z + f.right.z * side * lateral,
+ rot: rnd() * Math.PI * 2,
+ scale: 1.0 + rnd() * 0.7,
+ });
+}
+
+// Overhanging canopy: tall pines right at the cut edge close the tunnel
+// overhead like the reference footage without adding new draw calls.
+for (let k = 0; k < 4; k++) {
+ const side = k % 2 === 0 ? -1 : 1;
+ const d = start + ((k + 0.5) / 4) * INF_CHUNK + (rnd() - 0.5) * 5;
+ const lateral = 5.15 + rnd() * 1.05;
+ const f = this.frameAt(d);
+ const h = infTerrainProfile(d, side, lateral);
+ placements.push({
+ variant: Math.floor(rnd() * variants),
+ x: f.center.x + f.right.x * side * lateral,
+ y: f.center.y + h - 0.05,
+ z: f.center.z + f.right.z * side * lateral,
+ rot: rnd() * Math.PI * 2,
+ scale: 1.25 + rnd() * 0.55,
+ });
+}
+
+// Saplings and close scrub fill the gap between the barrier and the tall pines.
+ for (let k = 0; k < 3; k++) {
+ const side = k % 2 === 0 ? 1 : -1;
+ const d = start + rnd() * INF_CHUNK;
+ const lateral = 6.6 + rnd() * 15;
+ const f = this.frameAt(d);
+ const h = infTerrainProfile(d, side, lateral);
+ placements.push({
+ variant: Math.floor(rnd() * variants),
+ x: f.center.x + f.right.x * side * lateral,
+ y: f.center.y + h - 0.05,
+ z: f.center.z + f.right.z * side * lateral,
+ rot: rnd() * Math.PI * 2,
+ scale: 0.3 + rnd() * 0.34,
+ });
+ }
+ const tint = new THREE.Color();
+ for (let v = 0; v < variants; v++) {
+ const list = placements.filter((tree) => tree.variant === v);
+ if (!list.length) continue;
+ const matrices = list.map((tree) => {
+ this._p.set(tree.x, tree.y, tree.z);
+ this._q.setFromAxisAngle(UP, tree.rot);
+ this._scale.set(tree.scale, tree.scale, tree.scale);
+ return this._m.compose(this._p, this._q, this._scale).clone();
+ });
+ for (const part of this.treeAssets[v]) {
+ const inst = new THREE.InstancedMesh(part.geo, part.mat, matrices.length);
+ for (let i = 0; i < matrices.length; i++) {
+ inst.setMatrixAt(i, matrices[i]);
+ const shade = 0.78 + rnd() * 0.3;
+ tint.setRGB(shade, shade, shade);
+ inst.setColorAt(i, tint);
+ }
+ inst.instanceMatrix.needsUpdate = true;
+ if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+ inst.castShadow = false;
+ inst.receiveShadow = true;
+ inst.frustumCulled = true;
+ inst.computeBoundingSphere();
+ group.add(inst);
+ }
+ }
+}
+// Close grass and roadside flowers. These are cheap crossed cards, but
+// they're only ever drawn near the road and they hide the bare shoulder.
+{
+  const rnd = this.seedFor(index + 7919);
+  const tint = new THREE.Color();
+  const tuftCount = 70;
+  const tufts = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, tuftCount);
+  for (let k = 0; k < tuftCount; k++) {
+    const side = k % 2 === 0 ? -1 : 1;
+    const d = start + rnd() * INF_CHUNK;
+    const lateral = 3.35 + Math.pow(rnd(), 1.35) * 2.5;
+    const f = this.frameAt(d);
+    const h = lateral > 5.2 ? infTerrainProfile(d, side, lateral) : -0.02;
+    const x = f.center.x + f.right.x * side * lateral;
+    const z = f.center.z + f.right.z * side * lateral;
+    this._p.set(x, f.center.y + h, z);
+    this._q.setFromAxisAngle(UP, rnd() * Math.PI * 2);
+    const s = 0.3 + rnd() * 0.4;
+    this._scale.set(s, 0.55 + rnd() * 0.35, s);
+    this._m.compose(this._p, this._q, this._scale);
+    tufts.setMatrixAt(k, this._m);
+    tint.setHSL(0.24 + rnd() * 0.04, 0.62 + rnd() * 0.22, 0.24 + rnd() * 0.13);
+    tufts.setColorAt(k, tint);
+  }
+  tufts.instanceMatrix.needsUpdate = true;
+  if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+  tufts.castShadow = false;
+  tufts.receiveShadow = true;
+  tufts.frustumCulled = true;
+  tufts.computeBoundingSphere();
+  group.add(tufts);
+
+  const flowerColors = [0xffd75e, 0xf7efe0, 0xb79ad6, 0xff9d6b, 0xffe9a8];
+  const flowerCount = 70;
+  const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+  for (let k = 0; k < flowerCount; k++) {
+    const side = k % 2 === 0 ? 1 : -1;
+    const d = start + rnd() * INF_CHUNK;
+    const lateral = 3.7 + rnd() * 2.0;
+    const f = this.frameAt(d);
+    const h = lateral > 5.2 ? infTerrainProfile(d, side, lateral) : 0;
+    this._p.set(f.center.x + f.right.x * side * lateral, f.center.y + h + 0.02, f.center.z + f.right.z * side * lateral);
+    this._q.setFromAxisAngle(UP, rnd() * Math.PI * 2);
+    const s = 0.7 + rnd() * 0.75;
+    this._scale.set(s, s, s);
+    this._m.compose(this._p, this._q, this._scale);
+    flowers.setMatrixAt(k, this._m);
+    tint.setHex(flowerColors[Math.floor(rnd() * flowerColors.length)]);
+    flowers.setColorAt(k, tint);
+  }
+  flowers.instanceMatrix.needsUpdate = true;
+  if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+  flowers.castShadow = false;
+  flowers.receiveShadow = true;
+  flowers.frustumCulled = true;
+  flowers.computeBoundingSphere();
+  group.add(flowers);
+}
+
+// dense low scrub hugging the barriers; hides the shoulder/terrain seam
+// and gives the edge of the road the crowded, overgrown touge look.
+{
+  const rnd = this.seedFor(index + 1543);
+  const tint = new THREE.Color();
+  const bushCount = 70;
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+  for (let k = 0; k < bushCount; k++) {
+    const side = k % 2 === 0 ? -1 : 1;
+    const d = start + rnd() * INF_CHUNK;
+    const lateral = 4.6 + Math.pow(rnd(), 1.45) * 2.2;
+    const f = this.frameAt(d);
+    const h = lateral > 5.2 ? infTerrainProfile(d, side, lateral) : 0.02;
+    this._p.set(f.center.x + f.right.x * side * lateral, f.center.y + h - 0.08, f.center.z + f.right.z * side * lateral);
+    this._q.setFromAxisAngle(UP, rnd() * Math.PI * 2);
+    const s = 0.4 + rnd() * 0.42;
+    this._scale.set(s * (0.9 + rnd() * 0.45), s * (0.7 + rnd() * 0.5), s * (0.9 + rnd() * 0.45));
+    this._m.compose(this._p, this._q, this._scale);
+    bushes.setMatrixAt(k, this._m);
+    tint.setHSL(0.27 + rnd() * 0.05, 0.58 + rnd() * 0.22, 0.16 + rnd() * 0.1);
+    bushes.setColorAt(k, tint);
+  }
+  bushes.instanceMatrix.needsUpdate = true;
+  if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
+  bushes.castShadow = false;
+  bushes.receiveShadow = true;
+  bushes.frustumCulled = true;
+  bushes.computeBoundingSphere();
+  group.add(bushes);
+}
+scene.add(group);
     this.chunks.set(index, { group, start });
   }
 
@@ -3261,7 +3598,7 @@ void main() {
   p.z += cos(uTime * 0.09 + phase) * 5.0;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = (2.2 + sin(phase * 2.0) * 0.8) * uPixelRatio * (140.0 / max(1.0, -mv.z));
+  gl_PointSize = clamp((2.2 + sin(phase * 2.0) * 0.8) * uPixelRatio * (38.0 / max(1.0, -mv.z)), 1.0, 11.0);
   vFade = smoothstep(160.0, 20.0, -mv.z);
 }`,
     fragmentShader: `
@@ -3337,8 +3674,18 @@ function buildPhysicsWorld() {
   try { physicsWorld.integrationParameters.numSolverIterations = 8; } catch (err) {}
   // One enormous fixed plane follows the analytic road. Streaming road
   // geometry is visual only, so collision is seam-free and cheap.
-  const groundBody = physicsWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, INF_ROAD_Y - 1, 0));
-  physicsWorld.createCollider(RAPIER.ColliderDesc.cuboid(50000, 1, 50000).setFriction(1.0), groundBody);
+  // A huge local ground slab is tilted and re-centred under the car every
+  // few metres so suspension raycasts follow the descending grade. The
+  // visible road is still streamed geometry, so there is no seam.
+  const startFrame = track.frameAt(INF_START_S);
+  const groundAngle = -Math.atan(infRoadDY(INF_START_S));
+  physicsGroundBody = physicsWorld.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(startFrame.center.x, startFrame.center.y - Math.cos(groundAngle), startFrame.center.z)
+      .setRotation({ x: Math.sin(groundAngle / 2), y: 0, z: 0, w: Math.cos(groundAngle / 2) })
+  );
+  physicsWorld.createCollider(RAPIER.ColliderDesc.cuboid(50000, 1, 50000).setFriction(1.0), physicsGroundBody);
+  physicsGroundS = INF_START_S;
   carSim = new DropzoneVehicle(RAPIER, physicsWorld, {
     mass: 1250,
     half: { x: 0.94, y: 0.34, z: 2.08 },
@@ -3361,6 +3708,16 @@ function buildPhysicsWorld() {
   physicsAccumulator = 0;
 }
 
+function updatePhysicsGround(s, x, z) {
+  if (!physicsGroundBody) return;
+  const t = clamp(s, -200000, 200000);
+  if (Math.abs(t - physicsGroundS) < 0.35) return;
+  const dy = infRoadDY(t);
+  const angle = -Math.atan(dy);
+  physicsGroundBody.setTranslation({ x: x, y: infRoadY(t) - Math.cos(angle), z: z }, true);
+  physicsGroundBody.setRotation({ x: Math.sin(angle / 2), y: 0, z: 0, w: Math.cos(angle / 2) }, true);
+  physicsGroundS = t;
+}
 function settlePhysicsVehicle() {
   if (!carSim || !physicsWorld) return;
   const idle = { thr: 0, brk: 0, steer: 0, hand: 1 };
@@ -3387,6 +3744,7 @@ async function buildWorld() {
   setLoadStatus("CARVING THE ENDLESS FUJI ROAD");
   await nextFrame();
   track = await new InfinitePass().init();
+
   fuji = createMountFuji();
   setLoadStatus("SETTING THE CAR ON ITS WHEELS");
   await nextFrame();
@@ -3402,6 +3760,31 @@ async function buildWorld() {
 const vehicleRoot = new THREE.Group();
 vehicleRoot.name = "VehicleRoot";
 scene.add(vehicleRoot);
+
+// A soft contact patch anchors the car to the tarmac; the real shadow map is
+// intentionally soft and this keeps the tyres from looking pasted on.
+{
+ const c = document.createElement("canvas");
+ c.width = c.height = 128;
+ const g = c.getContext("2d");
+ const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+ grad.addColorStop(0, "rgba(0,0,0,0.72)");
+ grad.addColorStop(0.55, "rgba(0,0,0,0.38)");
+ grad.addColorStop(1, "rgba(0,0,0,0)");
+ g.fillStyle = grad;
+ g.fillRect(0, 0, 128, 128);
+ const tex = new THREE.CanvasTexture(c);
+ tex.colorSpace = THREE.SRGBColorSpace;
+ const blob = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.55, 4.85),
+  new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.78, depthWrite: false }),
+ );
+ blob.name = "ContactShadow";
+ blob.rotation.x = -Math.PI / 2;
+ blob.position.set(0, -0.60, 0.08);
+ blob.renderOrder = 2;
+ vehicleRoot.add(blob);
+}
 let carRig = null;
 
 const carPaint = new THREE.MeshStandardMaterial({ color: 0x9d2b26, metalness: 0.46, roughness: 0.28, envMapIntensity: 1.4 });
@@ -3413,7 +3796,7 @@ const tireMat = new THREE.MeshStandardMaterial({ color: 0x121313, roughness: 0.9
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xb3b4b0, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.3 });
 const brakeMat = new THREE.MeshStandardMaterial({ color: 0x2b2a28, metalness: 0.65, roughness: 0.5 });
 const headlightMat = new THREE.MeshStandardMaterial({ color: 0xfff7df, emissive: 0xffe2ae, emissiveIntensity: 2.2, roughness: 0.16, metalness: 0.3 });
-const brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x390906, emissive: 0xff1c06, emissiveIntensity: 1.1, roughness: 0.25, metalness: 0.1 });
+const brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x390906, emissive: 0xff0500, emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.1 });
 const exhaustMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.9, roughness: 0.3 });
 
 function makeNumberTexture() {
