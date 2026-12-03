@@ -3866,6 +3866,122 @@ function makeBox(w, h, d, mat, x, y, z) {
   return mesh;
 }
 
+function makeCockpitDialTexture() {
+ return makeCanvasTexture(256, 256, (ctx, w, h) => {
+ ctx.clearRect(0, 0, w, h);
+ const cx = w / 2, cy = h / 2, R = 118;
+ ctx.fillStyle = '#0b0c0b';
+ ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+ ctx.strokeStyle = '#4a4438'; ctx.lineWidth = 5;
+ ctx.beginPath(); ctx.arc(cx, cy, R - 3, 0, Math.PI * 2); ctx.stroke();
+ const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
+ for (let i = 0; i <= 18; i++) {
+ const t = i / 18;
+ const a = a0 + (a1 - a0) * t;
+ const major = i % 3 === 0;
+ const r0 = R - (major ? 24 : 14);
+ ctx.strokeStyle = i >= 15 ? '#e0502e' : '#cfc6b2';
+ ctx.lineWidth = major ? 5 : 2.5;
+ ctx.beginPath();
+ ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+ ctx.lineTo(cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8));
+ ctx.stroke();
+ if (major) {
+ ctx.fillStyle = '#cfc6b2';
+ ctx.font = '700 17px monospace';
+ ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+ ctx.fillText(String(Math.round(t * 180)), cx + Math.cos(a) * (R - 43), cy + Math.sin(a) * (R - 43));
+ }
+ }
+ ctx.fillStyle = '#7f7664';
+ ctx.font = '700 16px monospace';
+ ctx.textAlign = 'center';
+ ctx.fillText('KM/H', cx, cy + 42);
+ ctx.fillStyle = '#b8492c';
+ ctx.font = '700 13px monospace';
+ ctx.fillText('FUJI', cx, cy + 62);
+ });
+}
+const cockpitWheelMat = new THREE.MeshStandardMaterial({ color: 0x161514, roughness: 0.58, metalness: 0.35, emissive: 0x181310, emissiveIntensity: 0.55 });
+const cockpitGloveMat = new THREE.MeshStandardMaterial({ color: 0x24211d, roughness: 0.9, metalness: 0.02, emissive: 0x0c0a08, emissiveIntensity: 0.35 });
+const cockpitDialTexture = makeCockpitDialTexture();
+function createCockpitRig(parent) {
+ const rig = {};
+ const dash = makeBox(1.5, 0.075, 0.32, carPaintDark, 0, 1.055, -0.52);
+ dash.castShadow = false;
+ parent.add(dash);
+ const binnacle = makeBox(0.5, 0.20, 0.09, carPaintDark, 0.34, 1.185, -0.705);
+ binnacle.castShadow = false;
+ parent.add(binnacle);
+ const dial = new THREE.Mesh(
+ new THREE.PlaneGeometry(0.205, 0.205),
+ new THREE.MeshBasicMaterial({ map: cockpitDialTexture, transparent: true, depthWrite: false, toneMapped: false })
+ );
+ dial.position.set(0.34, 1.185, -0.657);
+ dial.renderOrder = 3;
+ parent.add(dial);
+ const needlePivot = new THREE.Group();
+ needlePivot.position.set(0.34, 1.185, -0.654);
+ const needle = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.078, 0.004), new THREE.MeshBasicMaterial({ color: 0xff6a32, toneMapped: false }));
+ needle.position.y = 0.032;
+ needlePivot.add(needle);
+ parent.add(needlePivot);
+ rig.speedNeedle = needlePivot;
+ const wheelMount = new THREE.Group();
+ wheelMount.position.set(0.34, 1.0, -0.43);
+ wheelMount.rotation.x = -0.26;
+ parent.add(wheelMount);
+ const wheelSpin = new THREE.Group();
+ wheelMount.add(wheelSpin);
+ const rim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.017, 8, 28), cockpitWheelMat);
+ rim.castShadow = false;
+ wheelSpin.add(rim);
+ const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.035, 12), carChrome);
+ hub.rotation.x = Math.PI / 2;
+ wheelSpin.add(hub);
+ const spokeGeo = new THREE.BoxGeometry(0.014, 0.128, 0.012);
+ for (const a of [0, Math.PI * 0.67, Math.PI * 1.33]) {
+ const spoke = new THREE.Mesh(spokeGeo, cockpitWheelMat);
+ spoke.position.set(Math.sin(a) * 0.07, Math.cos(a) * 0.07, 0);
+ spoke.rotation.z = -a;
+ spoke.castShadow = false;
+ wheelSpin.add(spoke);
+ }
+ const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.02), new THREE.MeshBasicMaterial({ color: 0xd94a2a, toneMapped: false }));
+ topMark.position.set(0, 0.155, 0.004);
+ wheelSpin.add(topMark);
+ for (const hx of [-0.145, 0.145]) {
+ const hand = new THREE.Mesh(new THREE.SphereGeometry(0.035, 7, 5), cockpitGloveMat);
+ hand.scale.set(1.0, 1.35, 0.72);
+ hand.position.set(hx, -0.026, 0.022);
+ hand.castShadow = false;
+ wheelSpin.add(hand);
+ }
+ rig.steerSpin = wheelSpin;
+ const shifter = new THREE.Group();
+ shifter.position.set(0.67, 0.93, -0.28);
+ shifter.add(makeBox(0.16, 0.035, 0.22, carPaintDark, 0, 0, 0));
+ const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.22, 8), carChrome);
+ stick.position.y = 0.115;
+ stick.castShadow = false;
+ shifter.add(stick);
+ const knob = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), carRed);
+ knob.position.y = 0.235;
+ knob.castShadow = false;
+ shifter.add(knob);
+ parent.add(shifter);
+ rig.shifter = shifter;
+ const eye = new THREE.Object3D();
+ eye.position.set(0.34, 1.265, 0.07);
+ parent.add(eye);
+ const look = new THREE.Object3D();
+ look.position.set(0.34, 1.105, -16);
+ parent.add(look);
+ rig.eye = eye;
+ rig.look = look;
+ return rig;
+}
+
 function createProceduralCar() {
   const root = new THREE.Group();
   root.name = "ProceduralCar";
@@ -4007,6 +4123,52 @@ function createProceduralCar() {
   };
 }
 
+function makeGlowTexture() {
+ const c = document.createElement("canvas");
+ c.width = c.height = 64;
+ const g = c.getContext("2d");
+ const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+ grad.addColorStop(0, "rgba(255,255,255,1)");
+ grad.addColorStop(0.25, "rgba(255,236,200,0.72)");
+ grad.addColorStop(0.62, "rgba(255,160,80,0.2)");
+ grad.addColorStop(1, "rgba(255,120,40,0)");
+ g.fillStyle = grad;
+ g.fillRect(0, 0, 64, 64);
+ const tex = new THREE.CanvasTexture(c);
+ tex.colorSpace = THREE.SRGBColorSpace;
+ return tex;
+}
+const glowTexture = makeGlowTexture();
+function addCarGlows(rig) {
+ if (!rig || !rig.root || rig.root.userData.tougeGlows) return;
+ rig.root.userData.tougeGlows = true;
+ const parent = rig.body || rig.root;
+ const make = (x, y, z, color, sx, sy, opacity) => {
+ const mat = new THREE.SpriteMaterial({ map: glowTexture, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
+ const s = new THREE.Sprite(mat);
+ s.position.set(x, y, z);
+ s.scale.set(sx, sy, 1);
+ s.renderOrder = 4;
+ parent.add(s);
+ return s;
+ };
+ make(-0.58, 0.72, 2.24, 0xffe6c0, 1.0, 0.55, 0.72);
+ make(0.58, 0.72, 2.24, 0xffe6c0, 1.0, 0.55, 0.72);
+ make(-0.62, 0.52, -2.28, 0xff1200, 0.86, 0.54, 0.42);
+ make(0.62, 0.52, -2.28, 0xff1200, 0.86, 0.54, 0.42);
+ // Physical rear lamp panels: the GLB lenses are unlit, so lay two hot
+ // red quads over the bumper for the twin round taillights of the reference.
+ const lensGeo = new THREE.PlaneGeometry(0.22, 0.062);
+ const lensMat = new THREE.MeshBasicMaterial({ color: 0xff0a00, toneMapped: false, fog: false });
+ for (const lx of [-0.56, 0.56]) {
+ const lens = new THREE.Mesh(lensGeo, lensMat);
+ lens.position.set(lx, 0.605, -2.205);
+ lens.rotation.y = Math.PI;
+ lens.renderOrder = 3;
+ parent.add(lens);
+ }
+ parent.userData.tailLensMat = lensMat;
+}
 function setCarRig(rig) {
   if (carRig) {
     vehicleRoot.remove(carRig.root);
@@ -4015,6 +4177,19 @@ function setCarRig(rig) {
   carRig = rig;
   carRig.root.position.set(0, 0, 0);
   vehicleRoot.add(carRig.root);
+ addCarGlows(carRig);
+ if (!carRig.cockpit) carRig.cockpit = createCockpitRig(carRig.body || carRig.root);
+if (!vehicleRoot.userData.headlight) {
+  // A single soft cone gives the road the warm headlight pool seen in the
+  // reference without the cost of per-lamp shadow maps.
+  const spot = new THREE.SpotLight(0xffd8a4, 260, 95, 0.95, 0.62, 1.25);
+  spot.position.set(0, 0.95, 1.9);
+  spot.target.position.set(0, -0.15, 26);
+  spot.castShadow = false;
+  vehicleRoot.add(spot, spot.target);
+  vehicleRoot.userData.headlight = spot;
+}
+carRig.root.add(new THREE.Object3D());
   $("carChip").textContent = "CAR · " + carRig.label;
   $("carChip").classList.toggle("ready", carRig.isCustom === true);
   $("garageCarStatus").innerHTML = carRig.isCustom
@@ -4040,26 +4215,114 @@ function findNodeByAliases(root, aliases) {
   return exact || partial;
 }
 
+function findWheelNodeByGeometry(root, sideSign, front) {
+ root.updateMatrixWorld(true);
+ const bodyBox = new THREE.Box3().setFromObject(root);
+ if (bodyBox.isEmpty()) return null;
+ const midZ = (bodyBox.min.z + bodyBox.max.z) * 0.5;
+ const candidates = [];
+ const tmpBox = new THREE.Box3();
+ const tmpCenter = new THREE.Vector3();
+ root.traverse((obj) => {
+ if (!obj.name || obj.isMesh) return;
+ const n = normalizeNodeName(obj.name);
+ if (!n.includes("hub") && !n.includes("wheel") && !n.includes("tire") && !n.includes("rim")) return;
+ if (/brake|disk|disc|caliper/.test(n)) return;
+ tmpBox.setFromObject(obj);
+ if (tmpBox.isEmpty()) return;
+ tmpBox.getCenter(tmpCenter);
+ if (Math.sign(tmpCenter.x) !== sideSign) return;
+ if ((tmpCenter.z > midZ) !== front) return;
+ candidates.push({ obj, x: Math.abs(tmpCenter.x) });
+ });
+ candidates.sort((a, b) => b.x - a.x);
+ return candidates.length ? candidates[0].obj : null;
+}
+
+// Supplied glTF exports frequently bake the wheel offset into the vertices and
+// leave the node at the origin. The spin group is therefore placed on the
+// wheel bounding-box centre and the node keeps its original offset inside it.
 function wrapCustomWheel(node, key) {
-  if (!node) return null;
-  if (node.isBone) {
-    return { spinNode: node, steerNode: null, baseSteerY: 0, radius: TOUGE_CONFIG.car.wheelRadius, lastSpin: 0 };
-  }
-  const parent = node.parent;
-  if (!parent) return { spinNode: node, steerNode: null, baseSteerY: 0, radius: TOUGE_CONFIG.car.wheelRadius, lastSpin: 0 };
-  const steerGroup = new THREE.Group();
-  steerGroup.name = "TOUGE_Steer_" + key;
-  steerGroup.position.copy(node.position);
-  steerGroup.userData.tougeBaseY = steerGroup.position.y;
-  parent.add(steerGroup);
-  node.position.set(0, 0, 0);
-  steerGroup.add(node);
-  return { spinNode: node, steerNode: steerGroup, baseSteerY: 0, radius: TOUGE_CONFIG.car.wheelRadius, lastSpin: 0 };
+ if (!node) return null;
+ const parent = node.parent;
+ const radius = TOUGE_CONFIG.car.wheelRadius;
+ if (!parent || node.isBone) {
+ return { spinNode: node, steerNode: null, baseSteerY: 0, radius, lastSpin: 0 };
+ }
+ parent.updateMatrixWorld(true);
+ const box = new THREE.Box3().setFromObject(node);
+ const hub = box.isEmpty() ? node.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
+ parent.worldToLocal(hub);
+ const original = node.position.clone();
+ const steerGroup = new THREE.Group();
+ steerGroup.name = "TOUGE_Steer_" + key;
+ steerGroup.position.copy(hub);
+ steerGroup.userData.tougeBaseY = hub.y;
+ const spinGroup = new THREE.Group();
+ spinGroup.name = "TOUGE_Spin_" + key;
+ parent.add(steerGroup);
+ steerGroup.add(spinGroup);
+ spinGroup.add(node);
+ // Keep the original world placement while moving the rotation origin to the hub.
+ node.position.copy(original).sub(hub);
+ return { spinNode: spinGroup, steerNode: steerGroup, baseSteerY: 0, radius, lastSpin: 0 };
 }
 
 function createProxyWheel(radius, width) {
   const assembly = createWheelAssembly(radius, width);
   return assembly;
+}
+
+function mergeStaticCarMeshes(root, body) {
+  const wheelRe = /^TOUGE_(Spin|Steer)_/;
+  const groups = new Map();
+  const candidates = [];
+  body.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(body.matrixWorld).invert();
+  const rel = new THREE.Matrix4();
+  body.traverse((obj) => {
+    if (!obj.isMesh || obj.isSkinnedMesh) return;
+    if (!obj.geometry) return;
+    if (obj.geometry.morphAttributes && Object.keys(obj.geometry.morphAttributes).length) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    if (mats.length !== 1 || !mats[0] || mats[0].transparent) return;
+    let owned = false;
+    obj.traverseAncestors((a) => {
+      if (!a.name) return;
+      if (wheelRe.test(a.name) || /(wheel|hub|tyre|tire|rim|brake|disk|disc|caliper|light|lamp|tail|head|emissive|rear|kit|interior|glass|window|exhaust|mirror|chrome)/i.test(a.name)) owned = true;
+    });
+    if (owned || /(wheel|hub|tyre|tire|rim|brake|disk|disc|caliper|light|lamp|tail|head|emissive|rear|kit|interior|glass|window|exhaust|mirror|chrome)/i.test(obj.name || '')) return;
+    const attrs = Object.keys(obj.geometry.attributes).sort().join(',');
+    const key = mats[0].uuid + '|' + attrs + '|' + (obj.geometry.index ? 'i' : 'n');
+    if (!groups.has(key)) groups.set(key, { material: mats[0], source: obj, list: [] });
+    groups.get(key).list.push(obj);
+  });
+  for (const g of groups.values()) {
+    if (g.list.length < 2) continue;
+    const geos = [];
+    for (const obj of g.list) {
+      obj.updateWorldMatrix(true, false);
+      rel.copy(inv).multiply(obj.matrixWorld);
+      const geo = obj.geometry.clone();
+      geo.applyMatrix4(rel);
+      geos.push(geo);
+    }
+    let merged = null;
+    try { merged = mergeGeometries(geos, false); } catch (err) { merged = null; }
+    if (!merged) { geos.forEach((g2) => g2.dispose()); continue; }
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, g.material);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.name = 'TOUGE_MergedCar_' + (g.source.name || 'part');
+    body.add(mesh);
+    for (const obj of g.list) {
+      if (obj.parent) obj.parent.remove(obj);
+      obj.geometry.dispose();
+    }
+    candidates.push(mesh);
+  }
+  return candidates.length;
 }
 
 function buildCustomCar(gltfScene, label, metrics = {}) {
@@ -4117,11 +4380,34 @@ function buildCustomCar(gltfScene, label, metrics = {}) {
     }
   });
 
-  const wheelNodes = {
-    FL: findNodeByAliases(model, CAR_RIG_CONFIG.wheelFL),
-    FR: findNodeByAliases(model, CAR_RIG_CONFIG.wheelFR),
-    RL: findNodeByAliases(model, CAR_RIG_CONFIG.wheelRL),
-    RR: findNodeByAliases(model, CAR_RIG_CONFIG.wheelRR),
+  function findTireByGeometry(root, sideSign, front) {
+ root.updateMatrixWorld(true);
+ const bodyBox = new THREE.Box3().setFromObject(root);
+ if (bodyBox.isEmpty()) return null;
+ const midZ = (bodyBox.min.z + bodyBox.max.z) * 0.5;
+ const candidates = [];
+ const tmpBox = new THREE.Box3();
+ const tmpCenter = new THREE.Vector3();
+ root.traverse((obj) => {
+ if (!obj.isMesh || !obj.parent) return;
+ const n = normalizeNodeName((obj.name || "") + (obj.parent.name || ""));
+ if (!n.includes("tyre") && !n.includes("tire")) return;
+ if (n.includes("brake") || n.includes("disk") || n.includes("disc")) return;
+ tmpBox.setFromObject(obj);
+ if (tmpBox.isEmpty()) return;
+ tmpBox.getCenter(tmpCenter);
+ if (Math.sign(tmpCenter.x) !== sideSign) return;
+ if ((tmpCenter.z > midZ) !== front) return;
+ candidates.push({ obj, x: Math.abs(tmpCenter.x) });
+ });
+ candidates.sort((a, b) => b.x - a.x);
+ return candidates.length ? candidates[0].obj : null;
+}
+
+const wheelNodes = {    FL: findTireByGeometry(model, -1, true) || findWheelNodeByGeometry(model, -1, true) || findNodeByAliases(model, CAR_RIG_CONFIG.wheelFL),
+    FR: findTireByGeometry(model, 1, true) || findWheelNodeByGeometry(model, 1, true) || findNodeByAliases(model, CAR_RIG_CONFIG.wheelFR),
+    RL: findTireByGeometry(model, -1, false) || findWheelNodeByGeometry(model, -1, false) || findNodeByAliases(model, CAR_RIG_CONFIG.wheelRL),
+    RR: findTireByGeometry(model, 1, false) || findWheelNodeByGeometry(model, 1, false) || findNodeByAliases(model, CAR_RIG_CONFIG.wheelRR),
   };
   const steerNodes = {
     FL: findNodeByAliases(model, CAR_RIG_CONFIG.steerFL),
@@ -4156,7 +4442,40 @@ function buildCustomCar(gltfScene, label, metrics = {}) {
     if (key === "FL" || key === "FR") frontSteer[key] = entry.steerNode;
   }
 
-  const brakeNodes = [];
+  // Gather the remaining tyre / brake / disc meshes for each corner and attach
+// them to the matching spin pivot. Exports split a wheel over several objects,
+// so spinning only the hub node leaves the tyre behind.
+const wheelPartRe = /(hub|tyre|tire|rim|brake|disk|disc|caliper)/;
+const wheelParts = [];
+model.traverse((obj) => {
+ if (!obj.isMesh || !obj.name) return;
+ const n = normalizeNodeName(obj.name);
+ if (!wheelPartRe.test(n)) return;
+ wheelParts.push(obj);
+});
+const pivotPos = new THREE.Vector3();
+const partBox = new THREE.Box3();
+const partCenter = new THREE.Vector3();
+for (const key of ["FL", "FR", "RL", "RR"]) {
+ const entry = wheels[key];
+ if (!entry || !entry.spinNode) continue;
+ entry.spinNode.updateWorldMatrix(true, false);
+ entry.spinNode.getWorldPosition(pivotPos);
+ for (const part of wheelParts) {
+ let owned = false;
+ part.traverseAncestors((a) => { if (a.name && a.name.startsWith("TOUGE_Spin_")) owned = true; });
+ if (owned) continue;
+ partBox.setFromObject(part);
+ if (partBox.isEmpty()) continue;
+ partBox.getCenter(partCenter);
+ if (Math.abs(partCenter.x - pivotPos.x) > 0.62) continue;
+ if (Math.abs(partCenter.z - pivotPos.z) > 0.7) continue;
+ if (Math.abs(partCenter.y - pivotPos.y) > 0.55) continue;
+ entry.spinNode.attach(part);
+ }
+}
+
+const brakeNodes = [];
   model.traverse((obj) => {
     if (!obj.name) return;
     const n = normalizeNodeName(obj.name);
@@ -4183,6 +4502,8 @@ function buildCustomCar(gltfScene, label, metrics = {}) {
     const n = normalizeNodeName(obj.name);
     if (CAR_RIG_CONFIG.exhaust.some((a) => n.includes(normalizeNodeName(a)))) exhaustNodes.push(obj);
   });
+
+  mergeStaticCarMeshes(root, bodyPivot);
 
   return {
     root, body: bodyPivot, wheels, frontSteer, brakeMats, exhaustNodes,
@@ -4250,6 +4571,23 @@ async function loadCustomCarModel(source, labelHint = "") {
     const label = labelHint || (primaryFile ? primaryFile.name.replace(/\.[^.]+$/, "") : url.split("/").pop().replace(/\.[^.]+$/, ""));
     const rig = buildCustomCar(gltf.scene, label.toUpperCase().slice(0, 26), { files: files.length });
     rig.root.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const lm = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of lm) {
+        if (!mat || !/light/i.test(mat.name || "")) continue;
+        mat.userData.tougeLight = true;
+        mat.map = taillightTexture;
+        mat.emissiveMap = taillightTexture;
+        mat.color.setHex(0xffffff);
+        if (mat.emissive) mat.emissive.setHex(0xffffff);
+        mat.emissiveIntensity = 2.0;
+        mat.roughness = 0.3;
+        mat.userData.tougeTail = true;
+        mat.userData.tougeBaseEmissive = 1.7;
+        if (!rig.brakeMats.includes(mat)) rig.brakeMats.push(mat);
+      }
+    });
+    rig.root.traverse((obj) => {
       if (!obj.isMesh || !obj.geometry) return;
       obj.geometry.computeBoundingBox();
       const bb = obj.geometry.boundingBox;
@@ -4259,10 +4597,12 @@ async function loadCustomCarModel(source, labelHint = "") {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           if (!m || m.userData.tougeTail) continue;
+          if (m.userData.tougeLight) continue;
           m.userData.tougeTail = true;
-          m.userData.tougeBaseEmissive = 0.28;
-          if (m.emissive) m.emissive.setHex(0xff1c06);
-          m.emissiveIntensity = 0.28;
+          m.userData.tougeBaseEmissive = 0.5;
+ if (m.emissive) m.emissive.setHex(0xff1c06);
+ if (m.emissiveMap) m.emissiveMap = null;
+ m.emissiveIntensity = 0.5;
           if (!rig.brakeMats.includes(m)) rig.brakeMats.push(m);
         }
       }
@@ -5338,19 +5678,37 @@ function updateVehicle(dt) {
   player.lastAx = (player.speed - prevSpeed) / Math.max(dt, 0.0001);
   game.topSpeed = Math.max(game.topSpeed, player.speed * 3.6);
   updateVehicleOrientation(dt, frame);
+ updateCockpit(dt);
   updateDriftAndScore(dt, frame);
   updateProgress(frame);
   updateEffects(dt, frame);
 }
 
 
+function updateCockpit(dt) {
+ const cockpit = carRig && carRig.cockpit;
+ if (!cockpit) return;
+ const steerTarget = -player.steerVisual * 2.35;
+ cockpit.steerSpin.rotation.z = damp(cockpit.steerSpin.rotation.z, steerTarget, 16, Math.max(dt, 0.001));
+ const kmh = Math.abs(player.longSpeed) * 3.6;
+ const speedT = clamp(kmh / 190, 0, 1);
+ cockpit.speedNeedle.rotation.z = 2.356 - speedT * 4.712;
+ let gearIndex = 0;
+ const gearSteps = [30, 58, 90, 124, 160, 198];
+ while (gearIndex < gearSteps.length - 1 && kmh > gearSteps[gearIndex]) gearIndex++;
+ const slotZ = gearIndex === 0 ? 0.16 : (gearIndex % 2 === 0 ? 0.13 : -0.13);
+ const slotX = -0.1 + Math.min(gearIndex, 6) * 0.045;
+ cockpit.shifter.rotation.z = damp(cockpit.shifter.rotation.z, slotZ, 9, Math.max(dt, 0.001));
+ cockpit.shifter.rotation.x = damp(cockpit.shifter.rotation.x, slotX, 9, Math.max(dt, 0.001));
+}
+
 function updateEffects(dt, frame) {
   if (!carRig) return;
   vehicleRoot.updateMatrixWorld(true);
   const rearWheels = [-0.82, 0.82];
-  const smoking = (player.drifting || controls.handbrake) && player.speed > 4.5;
+  const smoking = player.speed > 5.5 && (player.drifting || controls.handbrake || (player.brake > 0.65 && Math.abs(player.longSpeed) > 5) || player.slipDeg > 8);
   player.smokeTimer += dt;
-  if (smoking && player.smokeTimer > 0.018) {
+  if (smoking && player.smokeTimer > 0.013) {
     player.smokeTimer = 0;
     for (const x of rearWheels) {
       const world = new THREE.Vector3(x, 0.15, -1.38);
