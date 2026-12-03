@@ -4637,14 +4637,41 @@ setCarRig(createProceduralCar());
 const NPC_IDS = ["compact", "hatchback", "minivan", "offroad", "pickup", "sedan", "sport", "suv", "wagon"];
 const NPC_PAINTS = [0xd84434, 0x2f78b7, 0xe6b83c, 0xeee8dc, 0x3f8b55, 0xd9772f, 0x7851a9, 0xb9bcc2, 0x263b5a, 0xa83c4d];
 const traffic = [];
+// Wrong-way descent: four waves of oncoming traffic. Each wave blocks three
+// lanes and leaves one lane open; the open lanes form an adjacent-lane
+// slalom, so there is always a physical route through the formation. All cars
+// cruise at one speed so the openings do not drift apart.
+const TRAFFIC_OPEN_LANES = [1, 2, 1, 0];
+const TRAFFIC_FIRST_GAP = 280;
+const TRAFFIC_WAVE_GAP = 180;
+const TRAFFIC_SPEED = 17.5;
+const TRAFFIC_SLOT_OFFSETS = [-4.2, 0, 4.2];
+const TRAFFIC_CRASH_SPEED = 12;
+const trafficWaves = [];
 const TRAFFIC_SPECS = [];
-for (let i = 0; i < 30; i++) {
-  TRAFFIC_SPECS.push({
-    offset: 130 + i * 42 + (i % 4) * 23,
-    dir: i % 4 === 3 ? -1 : 1,
-    speed: 10.8 + (i * 1.37) % 5.2,
-  });
-}
+TRAFFIC_OPEN_LANES.forEach((openLane, waveIndex) => {
+  const wave = {
+    index: waveIndex,
+    openLane,
+    distance: INF_START_S + TRAFFIC_FIRST_GAP + waveIndex * TRAFFIC_WAVE_GAP,
+    cars: [],
+  };
+  trafficWaves.push(wave);
+  let slot = 0;
+  for (let laneIndex = 0; laneIndex < LANE_OFFSETS.length; laneIndex++) {
+    if (laneIndex === openLane) continue;
+    const slotOffset = TRAFFIC_SLOT_OFFSETS[slot++];
+    TRAFFIC_SPECS.push({
+      waveIndex,
+      laneIndex,
+      slotOffset,
+      distance: wave.distance + slotOffset,
+      lane: LANE_OFFSETS[laneIndex],
+      dir: -1,
+      speed: TRAFFIC_SPEED,
+    });
+  }
+});
 
 function sampleTrafficPose(distance, out) {
   const f = track.frameAt(distance);
@@ -4759,12 +4786,16 @@ async function loadNpcTraffic() {
     const width = clamp(meta.width || 1.85, 1.5, 2.3);
     const length = clamp(meta.length || 4.2, 3.0, 5.4);
     const height = clamp(meta.height || 1.35, 1.0, 1.9);
+    const wave = trafficWaves[spec.waveIndex];
     const car = {
       root, meta, width, length, height,
-      distance: INF_START_S + spec.offset,
-      baseOffset: spec.offset,
+      distance: spec.distance,
+      wave,
+      lane: spec.lane,
+      laneIndex: spec.laneIndex,
+      slotOffset: spec.slotOffset,
       dir: spec.dir, speed: spec.speed,
-      lane: spec.dir > 0 ? -2.35 : 2.45,
+      shove: 0, bumpYaw: 0,
       wheelBones, steerBones,
       steer: 0, spin: 0, hitCd: 0,
       pose: {
@@ -4772,6 +4803,7 @@ async function loadNpcTraffic() {
         side: new THREE.Vector3(), normal: new THREE.Vector3(), yaw: 0, bank: 0, index: 0,
       },
     };
+    wave.cars.push(car);
     sampleTrafficPose(car.distance, car.pose);
     forward.copy(car.pose.tangent).multiplyScalar(car.dir).normalize();
     right.crossVectors(car.pose.normal, forward).normalize();
@@ -4785,42 +4817,219 @@ async function loadNpcTraffic() {
     root.quaternion.setFromRotationMatrix(basis);
     root.updateMatrixWorld(true);
 
-    // Traffic is deliberately non-physical. A kinematic Rapier box can
-    // catapult the player over the map, so contact is resolved as a run-ending
-    // crash in updateTraffic instead.
+    // Traffic stays kinematic so a bad Rapier contact cannot catapult the
+    // player. The player body is only pushed by the impulse resolved in
+    // updateTraffic when the two oriented boxes actually touch.
     traffic.push(car);
   });
   console.info("Ambient traffic:", traffic.length, "cars from", loaded.length, "models");
 }
 
+// Oriented-box check against the player. The old code used one axis-aligned
+// box around every traffic car, so side swipes triggered a crash a car width
+// early. This tests both bodies on both sets of axes and returns the smallest
+// separating axis.
+function trafficOverlap(car) {
+  const cyaw = car.yaw + car.bumpYaw;
+  const cfx = Math.sin(cyaw), cfz = Math.cos(cyaw);
+  const crx = Math.cos(cyaw), crz = -Math.sin(cyaw);
+  const pfx = Math.sin(player.heading), pfz = Math.cos(player.heading);
+  const prx = Math.cos(player.heading), prz = -Math.sin(player.heading);
+  const dx = player.pos.x - car.root.position.x;
+  const dz = player.pos.z - car.root.position.z;
+  const halfW = car.width * 0.5;
+  const halfL = car.length * 0.5;
+  const pW = carSim ? carSim.d.half.x : 0.94;
+  const pL = carSim ? carSim.d.half.z : 2.08;
+  const axes = [[cfx, cfz], [crx, crz], [pfx, pfz], [prx, prz]];
+  let overlap = Infinity;
+  let nx = 0, nz = 0;
+  for (const axis of axes) {
+    const ax = axis[0], az = axis[1];
+    const dist = Math.abs(dx * ax + dz * az);
+    const rc = halfL * Math.abs(cfx * ax + cfz * az) + halfW * Math.abs(crx * ax + crz * az);
+    const rp = pL * Math.abs(pfx * ax + pfz * az) + pW * Math.abs(prx * ax + prz * az);
+    const ov = rc + rp - dist;
+    if (ov <= 0) return null;
+    if (ov < overlap) { overlap = ov; nx = ax; nz = az; }
+  }
+  if (dx * nx + dz * nz < 0) { nx = -nx; nz = -nz; }
+  return { nx, nz };
+}
+
+// Pick the side of the box the player is actually on. The minimum-overlap
+// axis is not enough: two same-width cars nose-to-tail have a smaller lateral
+// overlap than a longitudinal one, which used to shove rear-end hits sideways.
+function trafficContactNormal(car, fallbackX, fallbackZ) {
+  const cyaw = car.yaw + car.bumpYaw;
+  const cfx = Math.sin(cyaw), cfz = Math.cos(cyaw);
+  const crx = Math.cos(cyaw), crz = -Math.sin(cyaw);
+  const dx = player.pos.x - car.root.position.x;
+  const dz = player.pos.z - car.root.position.z;
+  const along = dx * cfx + dz * cfz;
+  const side = dx * crx + dz * crz;
+  const halfW = car.width * 0.5;
+  const halfL = car.length * 0.5;
+  const pW = carSim ? carSim.d.half.x : 0.94;
+  const pL = carSim ? carSim.d.half.z : 2.08;
+  const forwardSpan = Math.max(0.01, halfL + pL);
+  const sideSpan = Math.max(0.01, halfW + pW);
+  const forwardRatio = Math.abs(along) / forwardSpan;
+  const sideRatio = Math.abs(side) / sideSpan;
+  // Same-lane traffic is longitudinally aligned; a car alongside is laterally
+  // aligned. Only fall back to the larger centre offset for corner hits.
+  const alignedForward = Math.abs(side) <= sideSpan * 0.45;
+  const alignedSide = Math.abs(along) <= forwardSpan * 0.45;
+  const useForward = alignedForward || (!alignedSide && forwardRatio >= sideRatio);
+  if (useForward && Math.abs(along) > 0.001) {
+    const s = along >= 0 ? 1 : -1;
+    return { nx: cfx * s, nz: cfz * s };
+  }
+  if (Math.abs(side) > 0.001) {
+    const s = side >= 0 ? 1 : -1;
+    return { nx: crx * s, nz: crz * s };
+  }
+  return { nx: fallbackX, nz: fallbackZ };
+}
+
+function trafficSeparation(car, nx, nz) {
+  const cyaw = car.yaw + car.bumpYaw;
+  const cfx = Math.sin(cyaw), cfz = Math.cos(cyaw);
+  const crx = Math.cos(cyaw), crz = -Math.sin(cyaw);
+  const pfx = Math.sin(player.heading), pfz = Math.cos(player.heading);
+  const prx = Math.cos(player.heading), prz = -Math.sin(player.heading);
+  const dx = player.pos.x - car.root.position.x;
+  const dz = player.pos.z - car.root.position.z;
+  const halfW = car.width * 0.5;
+  const halfL = car.length * 0.5;
+  const pW = carSim ? carSim.d.half.x : 0.94;
+  const pL = carSim ? carSim.d.half.z : 2.08;
+  const dist = Math.abs(dx * nx + dz * nz);
+  const rc = halfL * Math.abs(cfx * nx + cfz * nz) + halfW * Math.abs(crx * nx + crz * nz);
+  const rp = pL * Math.abs(pfx * nx + pfz * nz) + pW * Math.abs(prx * nx + prz * nz);
+  return rc + rp - dist;
+}
+
+function resetTrafficWaves(baseS = INF_START_S) {
+  for (const wave of trafficWaves) {
+    wave.distance = baseS + TRAFFIC_FIRST_GAP + wave.index * TRAFFIC_WAVE_GAP;
+    for (const car of wave.cars) {
+      car.distance = wave.distance + car.slotOffset;
+      car.shove = 0;
+      car.bumpYaw = 0;
+      car.hitCd = 0;
+    }
+  }
+}
+
+function respawnWave(wave, playerS) {
+  // Put the wave at the far end of the oncoming queue, never on top of the
+  // player or another formation.
+  let frontmost = -Infinity;
+  for (const other of trafficWaves) {
+    if (other !== wave) frontmost = Math.max(frontmost, other.distance);
+  }
+  const behindQueue = Number.isFinite(frontmost)
+    ? frontmost + TRAFFIC_WAVE_GAP
+    : playerS + 300;
+  wave.distance = Math.max(playerS + 300, behindQueue);
+  for (const car of wave.cars) {
+    car.distance = wave.distance + car.slotOffset;
+    car.shove = 0;
+    car.bumpYaw = 0;
+    car.hitCd = 0;
+  }
+}
+
+// Traffic stays kinematic so it cannot catapult the player, but contact is now
+// resolved as an impulse: the player is pushed out along the contact normal and
+// both cars visibly shove away. Only a genuinely hard hit ends the run.
+function resolveTrafficContact(car, hit) {
+  if (!carSim) return;
+  const body = carSim.body;
+  const t = body.translation();
+  const v = body.linvel();
+  const w = body.angvel();
+  const tvx = Math.sin(car.yaw) * car.speed;
+  const tvz = Math.cos(car.yaw) * car.speed;
+  const rvx = v.x - tvx;
+  const rvz = v.z - tvz;
+  const normal = trafficContactNormal(car, hit.nx, hit.nz);
+  const cnx = normal.nx;
+  const cnz = normal.nz;
+  const push = Math.max(0.02, trafficSeparation(car, cnx, cnz)) + 0.035;
+  body.setTranslation({
+    x: t.x + cnx * push,
+    y: t.y,
+    z: t.z + cnz * push,
+  }, true);
+  const closing = Math.max(0, -(rvx * cnx + rvz * cnz));
+  const impulse = Math.min(14, closing * 0.85);
+  const scrub = 1 - clamp(0.055 + closing * 0.012, 0.055, 0.38);
+  const vnx = (v.x + cnx * impulse) * scrub;
+  const vnz = (v.z + cnz * impulse) * scrub;
+  body.setLinvel({ x: vnx, y: v.y * 0.97, z: vnz }, true);
+  const pfx = Math.sin(player.heading), pfz = Math.cos(player.heading);
+  const cross = cnx * pfz - cnz * pfx;
+  const yawKick = clamp(cross * closing * 0.075, -2.4, 2.4);
+  body.setAngvel({ x: w.x * 0.9, y: w.y * 0.8 + yawKick, z: w.z * 0.9 }, true);
+  player.velocity.set(vnx, v.y * 0.97, vnz);
+  triggerImpact(clamp(0.3 + closing / 24, 0.3, 1));
+  car.hitCd = closing > TRAFFIC_CRASH_SPEED ? 0.9 : 0.22;
+  const cyaw = car.yaw + car.bumpYaw;
+  const crx = Math.cos(cyaw);
+  const crz = -Math.sin(cyaw);
+  car.shove = clamp(car.shove - (cnx * crx + cnz * crz) * closing * 0.045, -1.15, 1.15);
+  car.bumpYaw = clamp(car.bumpYaw + cross * 0.12, -0.2, 0.2);
+  spawnImpactSparks(
+    (player.pos.x + car.root.position.x) * 0.5,
+    player.pos.y + 0.6,
+    (player.pos.z + car.root.position.z) * 0.5,
+    closing > 8 ? 14 : 6
+  );
+  if (closing > TRAFFIC_CRASH_SPEED) crashRun("HEAD-ON TRAFFIC");
+  else failDrift("TRAFFIC CONTACT");
+}
+
+const trafficUp = new THREE.Vector3(0, 1, 0);
+const trafficSpinQ = new THREE.Quaternion();
+const trafficSteerQ = new THREE.Quaternion();
+const trafficForward = new THREE.Vector3();
+const trafficRight = new THREE.Vector3();
+const trafficBasis = new THREE.Matrix4();
+
 function updateTraffic(dt) {
   if (!traffic.length) return;
   const playerS = player.frame ? player.frame.distance : track.getFrame(player.pos.x, player.pos.z).distance;
-  const yAxis = new THREE.Vector3(0, 1, 0);
-  const qSpin = new THREE.Quaternion();
-  const qSteer = new THREE.Quaternion();
-  const forward = new THREE.Vector3();
-  const right = new THREE.Vector3();
-  const basis = new THREE.Matrix4();
+  for (const wave of trafficWaves) {
+    if (dt > 0) wave.distance -= TRAFFIC_SPEED * dt;
+    if (wave.distance < playerS - 130) respawnWave(wave, playerS);
+  }
   for (const car of traffic) {
-    if (dt > 0) car.distance += car.dir * car.speed * dt;
-    if (car.distance < playerS - 140 || car.distance > playerS + 1050) {
-      car.distance = playerS + 180 + ((car.baseOffset * 7.31) % 740);
-      car.hitCd = 0;
+    if (dt > 0) {
+      car.distance = car.wave.distance + car.slotOffset;
+      car.shove = damp(car.shove, 0, 3.0, dt);
+      car.bumpYaw = damp(car.bumpYaw, 0, 3.2, dt);
     }
     sampleTrafficPose(car.distance, car.pose);
     const p = car.pose;
-    forward.copy(p.tangent).multiplyScalar(car.dir).normalize();
-    right.crossVectors(p.normal, forward).normalize();
-    basis.makeBasis(right, p.normal, forward);
-    const groundY = p.center.y + Math.tan(p.bank) * car.lane;
-    car.root.position.set(
-      p.center.x + p.right.x * car.lane,
-      groundY + 0.02,
-      p.center.z + p.right.z * car.lane
+    trafficForward.copy(p.tangent).multiplyScalar(car.dir).normalize();
+    trafficRight.crossVectors(p.normal, trafficForward).normalize();
+    trafficBasis.makeBasis(trafficRight, p.normal, trafficForward);
+    const lane = clamp(
+      car.lane + car.shove,
+      -RAIL_OFFSET + car.width * 0.5 + 0.12,
+      RAIL_OFFSET - car.width * 0.5 - 0.12
     );
-    car.root.quaternion.setFromRotationMatrix(basis);
-    car.yaw = Math.atan2(forward.x, forward.z);
+    const groundY = p.center.y + Math.tan(p.bank) * lane;
+    car.root.position.set(
+      p.center.x + p.right.x * lane,
+      groundY + 0.02,
+      p.center.z + p.right.z * lane
+    );
+    car.root.quaternion.setFromRotationMatrix(trafficBasis);
+    if (Math.abs(car.bumpYaw) > 0.0001) car.root.rotateY(car.bumpYaw);
+    car.yaw = Math.atan2(trafficForward.x, trafficForward.z);
 
     // Gentle visual steering from the curvature just ahead.
     const ahead = track.frameAt(car.distance + car.dir * 12);
@@ -4831,25 +5040,22 @@ function updateTraffic(dt) {
     car.steer = damp(car.steer, targetSteer, 4.5, Math.max(0.001, dt));
     car.spin += car.speed / 0.31 * dt;
     for (const entry of car.wheelBones) {
-      qSpin.setFromAxisAngle(yAxis, -car.spin);
-      entry.bone.quaternion.copy(entry.rest).multiply(qSpin);
+      trafficSpinQ.setFromAxisAngle(trafficUp, -car.spin);
+      entry.bone.quaternion.copy(entry.rest).multiply(trafficSpinQ);
     }
     for (const entry of car.steerBones) {
-      qSteer.setFromAxisAngle(yAxis, car.steer);
-      entry.bone.quaternion.copy(entry.rest).multiply(qSteer);
+      trafficSteerQ.setFromAxisAngle(trafficUp, car.steer);
+      entry.bone.quaternion.copy(entry.rest).multiply(trafficSteerQ);
     }
 
     car.hitCd = Math.max(0, car.hitCd - dt);
-    if (game.started && !game.finished && car.hitCd <= 0 && player.speed > 3) {
-      const dx = player.pos.x - car.root.position.x;
-      const dz = player.pos.z - car.root.position.z;
-      const along = dx * Math.sin(car.yaw) + dz * Math.cos(car.yaw);
-      const side = dx * Math.cos(car.yaw) - dz * Math.sin(car.yaw);
-      if (Math.abs(along) < car.length * 0.5 + 2.05 && Math.abs(side) < car.width * 0.5 + 1.02) {
-        car.hitCd = 1.3;
-        player.impactShake = Math.max(player.impactShake, 1.25);
-        if (audio && audio.impact) audio.impact(0.95);
-        crashRun("TRAFFIC COLLISION");
+    if (
+      game.started && !game.finished && !game.garageOpen && game.countdown <= 0 &&
+      player.crashTimer <= 0 && car.hitCd <= 0
+    ) {
+      const hit = trafficOverlap(car);
+      if (hit) {
+        resolveTrafficContact(car, hit);
         return;
       }
     }
