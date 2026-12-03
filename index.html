@@ -6240,6 +6240,7 @@ function handleKeyDown(event) {
   }
   if (code === "KeyM") { if (audio) audio.toggleMute(); return; }
   if (code === "KeyG") { toggleGarage(); return; }
+ if (code === "KeyC") { cycleCameraMode(); return; }
   if (code === "Escape") { if (game.garageOpen) closeGarage(); return; }
   if (code === "KeyR") { resetToCheckpoint(); return; }
   if (code === "Space" && !game.started) {
@@ -6277,6 +6278,17 @@ const camDesired = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 const fujiDir = new THREE.Vector3();
 const fujiSide = new THREE.Vector3();
+const camQuat = new THREE.Quaternion();
+
+let cameraMode = 0;
+const CAMERA_MODES = ["CHASE", "COCKPIT"];
+function cycleCameraMode() {
+ cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
+ cameraState.initialized = false;
+ const chip = $("cameraChip");
+ if (chip) { chip.textContent = "CAM · " + CAMERA_MODES[cameraMode]; chip.classList.toggle("ready", cameraMode === 1); }
+ showToast("CAMERA · " + CAMERA_MODES[cameraMode]);
+}
 
 function clampCameraToTerrain(vec) {
   if (!terrainData) return;
@@ -6317,24 +6329,39 @@ function updateCamera(dt) {
     lookLambda = 3.0;
   } else {
     cameraState.steer = damp(cameraState.steer, player.steerInput, 1.9, dt);
-    cameraState.heading = dampAngle(cameraState.heading, player.heading + cameraState.steer * 0.045, 3.15, dt);
-    camForward.set(Math.sin(cameraState.heading), 0, Math.cos(cameraState.heading)).normalize();
-    camRight.set(Math.cos(cameraState.heading), 0, -Math.sin(cameraState.heading)).normalize();
-    const flow = Math.sin(introTime * 0.17) * 0.16;
-    const driftBias = clamp(player.slipDeg / 42, 0, 1) * 0.24;
-    const sideOffset = 0.38 + flow + cameraState.steer * 1.32 + driftBias;
-    camDesired.copy(player.pos)
-      .addScaledVector(camForward, -(5.05 + speedT * 0.5))
-      .addScaledVector(camRight, sideOffset)
-      .addScaledVector(carUp, 2.28 + speedT * 0.22);
-    camLook.copy(player.pos)
-      .addScaledVector(camForward, 7.1 + speedT * 1.5)
-      .addScaledVector(carUp, 0.96)
-      .addScaledVector(camRight, cameraState.steer * -0.18);
-    camUp.copy(carUp);
-    camUp.addScaledVector(camRight, clamp(cameraState.steer * 0.04 - player.lateralSpeed * 0.0011, -0.075, 0.075));
-    camUp.normalize();
-    cameraState.fov = 54 + speedT * 6 + (player.boosting ? 4 : 0);
+ if (cameraMode === 1 && carRig && carRig.cockpit) {
+ // Cockpit: the eye and look anchors live inside the body, so the seat,
+ // wheel and gauge pitch and roll with the chassis.
+ vehicleRoot.updateMatrixWorld(true);
+ carRig.cockpit.eye.getWorldPosition(camDesired);
+ carRig.cockpit.look.getWorldPosition(camLook);
+ carRig.body.getWorldQuaternion(camQuat);
+ camUp.set(0, 1, 0).applyQuaternion(camQuat).normalize();
+ camRight.set(Math.cos(player.heading), 0, -Math.sin(player.heading)).normalize();
+ camLook.addScaledVector(camRight, cameraState.steer * 0.9);
+ stiffness = 24;
+ lookLambda = 22;
+ cameraState.fov = 68 + speedT * 6 + (player.boosting ? 2 : 0);
+ } else {
+ cameraState.heading = dampAngle(cameraState.heading, player.heading + cameraState.steer * 0.045, 3.15, dt);
+ camForward.set(Math.sin(cameraState.heading), 0, Math.cos(cameraState.heading)).normalize();
+ camRight.set(Math.cos(cameraState.heading), 0, -Math.sin(cameraState.heading)).normalize();
+ const flow = Math.sin(introTime * 0.17) * 0.16;
+ const driftBias = clamp(player.slipDeg / 42, 0, 1) * 0.24;
+ const sideOffset = 0.85 + flow + cameraState.steer * 0.62 + driftBias;
+ camDesired.copy(player.pos)
+ .addScaledVector(camForward, -(4.25 + speedT * 0.55))
+ .addScaledVector(camRight, sideOffset)
+ .addScaledVector(carUp, 1.42 + speedT * 0.16);
+ camLook.copy(player.pos)
+ .addScaledVector(camForward, 8.3 + speedT * 1.6)
+ .addScaledVector(carUp, 0.72)
+ .addScaledVector(camRight, cameraState.steer * -0.18);
+ camUp.copy(carUp);
+ camUp.addScaledVector(camRight, clamp(cameraState.steer * 0.04 - player.lateralSpeed * 0.0011, -0.075, 0.075));
+ camUp.normalize();
+ cameraState.fov = 48 + speedT * 5.5 + (player.boosting ? 3 : 0);
+ }
   }
 
   if (!cameraState.initialized) {
@@ -6355,24 +6382,24 @@ function updateCamera(dt) {
 
   // Impact shake + a very light speed tremor. Both are applied after the look
   // solve so they read as camera shake instead of moving the whole rig.
-  const impact = player.impactShake * 0.115 + speedT * 0.0032 + (player.boosting ? 0.004 : 0);
+  const impact = player.impactShake * 0.042 + speedT * 0.0015 + (player.boosting ? 0.0016 : 0);
   if (impact > 0.0008) {
     camera.position.x += rand(-impact, impact);
     camera.position.y += rand(-impact, impact);
     camera.position.z += rand(-impact, impact);
-    camera.rotateZ(rand(-impact, impact) * 0.18);
+    camera.rotateZ(rand(-impact, impact) * 0.12);
   }
 
   // 130 BPM beat pulse: a small decaying kick on every beat, only while the
   // boogie soundtrack is actually playing and unmuted.
   const beat = audio && audio.getBeatPulse ? audio.getBeatPulse() : 0;
   if (beat > 0.001) {
-    const amp = beat * (0.085 + speedT * 0.095);
+    const amp = beat * (0.032 + speedT * 0.042);
     camera.position.x += Math.sin(introTime * 76.0) * amp;
     camera.position.y += Math.cos(introTime * 101.0) * amp * 0.95;
     camera.position.z += Math.sin(introTime * 64.0 + 1.7) * amp * 0.65;
-    camera.rotateZ(Math.sin(introTime * 71.0) * beat * 0.018);
-    camera.rotateX(Math.cos(introTime * 58.0) * beat * 0.007);
+    camera.rotateZ(Math.sin(introTime * 71.0) * beat * 0.009);
+    camera.rotateX(Math.cos(introTime * 58.0) * beat * 0.004);
     camera.rotateY(Math.sin(introTime * 83.0) * beat * 0.004);
   }
 
@@ -6912,7 +6939,8 @@ function bindUi() {
   $("startAudioBtn").addEventListener("click", () => $("audioFileInput").click());
   $("restartBtn").addEventListener("click", restartRun);
   $("resultsGarageBtn").addEventListener("click", openGarage);
-  $("garageBtn").addEventListener("click", openGarage);
+  $("cameraChip").addEventListener("click", cycleCameraMode);
+ $("garageBtn").addEventListener("click", openGarage);
   $("garageClose").addEventListener("click", closeGarage);
   $("garageShade").addEventListener("click", closeGarage);
   $("carFileBtn").addEventListener("click", () => $("carFileInput").click());
