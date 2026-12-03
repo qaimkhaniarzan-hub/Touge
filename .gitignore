@@ -1,0 +1,13 @@
+# Local preview / capture tooling
+.chrome-tmp*/
+.review/
+.capture.mjs
+.diag.mjs
+.inspect.mjs
+.probe.mjs
+.syntax_check.mjs
+.drive_auto.js
+
+# Logs and editor scraps
+*.log
+.DS_Store
