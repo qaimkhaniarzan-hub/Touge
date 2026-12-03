@@ -5179,7 +5179,7 @@ void main() {
     sizeAttr.needsUpdate = true;
   }
 }
-const smokeFX = new ParticlePool(1000, false, 0.38);
+const smokeFX = new ParticlePool(1000, false, 0.62);
 const sparkFX = new ParticlePool(500, true, 0.95);
 
 class SkidmarkSystem {
@@ -5260,6 +5260,7 @@ const player = {
   cleanTimer: 0,
   wheelSpin: 0,
   crashCooldown: 0,
+  crashTimer: 0,
   impactShake: 0,
   smokeTimer: 0,
   skidTimer: 0,
@@ -5287,7 +5288,7 @@ function placeVehicleAt(index, headingOverride = null) {
   if (!track) return;
   const frame = track.getFrameAtIndex(index);
   if (track.ensureAround) track.ensureAround(frame.distance);
-  player.pos.copy(frame.center);
+  player.pos.copy(frame.center).addScaledVector(frame.right, PLAYER_LANE);
   player.pos.y = frame.groundY + 0.03;
   player.heading = headingOverride !== null ? headingOverride : Math.atan2(frame.tangent.x, frame.tangent.z);
   player.velocity.set(0, 0, 0);
@@ -5314,6 +5315,7 @@ function placeVehicleAt(index, headingOverride = null) {
   player.proximity = 1;
   player.cleanTimer = 0;
   if (carSim) {
+    updatePhysicsGround(frame.distance, player.pos.x, player.pos.z);
     carSim.setPose(player.pos.x, frame.groundY + VEHICLE_SPAWN_LIFT, player.pos.z, player.heading + Math.PI);
     settlePhysicsVehicle();
     syncVehicleFromPhysics(frame, false);
@@ -5574,16 +5576,50 @@ function spawnCollisionSparks(frame, sideSign, count) {
   }
 }
 
+// Project the car's body box onto the road's lateral axis. A straight car
+// touches the rail at its door; an angled car touches at a corner, so the
+// centre has to stay farther from the rail.
+function barrierContactLimit(frame, heading) {
+ // the uphill side is a solid stone wall, the valley side a steel rail
+
+  const halfW = carSim ? carSim.d.half.x : 0.94;
+  const halfL = carSim ? carSim.d.half.z : 2.08;
+  const fx = Math.sin(heading), fz = Math.cos(heading);
+  const rx = Math.cos(heading), rz = -Math.sin(heading);
+  const extent = halfW * Math.abs(frame.right.x * rx + frame.right.z * rz) +
+    halfL * Math.abs(frame.right.x * fx + frame.right.z * fz);
+  return Math.min(COLLISION_LIMIT, RAIL_OFFSET - extent - 0.035);
+}
+
+function spawnImpactSparks(x, y, z, count) {
+  for (let i = 0; i < count; i++) {
+    const v = new THREE.Vector3().copy(player.velocity).multiplyScalar(0.14);
+    v.x += rand(-4.2, 4.2);
+    v.y += rand(0.8, 4.8);
+    v.z += rand(-4.2, 4.2);
+    const pos = new THREE.Vector3(x + rand(-0.3, 0.3), y + rand(-0.25, 0.35), z + rand(-0.3, 0.3));
+    smokeFX.spawn(pos, v, {
+      color: { r: 0.9, g: 0.55, b: 0.28 }, life: rand(0.3, 0.7), size: rand(0.18, 0.38),
+      growth: 0.3, gravity: -1.2, drag: 1.5,
+    });
+    sparkFX.spawn(pos, v, {
+      color: { r: 1.0, g: 0.55, b: 0.17 }, life: rand(0.25, 0.65), size: rand(0.05, 0.14),
+      growth: 0.02, gravity: -7.5, drag: 0.7,
+    });
+  }
+}
+
 function handleBarrierCollision(frame) {
   if (!frame) return;
   const lat = frame.lateral;
-  if (Math.abs(lat) <= COLLISION_LIMIT) return;
+  const limit = barrierContactLimit(frame, player.heading);
+  if (Math.abs(lat) <= limit) return;
   const sign = Math.sign(lat);
-  const penetration = Math.abs(lat) - COLLISION_LIMIT;
+  const penetration = Math.abs(lat) - limit;
   player.pos.addScaledVector(frame.right, -sign * penetration);
   const outward = player.velocity.dot(frame.right) * sign;
   if (outward > 0.02) {
-    player.velocity.addScaledVector(frame.right, -sign * outward * 1.5);
+    player.velocity.addScaledVector(frame.right, -sign * outward * 1.12);
     player.velocity.multiplyScalar(0.985);
     if (player.crashCooldown <= 0) {
       spawnCollisionSparks(frame, sign, outward > 4.2 ? 12 : 4);
@@ -5766,41 +5802,71 @@ function integrateChassis(dt, frame, vLong0, vLat0) {
 function handlePhysicsBarrier(frame) {
   if (!frame || !carSim) return;
   const lat = frame.lateral;
-  const sign = Math.sign(lat);
-  if (Math.abs(lat) <= COLLISION_LIMIT + 0.01) return;
+  const sign = lat >= 0 ? 1 : -1;
   const body = carSim.body;
+  const q = body.rotation();
+  physQuat.set(q.x, q.y, q.z, q.w);
+  physForward.set(0, 0, -1).applyQuaternion(physQuat);
+  const heading = Math.atan2(physForward.x, physForward.z);
+  const limit = barrierContactLimit(frame, heading);
+  const over = Math.abs(lat) - limit;
+  if (over <= 0.005) return;
   const t = body.translation();
   const v = body.linvel();
   const w = body.angvel();
-  const over = Math.abs(lat) - COLLISION_LIMIT;
-  const outward = (v.x * frame.right.x + v.z * frame.right.z) * sign;
+  const right = frame.right;
   body.setTranslation({
-    x: t.x - frame.right.x * sign * over,
+    x: t.x - right.x * sign * (over + 0.004),
     y: t.y,
-    z: t.z - frame.right.z * sign * over,
+    z: t.z - right.z * sign * (over + 0.004),
   }, true);
-  if (outward > 0) {
-    body.setLinvel({
-      x: v.x - frame.right.x * sign * outward * 1.12,
-      y: v.y * 0.98,
-      z: v.z - frame.right.z * sign * outward * 1.12,
+  const outward = (v.x * right.x + v.z * right.z) * sign;
+  if (outward > 0.03) {
+    // Remove the outward component with a little restitution, then scrub the
+    // remaining speed as the body slides along the rail.
+    const restitution = clamp(0.06 + outward * 0.006, 0.06, 0.2);
+    const scrub = 1 - clamp(0.008 + outward * 0.005, 0.008, 0.075);
+    const nx = (v.x - right.x * sign * outward * (1 + restitution)) * scrub;
+    const nz = (v.z - right.z * sign * outward * (1 + restitution)) * scrub;
+    body.setLinvel({ x: nx, y: v.y * 0.995, z: nz }, true);
+    // A wall strike has to visibly rotate the car. The angular kick gives it
+    // a live spin, and a small direct yaw change guarantees the nose deflects
+    // even when the angular solver is already saturated.
+    const yawKick = -sign * clamp(outward * 0.16, 0.35, 2.6);
+    body.setAngvel({
+      x: w.x * 0.9,
+      y: (w.y + yawKick) * 0.96,
+      z: w.z * 0.9,
     }, true);
-  }
-  // Scrub speed and yaw rather than freezing the car like a brick.
-  body.setAngvel({ x: w.x * 0.8, y: w.y * 0.9, z: w.z * 0.8 }, true);
-  player.velocity.set(v.x, v.y, v.z);
-  if (outward > 1.2 && player.crashCooldown <= 0) {
-    spawnCollisionSparks(frame, sign, outward > 4.2 ? 12 : 4);
-    if (outward > 4.2) failDrift("GUARDRAIL IMPACT");
-    triggerImpact(clamp(outward / 10, 0.2, 0.9));
-    if (audio && audio.impact) audio.impact(clamp(outward / 12, 0.2, 0.75));
-    player.crashCooldown = outward > 4.2 ? 0.45 : 0.2;
+    if (outward > 0.8 && player.crashCooldown <= 0) {
+      const direct = -sign * clamp(0.045 + outward * 0.02, 0.045, 0.2);
+      const axis = frame.normal || UP;
+      physHitQuat.setFromAxisAngle(axis, direct);
+      physQuat.premultiply(physHitQuat);
+      body.setRotation({ x: physQuat.x, y: physQuat.y, z: physQuat.z, w: physQuat.w }, true);
+    }
+    player.velocity.set(nx, v.y * 0.995, nz);
+    if (outward > 1.1 && player.crashCooldown <= 0) {
+      spawnCollisionSparks(frame, sign, outward > 4.2 ? 12 : 4);
+      if (outward > 4.2) failDrift("GUARDRAIL IMPACT");
+      triggerImpact(clamp(outward / 10, 0.2, 0.9));
+      player.crashCooldown = outward > 4.2 ? 0.5 : 0.2;
+    }
+  } else {
+    const scrub = 0.998;
+    body.setLinvel({ x: v.x * scrub, y: v.y, z: v.z * scrub }, true);
+    player.velocity.set(v.x * scrub, v.y, v.z * scrub);
+    if (player.crashCooldown <= 0) {
+      spawnCollisionSparks(frame, sign, 2);
+      player.crashCooldown = 0.3;
+    }
   }
 }
 
 const physQuat = new THREE.Quaternion();
 const physForward = new THREE.Vector3();
 const physUp = new THREE.Vector3();
+const physHitQuat = new THREE.Quaternion();
 
 function syncVehicleFromPhysics(frame) {
   if (!carSim) return frame;
@@ -5835,34 +5901,44 @@ function syncVehicleFromPhysics(frame) {
   player.frame = frame;
   player.pos.y = cy !== null ? cy + 0.012 : player.pos.y;
   vehicleRoot.position.copy(player.pos);
-  vehicleRoot.quaternion.copy(physQuat);
+  vehicleRoot.quaternion.copy(physQuat).multiply(Q_PI);
   vehicleRoot.updateMatrixWorld(true);
   return frame;
 }
 
 function updateVehicle(dt) {
   if (!track || !carRig || !game.started || game.finished || !carSim) return;
+  if (player.crashTimer > 0) {
+    player.crashTimer = Math.max(0, player.crashTimer - dt);
+    if (player.crashTimer === 0) {
+      finishRun(game.crashReason || "RUN OVER");
+      return;
+    }
+  }
   readControls();
+  const crashing = player.crashTimer > 0;
   const prevSpeed = player.speed;
   player.crashCooldown = Math.max(0, player.crashCooldown - dt);
   player.impactShake = Math.max(0, player.impactShake - dt * 2.4);
-  const steerTarget = controls.left && !controls.right ? 1 : controls.right && !controls.left ? -1 : 0;
+  const steerTarget = crashing ? 0 : controls.left && !controls.right ? 1 : controls.right && !controls.left ? -1 : 0;
   player.steerInput = damp(player.steerInput, steerTarget, 9, dt);
-  player.throttle = damp(player.throttle, controls.throttle ? 1 : 0, 11, dt);
-  player.brake = damp(player.brake, controls.brake ? 1 : 0, 14, dt);
-  player.handbrake = damp(player.handbrake, controls.handbrake ? 1 : 0, 16, dt);
-  player.boosting = controls.boost && player.nitro > 0.01;
+  player.throttle = damp(player.throttle, crashing ? 0 : controls.throttle ? 1 : 0, 11, dt);
+  player.brake = damp(player.brake, crashing ? 1 : controls.brake ? 1 : 0, 14, dt);
+  player.handbrake = damp(player.handbrake, crashing ? 0 : controls.handbrake ? 1 : 0, 16, dt);
+  player.boosting = !crashing && controls.boost && player.nitro > 0.01;
   if (player.boosting) player.nitro = Math.max(0, player.nitro - 0.24 * dt);
   else player.nitro = Math.min(1, player.nitro + 0.052 * dt);
   const input = {
-    thr: controls.throttle ? 1 : 0,
-    brk: controls.brake ? 1 : 0,
+    thr: crashing ? 0 : controls.throttle ? 1 : 0,
+    brk: crashing ? 1 : controls.brake ? 1 : 0,
     steer: player.steerInput,
-    hand: controls.handbrake ? 1 : 0,
+    hand: crashing ? 0 : controls.handbrake ? 1 : 0,
   };
   physicsAccumulator = Math.min(physicsAccumulator + dt, 0.12);
   let steps = 0;
   while (physicsAccumulator >= PHYSICS_STEP - 1e-9 && steps < 14) {
+    const b0 = carSim.body.translation();
+    updatePhysicsGround(player.frame ? player.frame.distance : INF_START_S, b0.x, b0.z);
     carSim.step(PHYSICS_STEP, input);
     if (player.boosting) {
       const f = carSim.frame().f;
@@ -6066,6 +6142,8 @@ function startRun() {
   game.distance = 0;
   game.distanceMark = 0;
   game.crashReason = "";
+  player.crashTimer = 0;
+  player.impactShake = 0;
   game.lastFraction = 0;
   game.checkpoint = 0;
   game.respawnIndex = START_INDEX;
@@ -6076,6 +6154,7 @@ function startRun() {
   ghost.recording = [];
   ghost.lastRecord = -1;
   ghostPtr = 0;
+  resetTrafficWaves();
   placeVehicleAt(START_INDEX);
   cameraState.heading = player.heading;
   cameraState.steer = 0;
@@ -6094,10 +6173,12 @@ function startRun() {
 }
 
 function crashRun(reason) {
-  if (!game.started || game.finished) return;
+  if (!game.started || game.finished || player.crashTimer > 0) return;
   game.crashReason = reason || "RUN OVER";
   if (player.drifting) bankDrift();
-  finishRun(game.crashReason);
+  player.crashTimer = 0.9;
+  player.impactShake = Math.max(player.impactShake, 1.25);
+  showCenter("IMPACT", reason || "RUN OVER", "crash", 1.0);
 }
 
 function finishRun(reason = "") {
@@ -6120,7 +6201,7 @@ function finishRun(reason = "") {
   if ($("resultsTitle")) $("resultsTitle").innerHTML = crashed ? "RUN<br>OVER" : "DESCENT<br>CLEARED";
   setText($("bestScoreHud"), formatScore(game.bestScore));
   showCenter(crashed ? "RUN OVER" : "DESCENT CLEARED", crashed ? reason + "  \u00b7  " + (game.distance / 1000).toFixed(2) + " KM" : "FINAL SCORE  " + formatScore(final), "gold", 2.2);
-  if (ghostSaved) showToast("NEW BEST GHOST SAVED \u2014 RACE IT");
+  if (ghostSaved) showToast("NEW BEST GHOST SAVED");
   if (audio && audio.finish) audio.finish();
   setTimeout(() => {
     if (!game.finished) return;
@@ -6134,10 +6215,11 @@ function restartRun() {
 }
 
 function resetToCheckpoint() {
-  if (!game.started || game.finished || !track) return;
+  if (!game.started || game.finished || player.crashTimer > 0 || !track) return;
   failDrift("RESET");
   game.countdown = 0.75;
   placeVehicleAt(game.respawnIndex, null);
+  resetTrafficWaves(player.frame ? player.frame.distance : INF_START_S);
   cameraState.heading = player.heading;
   cameraState.initialized = false;
   showCenter("RESET", game.checkpoint > 0 ? "CHECKPOINT " + game.checkpoint : "START LINE", "", 1.0);
