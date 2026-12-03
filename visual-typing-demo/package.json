@@ -1,0 +1,69 @@
+{
+  "name": "visual-typing-demo",
+  "displayName": "Visual Typing Demo",
+  "description": "Animate code appearing in an empty VS Code document without sending operating-system keystrokes.",
+  "version": "0.1.6",
+  "publisher": "local-demo",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [
+    "onCommand:visualTypingDemo.start",
+    "onCommand:visualTypingDemo.pauseResume",
+    "onCommand:visualTypingDemo.stop"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "keybindings": [
+      {
+        "command": "visualTypingDemo.pauseResume",
+        "key": "ctrl+alt+f8",
+        "when": "editorTextFocus || editorIsOpen"
+      },
+      {
+        "command": "visualTypingDemo.stop",
+        "key": "ctrl+alt+f9",
+        "when": "editorTextFocus || editorIsOpen"
+      }
+    ],
+    "commands": [
+      {
+        "command": "visualTypingDemo.start",
+        "title": "Visual Typing Demo: Start / Resume from Touge Folder"
+      },
+      {
+        "command": "visualTypingDemo.pauseResume",
+        "title": "Visual Typing Demo: Pause / Resume"
+      },
+      {
+        "command": "visualTypingDemo.stop",
+        "title": "Visual Typing Demo: Stop"
+      }
+    ],
+    "configuration": {
+      "title": "Visual Typing Demo",
+      "properties": {
+        "visualTypingDemo.targetDurationHours": {
+          "type": "number",
+          "default": 20,
+          "minimum": 0.1,
+          "maximum": 500,
+          "description": "Target duration for typing the entire chosen file. Set to 0 to use delayMs instead."
+        },
+        "visualTypingDemo.delayMs": {
+          "type": "number",
+          "default": 190,
+          "minimum": 25,
+          "maximum": 2000,
+          "description": "Average simulated delay per character, used only when targetDurationHours is 0."
+        },
+        "visualTypingDemo.randomBreaks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Add occasional short thinking pauses (never longer than 30 seconds)."
+        }
+      }
+    }
+  }
+}
