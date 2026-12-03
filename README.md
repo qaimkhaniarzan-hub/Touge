@@ -1,10 +1,10 @@
 # FUJI // TOUGE
 
-A single-file, golden-hour drift descent on a procedural Mount Fuji touge. Built with Three.js, WebGL and the Web Audio API.
+A single-file, fog-drowned evening drift descent on a procedural Mount Fuji touge. Built with Three.js, WebGL and the Web Audio API.
 
 ## Demo
 
-On Windows, double-click **run.bat**. It starts a local Python server on port 8000 (or reuses one already running) and opens **http://127.0.0.1:8000/**.
+On Windows, double-click **play.bat** (or **run.bat**). It starts a local Python server on port 8000 (or reuses one already running) and opens **http://127.0.0.1:8000/**.
 
 From this folder you can also run:
 
@@ -12,7 +12,7 @@ From this folder you can also run:
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open **http://127.0.0.1:8000/** and click **START DESCENT**. A local server is required because the page is an ES module and loads the car/sky textures with fetch. An internet connection is needed for the Three.js (r160) and Rapier CDN modules; the car, sky and game code are local.
+Open **http://127.0.0.1:8000/** and click **START DESCENT**. A local server is required because the page is an ES module and loads the car, road and sky textures with fetch. An internet connection is needed for the Three.js (r160) and Rapier CDN modules; the car, sky, forest, textures and soundtrack are local.
 
 ## Controls
 
@@ -26,19 +26,21 @@ Open **http://127.0.0.1:8000/** and click **START DESCENT**. A local server is r
 | `M` | Mute |
 | `G` / `Esc` | Open / close the garage |
 
-Build speed on the straight, then hold the handbrake and steer to rotate the car. Modulate the steering and stay off the guardrail to keep the combo; straighten out to bank the drift score. The pass is a closed loop, so there is no finish line: cross the start gate to begin another lap and keep banking score.
+Build speed on the straight, then hold the handbrake and steer to rotate the car. Modulate the steering and stay off the guardrail to keep the combo; straighten out to bank the drift score. The pass is procedurally infinite, so there is no finish line: the road keeps generating ahead as you drive.
 
-The camera is a single close cinematic chase. It lags the car's heading and side-slips through drifts, and kicks hard on every beat of the soundtrack at 130 BPM (only while music is playing and unmuted).
+The camera is a single low cinematic chase. It lags the car's heading and side-slips through drifts, and kicks on every beat of the soundtrack at 130 BPM (only while music is playing and unmuted).
 
-## Traffic & scenery
+## The pass
 
-Seventeen ambient cars from nine low-poly models (kei cars, vans, a pickup, a sport coupe, an SUV and a wagon) circulate in both directions. They are kinematic colliders with live wheel-spin and steering bones, so they read as traffic rather than parked props. Cherry-blossom trees, cedars, guardrails and checkpoints are instanced along the pass.
+The road is a barely two-car-wide mountain pass: one cramped metalled lane each side of a broken white centre line, gravel shoulders and a guardrail with no safety net. There is no oncoming traffic; the challenge is the surface, the fog, the tight camber and your own entry speed.
+
+Dense stylised pines are instanced along both sides of the road, with close hedge pines framing the tarmac and a broader forested slope behind them. The supplied hero car is auto-normalised and its split tyre, hub, brake and disc meshes are collected onto four live spin pivots, so the wheels roll and the front pair steers. Guardrails, checkpoints, roadside lamps and drifting atmospheric motes fill the pass. The HUD minimap shows the nearby road and your position/heading in real time.
 
 ## Minimap & ghost
 
-The HUD minimap (top-left) shows the whole pass, the three checkpoints and your position/heading in real time.
+The HUD minimap (top-left) is a rotating radar showing the nearby road and your position/heading.
 
-Your best-scoring full descent is recorded automatically and saved to `localStorage` under `fuji-touge-ghost`. On later runs it replays as a translucent cyan silhouette you can race against; beat it and the ghost is replaced. Clear it (or your best score) with:
+Your best-scoring full descent is recorded automatically and saved to `localStorage` under `fuji-touge-ghost`. On later runs it replays as a translucent cyan silhouette you can chase; pass it and the ghost is replaced. Clear it (or your best score) with:
 
 ```powershell
 # in the browser console on localhost
@@ -54,12 +56,11 @@ Drop a `.glb` / `.gltf` anywhere in the window to load a car, or drop `.mp3` / `
 
 ## Included assets
 
-- `assets/car.glb` — the drift coupe (auto-normalised to 4.45 m).
-- `assets/evening_sky.exr` — primary sky: the supplied 4K **EveningSkyHDRI046B** equirectangular HDRI, framed so its sunset sits ahead-right of the starting descent.
-- `assets/fuji_sky.jpg` — Mount Fuji panorama fallback, remapped so its low horizon sits on the sky-dome equator.
-- `assets/fuji_sky.exr` — original half-float Fuji panorama, kept as a fallback if the JPEG is missing.
-- `assets/sky.hdr` — last-resort golden-hour sky if both panoramas are missing.
-- `assets/npc/*.glb` — ten rigged traffic cars with `Root`, `Chassis`, `Steer_FL/FR` and `Wheel_FL/FR/RL/RR` bones.
+- `assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb` — the hero AE86, auto-normalised to a 4.28 m footprint.
+- `assets/touge/EveningSkyHDRI046B_4K_HDR.exr` — the primary evening sky, converted to an equirectangular environment and PMREM-filtered for reflections.
+- `assets/touge/road_albedo.jpg`, `road_normal.png`, `road_orm.png` — the wet-look asphalt set, tiled along each lane.
+- `assets/touge/pine_tree__low_poly_stylized_tree.glb` — the instanced pine forest.
+- `assets/touge/road.glb` — the supplied road mesh, kept for reference.
 - `assets/audio/boogie.mp3` — the 130 BPM soundtrack.
 - `assets/fonts/Matcha Style.otf` — display face used by the title and HUD.
 
@@ -67,13 +68,13 @@ All are optional: delete or rename them and the game falls back to the procedura
 
 ## Physics
 
-The car uses Rapier 3D with the Drop Zone-derived `DropzoneVehicle` controller: raycast suspension, combined-slip tyres, a six-speed gearbox, ABS/traction/stability assists and a fixed 120 Hz step. Guardrails are real trimesh colliders, so angled impacts scrub speed, yaw the car and throw sparks instead of behaving like an invisible wall. Body roll/pitch is driven by lateral and longitudinal load.
+The car uses Rapier 3D with the Drop Zone-derived `DropzoneVehicle` controller: raycast suspension, combined-slip tyres, a six-speed gearbox, ABS/traction/stability assists and a fixed 120 Hz step. Guardrail contact projects the car's body box onto the rail, so an angled car meets the barrier at its corner rather than its centre; the outward hit is reflected with a little restitution while the car scrubs speed and yaw. Body roll/pitch is driven by lateral and longitudinal load.
 
 The drift tune is deliberately loose: low stability/traction assistance, quicker steering, a rear-grip bias and a throttle/steering "power slide" term that lets the rear step out above ~30 km/h. `Space` adds rear brake torque and cuts rear grip further for initiation; countersteer and throttle hold the angle.
 
-The single chase camera keeps a close boom while the orbit heading and look target lag behind the car. A slow heading follow and a side offset let drifts swing the frame without pushing the car far away.
+The single chase camera keeps a low boom while the orbit heading and look target lag behind the car. A slow heading follow and a small side offset let drifts swing the frame without pushing the car far away.
 
-Post-processing renders the scene to a linear HDR target, adds highlight bloom, radial motion blur with a touch of chromatic aberration, film grain and a warm/cool grade, then applies the sRGB output transfer. This keeps the sunset colours saturated instead of clipping to white.
+The scene renders directly at an adaptive internal resolution. Additive sprites give the headlights and twin rear lamps a hot glow without the cost of a full-screen bloom pass; radial motion blur with a touch of chromatic aberration, film grain and a warm/cool grade still run above 22 m/s. Cinematic letterbox bars are a fixed DOM overlay, so they never crop the HUD.
 
 ## Swap the car
 
@@ -81,14 +82,14 @@ Edit the config at the top of `index.html`:
 
 ```js
 const TOUGE_CONFIG = {
-  car: {
-    modelUrl: "assets/my-car.glb", // empty = procedural coupe
-    targetLength: 4.45,
-    forwardAxis: "+Z",             // "+Z", "-Z", "+X" or "-X"
-    autoOrient: true,
-    rideHeight: 0.02,
-    wheelRadius: 0.34,
-  },
+ car: {
+ modelUrl: "assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb",
+ targetLength: 4.28,
+ forwardAxis: "+Z",
+ autoOrient: true,
+ rideHeight: 0.02,
+ wheelRadius: 0.29,
+ },
 };
 ```
 
@@ -100,17 +101,17 @@ The adapter auto-scales the model to `targetLength` and auto-orients the longest
 - `Exhaust_L`, `Exhaust_R` — optional exhaust tips
 - `Brake_Light` — optional brake material hook
 
-If a node is missing, the loader falls back to a proxy wheel at the measured corner, or leaves the static mesh in place. Use the Garage picker or drag-and-drop to test a model without editing the file.
+If a node is missing, the loader falls back to tyre/hub geometry detection, then a proxy wheel at the measured corner. Use the Garage picker or drag-and-drop to test a model without editing the file.
 
 ## Swap the soundtrack
 
 ```js
 audio: {
-  soundtrackUrl: "assets/audio/boogie.mp3", // empty = synth only
-  volume: 0.62,
-  bpm: 130,                 // drives the camera beat pulse
-  synthEnabled: true,
-  engineLevel: 0.55,
+ soundtrackUrl: "assets/audio/boogie.mp3",
+ volume: 0.62,
+ bpm: 130,
+ synthEnabled: true,
+ engineLevel: 0.55,
 }
 ```
 
@@ -120,4 +121,4 @@ Local files and cross-origin URLs both work. The synthesized engine/tire layer c
 
 - Best score persists in `localStorage` under `fuji-touge-best`; the best-run ghost under `fuji-touge-ghost`.
 - `window.Touge` exposes the scene, renderer, rig, audio, player, game state, `ghost`, `step(dt)`, `updateCamera(dt)` and `cameraState` for quick debugging.
-- No build step. Three.js and Rapier are loaded from CDNs; all game code, cars, sky and soundtrack are local files.
+- No build step. Three.js and Rapier are loaded from CDNs; all game code, car, sky, forest, road textures and soundtrack are local files.
