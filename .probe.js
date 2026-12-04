@@ -1,0 +1,26 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+const root="C:/Users/Laptop/Desktop/Touge";const profile=path.join(root,".chrome-dbg-"+process.pid);
+const chrome=spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--remote-debugging-port=0",`--user-data-dir=${profile}`,"--no-first-run","--no-default-browser-check","--window-size=1280,800","--autoplay-policy=no-user-gesture-required","http://127.0.0.1:8000/index.html"],{stdio:"ignore"});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let port=0;for(let i=0;i<100;i++){try{const p=path.join(profile,"DevToolsActivePort");if(fs.existsSync(p)){port=+fs.readFileSync(p,"utf8").split("\n")[0];if(port)break;}}catch{}await sleep(250);} if(!port){chrome.kill();process.exit(3);}
+let info;for(let i=0;i<40;i++){try{const a=await(await fetch(`http://127.0.0.1:${port}/json`)).json();info=a.find(t=>t.type==="page"&&t.url.includes("index.html"));if(info)break;}catch{}await sleep(300);} if(!info){chrome.kill();process.exit(4);}
+const ws=new WebSocket(info.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});let seq=0;const pend=new Map();
+ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id&&pend.has(m.id)){const p=pend.get(m.id);pend.delete(m.id);m.error?p.j(new Error(JSON.stringify(m.error))):p.r(m.result);}};
+const send=(method,params={})=>new Promise((r,j)=>{const id=++seq;pend.set(id,{r,j});ws.send(JSON.stringify({id,method,params}));});
+const ev=async expression=>{const r=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)return {ERR:r.exceptionDetails.exception?.description||r.exceptionDetails.text};return r.result.value;};
+await send("Page.enable");await send("Runtime.enable");
+let ready=false;for(let i=0;i<120;i++){ready=await ev("!!(window.Touge&&Touge.ready&&document.getElementById('startScreen')&&!document.getElementById('startScreen').classList.contains('is-hidden'))");if(ready===true)break;await sleep(300);} console.log("ready",ready,JSON.stringify(await ev("document.getElementById('loadStatus')?.textContent")));
+fs.mkdirSync(path.join(root,".review"),{recursive:true});const shot=async n=>{const s=await send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(root,".review",n),Buffer.from(s.data,"base64"));};
+await ev(`document.getElementById("startBtn")&&document.getElementById("startBtn").click()`);await sleep(3800);await shot("p_chase.png");
+await ev(`window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyC",bubbles:true}));window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyC",bubbles:true}))`);await sleep(1600);await shot("p_cockpit.png");
+const diag=await ev(`(()=>{const T=window.Touge;const f=T.player.frame;const b=T.sim.body;const q=b.rotation();const t=b.translation();const V=T.camera.position.constructor;const fwd=new V(0,0,-1).applyQuaternion(new V().constructor?new (T.camera.quaternion.constructor)(q.x,q.y,q.z,q.w):null);const F=new V(0,0,-1).applyQuaternion(new (T.camera.quaternion.constructor)(q.x,q.y,q.z,q.w));const R=new V(1,0,0).applyQuaternion(new (T.camera.quaternion.constructor)(q.x,q.y,q.z,q.w));const right=f.right;const fl=right.x*F.x+right.z*F.z;const hl=right.x*R.x+right.z*R.z;const hw=T.sim.d.half.x,hl2=T.sim.d.half.z;let off=0,corners=[];for(const [fz,fx] of [[1,1],[1,-1],[-1,1],[-1,-1]]){const l=f.lateral+fl*fz*hl2+hl*fx*hw;corners.push(+l.toFixed(3));if(Math.abs(l)>Math.abs(off))off=l;}return {lateral:f.lateral,corners,off,railContact:T.player.railContact,speed:T.player.speed,slip:+T.player.slipDeg.toFixed(1),skidYawEnough:T.player.slipDeg>8};})()`);
+console.log("pre",JSON.stringify(diag));
+const steer=await ev(`(()=>{const T=window.Touge;const down=(c)=>window.dispatchEvent(new KeyboardEvent("keydown",{code:c,bubbles:true}));down("KeyW");return "ok";})()`);
+await sleep(600);
+for(let i=0;i<10;i++){await ev(`(()=>{const T=window.Touge;window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyA",bubbles:true}));})()`);await sleep(500);}
+const res=await ev(`(()=>{const T=window.Touge;const f=T.player.frame;const b=T.sim.body;const q=b.rotation();const QC=T.camera.quaternion.constructor;const F=new (T.camera.position.constructor)(0,0,-1).applyQuaternion(new QC(q.x,q.y,q.z,q.w));const R=new (T.camera.position.constructor)(1,0,0).applyQuaternion(new QC(q.x,q.y,q.z,q.w));const right=f.right;const fl=right.x*F.x+right.z*F.z;const hl=right.x*R.x+right.z*R.z;const hw=T.sim.d.half.x,hl2=T.sim.d.half.z;let off=0;for(const [fz,fx] of [[1,1],[1,-1],[-1,1],[-1,-1]]){const l=f.lateral+fl*fz*hl2+hl*fx*hw;if(Math.abs(l)>Math.abs(off))off=l;}return {lateral:+f.lateral.toFixed(3),off:+off.toFixed(3),railContact:T.player.railContact,railSide:T.player.railSide,speed:+T.player.speed.toFixed(2),slip:+T.player.slipDeg.toFixed(1)};})()`);
+await shot("p_barrier.png");console.log("after",JSON.stringify(res));
+await ev(`window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyA"}));window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyW"}))`);
+await shot("p_lights.png");
+chrome.kill();process.exit(0);
