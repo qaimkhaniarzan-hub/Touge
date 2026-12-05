@@ -1,2 +1,0 @@
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-for(let i=0;i<60;i++){try{const l=await(await fetch("http://127.0.0.1:9222/json/list")).json();const t=l.find(x=>x.type==="page"&&x.url.includes("index.html"));if(t){console.log(t.webSocketDebuggerUrl);process.exit(0);}}catch{}await sleep(500);}process.exit(1);
