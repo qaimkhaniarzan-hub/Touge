@@ -4154,13 +4154,44 @@ function addCarGlows(rig) {
  parent.add(s);
  return s;
  };
+ if (rig.isCustom && rig.body) {
+  // The AE86 tail lenses are recessed, so a camera-facing sprite reads as a
+  // red streak behind the car. Put a flat emissive pane on the lens face
+  // instead: it stays welded to the bodywork from every camera angle.
+  rig.root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(rig.body.matrixWorld).invert();
+  const m4 = new THREE.Matrix4();
+  const tmp = new THREE.Box3();
+  const rear = new THREE.Box3().makeEmpty();
+  rig.body.traverse((obj) => {
+   if (!obj.isMesh || !obj.geometry) return;
+   const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+   if (!mat || !/lights_?093|orange_glass/i.test(mat.name || "")) return;
+   obj.geometry.computeBoundingBox();
+   tmp.copy(obj.geometry.boundingBox).applyMatrix4(m4.multiplyMatrices(inv, obj.matrixWorld));
+   if (tmp.getCenter(new THREE.Vector3()).z < 0) rear.union(tmp);
+  });
+  if (!rear.isEmpty()) {
+   const w = Math.min(0.30, (rear.max.x - rear.min.x) * 0.22);
+   const h = Math.min(0.10, (rear.max.y - rear.min.y) * 0.50);
+   const geo = new THREE.PlaneGeometry(w, h);
+   const mat = new THREE.MeshBasicMaterial({ color: 0xff1406, transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+   const x = Math.min(0.52, (rear.max.x - rear.min.x) * 0.38);
+   const y = rear.max.y - 0.055;
+   for (const side of [-1, 1]) {
+    const pane = new THREE.Mesh(geo, mat);
+    pane.position.set(side * x, y, rear.min.z - 0.002);
+    pane.rotation.y = Math.PI;
+    pane.renderOrder = 4;
+    parent.add(pane);
+   }
+  }
+  return;
+ }
  make(-0.58, 0.75, 2.048, 0xffe6c0, 0.56, 0.25, 0.6);
  make(0.58, 0.75, 2.048, 0xffe6c0, 0.56, 0.25, 0.6);
  make(-0.55, 0.73, -2.116, 0xff1200, 0.46, 0.16, 0.5);
  make(0.55, 0.73, -2.116, 0xff1200, 0.46, 0.16, 0.5);
- // The lamp bars themselves are already emissive on the car body; the
- // additive sprites above sit flush with those lenses instead of adding a
- // separate rectangle that reads as a floating light bar.
 
 }
 function setCarRig(rig) {
@@ -5175,7 +5206,7 @@ void main() {
     sizeAttr.needsUpdate = true;
   }
 }
-const smokeFX = new ParticlePool(1000, false, 0.58);
+const smokeFX = new ParticlePool(1000, false, 0.82);
 const sparkFX = new ParticlePool(500, true, 0.95);
 
 class SkidmarkSystem {
@@ -6024,7 +6055,7 @@ function updateEffects(dt, frame) {
       vel.x += rand(-0.6, 0.6);
       vel.z += rand(-0.6, 0.6);
       smokeFX.spawn(world, vel, {
-        color: { r: rand(0.9, 1.0), g: rand(0.91, 1.0), b: rand(0.92, 1.0) },
+        color: { r: 1, g: 1, b: 1 },
         life: rand(1.1, 2.3), size: rand(0.34, 0.62), growth: rand(0.6, 1.3), gravity: 0.45, drag: 0.9,
       });
     }
