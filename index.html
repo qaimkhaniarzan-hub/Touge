@@ -6374,7 +6374,7 @@ function updateCamera(dt) {
  cameraState.fov = 68 + speedT * 6 + (player.boosting ? 2 : 0);
  } else {
  if (carRig) {
-  if (carRig.body) carRig.body.visible = true;
+  if (carRig.root) carRig.root.visible = true;
   if (carRig.cockpit) carRig.cockpit.visible = false;
  }
  cameraState.heading = dampAngle(cameraState.heading, player.heading + cameraState.steer * 0.045, 3.15, dt);
@@ -6387,6 +6387,16 @@ function updateCamera(dt) {
  .addScaledVector(camForward, -(4.25 + speedT * 0.55))
  .addScaledVector(camRight, sideOffset)
  .addScaledVector(carUp, 1.42 + speedT * 0.16);
+ // Keep the chase camera inside the guardrails. Without this it can swing
+ // wide on a spin and end up behind a rail, stone wall or tree canopy.
+ const camFrame = track.getFrame(camDesired.x, camDesired.z, player.hint);
+ const camLimit = RAIL_OFFSET - 0.55;
+ const camLat = camFrame.lateral;
+ if (Math.abs(camLat) > camLimit) {
+ const shift = (Math.abs(camLat) - camLimit) * Math.sign(camLat);
+ camDesired.x -= camFrame.right.x * shift;
+ camDesired.z -= camFrame.right.z * shift;
+ }
  camLook.copy(player.pos)
  .addScaledVector(camForward, 8.3 + speedT * 1.6)
  .addScaledVector(carUp, 0.72)

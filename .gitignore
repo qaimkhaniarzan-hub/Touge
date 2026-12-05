@@ -11,3 +11,12 @@
 # Logs and editor scraps
 *.log
 .DS_Store
+
+# More local capture helpers
+.chrome-dbg-*/
+.dbg.mjs
+.findport.mjs
+.live.mjs
+.probe.js
+.shot.mjs
+.peek.mjs
