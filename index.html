@@ -4175,7 +4175,7 @@ function addCarGlows(rig) {
    const w = Math.min(0.30, (rear.max.x - rear.min.x) * 0.22);
    const h = Math.min(0.10, (rear.max.y - rear.min.y) * 0.50);
    const geo = new THREE.PlaneGeometry(w, h);
-   const mat = new THREE.MeshBasicMaterial({ color: 0xff1406, transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+   const mat = new THREE.MeshBasicMaterial({ map: glowTexture, color: 0xff1406, transparent: true, opacity: 0.62, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false });
    const x = Math.min(0.52, (rear.max.x - rear.min.x) * 0.38);
    const y = rear.max.y - 0.055;
    for (const side of [-1, 1]) {
