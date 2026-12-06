@@ -1895,32 +1895,46 @@ const roadTexture = createRoadTexture();
 const stoneTexture = createStoneTexture();
 const chevronTexture = createChevronTexture();
 function createTaillightTexture() {
+  // A full-width rear lamp bar rather than two stamped ovals: a bright LED core
+  // runs edge to edge across an inner reflector, so the whole cluster reads as
+  // the light the moment the brakes bite.
   const tex = makeCanvasTexture(256, 128, (ctx, w, h) => {
-    ctx.fillStyle = "#080706";
+    ctx.fillStyle = "#0a0706";
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = "#2a2620";
-    ctx.lineWidth = 7;
+    ctx.strokeStyle = "#2c2721";
+    ctx.lineWidth = 8;
     ctx.strokeRect(4, 4, w - 8, h - 8);
-    for (const cx of [w * 0.3, w * 0.7]) {
-      const grad = ctx.createRadialGradient(cx, h * 0.5, 2, cx, h * 0.5, 38);
-      grad.addColorStop(0, "#ff8a5c");
-      grad.addColorStop(0.18, "#ff1a08");
-      grad.addColorStop(0.72, "#b80c04");
-      grad.addColorStop(1, "#2a0503");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, h * 0.5, 38, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#52100a";
-      ctx.lineWidth = 3;
-      ctx.stroke();
+    for (const [x0, x1] of [[w * 0.045, w * 0.15], [w * 0.85, w * 0.955]]) {
+      const g = ctx.createLinearGradient(0, h * 0.3, 0, h * 0.7);
+      g.addColorStop(0, "#f2b878");
+      g.addColorStop(0.5, "#d8893c");
+      g.addColorStop(1, "#6a3110");
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, h * 0.36, x1 - x0, h * 0.28);
     }
+    const band = ctx.createLinearGradient(0, h * 0.26, 0, h * 0.74);
+    band.addColorStop(0, "#7e1207");
+    band.addColorStop(0.28, "#ff2a12");
+    band.addColorStop(0.5, "#ff6a3c");
+    band.addColorStop(0.72, "#ff2a12");
+    band.addColorStop(1, "#6a0f05");
+    ctx.fillStyle = band;
+    ctx.fillRect(w * 0.155, h * 0.27, w * 0.69, h * 0.46);
+    const core = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.58);
+    core.addColorStop(0, "rgba(255,120,90,0.55)");
+    core.addColorStop(0.5, "rgba(255,230,210,0.95)");
+    core.addColorStop(1, "rgba(255,110,80,0.55)");
+    ctx.fillStyle = core;
+    ctx.fillRect(w * 0.17, h * 0.43, w * 0.66, h * 0.14);
+    ctx.fillStyle = "rgba(28,4,2,0.45)";
+    for (let i = 0; i < 13; i++) ctx.fillRect(w * (0.18 + i * 0.05), h * 0.29, w * 0.012, h * 0.42);
     ctx.fillStyle = "#d7b25a";
-    ctx.fillRect(w * 0.46, h * 0.42, w * 0.08, h * 0.16);
+    ctx.fillRect(w * 0.455, h * 0.76, w * 0.09, h * 0.1);
   });
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
 const taillightTexture = createTaillightTexture();
 const gravelTexture = createGravelTexture();
 const grassTexture = createGrassTexture();
@@ -1989,6 +2003,11 @@ const postMat = new THREE.MeshStandardMaterial({ color: 0x34383a, roughness: 0.6
 const toriiMat = new THREE.MeshStandardMaterial({ color: 0x987276, roughness: 0.72, metalness: 0.04 });
 const toriiDarkMat = new THREE.MeshStandardMaterial({ color: 0x181616, roughness: 0.7, metalness: 0.25 });
 const gateLightMat = new THREE.MeshStandardMaterial({ color: 0xffd9a1, emissive: 0xff8e3c, emissiveIntensity: 1.8, roughness: 0.4 });
+
+// Procedural roadside furniture: a galvanized W-beam guardrail and its posts.
+const barrierSteelMat = new THREE.MeshStandardMaterial({ color: 0xb9bfba, roughness: 0.44, metalness: 0.72, envMapIntensity: 0.62, side: THREE.DoubleSide });
+const barrierPostMat = new THREE.MeshStandardMaterial({ color: 0x33383a, roughness: 0.62, metalness: 0.58, envMapIntensity: 0.3 });
+const railPostGeo = new THREE.BoxGeometry(0.13, 1.04, 0.13).translate(0, 0.52, 0);
 
 class MountainPass {
   constructor() {
@@ -2615,6 +2634,13 @@ function infTerrainProfile(s, side, d) {
   // the outer edge of the frame is forest, not a flat band of fog.
   return -0.30 * d + 0.0014 * d * d + wobble * (1 + d * 0.012);
 }
+// Trunks are planted a metre into the hillside so a tree on a steep cut never
+// shows its root disc from above.
+const TREE_ROOT_SINK = 1.15;
+// Streamed chunk index <-> world position; the road is continuous along s so
+// these stay in step with each other.
+function chunkStartOf(index) { return index * INF_CHUNK; }
+
 const PINE_TREE_URL = "assets/touge/pine_tree__low_poly_stylized_tree.glb";
 
 class InfinitePass {
@@ -2844,6 +2870,66 @@ try {
     this.barrierParts.push({ geo: posts, mat: dark });
   }
 
+  // Build the guardrail for one chunk straight from the analytic centreline:
+  // a corrugated W-beam ribbon at rail height plus posts every four metres,
+  // so it follows every hairpin exactly and never breaks or wobbles.
+  buildGuardrail(group, start) {
+    const from = start - 6;
+    const to = start + INF_CHUNK + 6;
+    const step = 3;
+    // W-beam profile: a shallow corrugated strip, two folds, so a glancing
+    // headlight catches the rail instead of a flat grey band.
+    const profile = [[0.0, 0.0], [0.055, 0.10], [0.02, 0.20], [0.055, 0.30], [0.0, 0.40]];
+    const railBottom = 0.52;
+    const pos = [], idx = [], uv = [];
+    const frames = [];
+    for (let d = from; d <= to; d += step) frames.push(this.frameAt(d));
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      const c = f.center, r = f.right;
+      for (const [lateral, up] of profile) {
+        const off = RAIL_OFFSET + lateral;
+        pos.push(c.x + r.x * off, c.y + railBottom + up, c.z + r.z * off);
+        uv.push(i / 8, up);
+      }
+      if (i > 0) {
+        const a = (i - 1) * profile.length;
+        const b = i * profile.length;
+        for (let k = 0; k < profile.length - 1; k++) {
+          idx.push(a + k, b + k, a + k + 1, a + k + 1, b + k, b + k + 1);
+        }
+      }
+    }
+    const railGeo = new THREE.BufferGeometry();
+    railGeo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    railGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    railGeo.setIndex(idx);
+    railGeo.computeVertexNormals();
+    const rail = new THREE.Mesh(railGeo, barrierSteelMat);
+    rail.receiveShadow = true;
+    rail.userData.ownedGeo = true;
+    group.add(rail);
+
+    // Posts, sunk into the shoulder so they never float over a camber.
+    const posts = [];
+    for (let d = start + 1.5; d < start + INF_CHUNK; d += 4) {
+      const f = this.frameAt(d);
+      this._p.set(f.center.x + f.right.x * RAIL_OFFSET, f.center.y - 0.06, f.center.z + f.right.z * RAIL_OFFSET);
+      this._q.setFromAxisAngle(UP, f.yaw);
+      this._scale.set(1, 1, 1);
+      posts.push(this._m.compose(this._p, this._q, this._scale).clone());
+    }
+    if (posts.length) {
+      const inst = new THREE.InstancedMesh(railPostGeo, barrierPostMat, posts.length);
+      for (let i = 0; i < posts.length; i++) inst.setMatrixAt(i, posts[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      inst.receiveShadow = true;
+      inst.frustumCulled = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
+  }
+
   seedFor(index) {
     let seed = (index * 2654435761 + 1013904223) >>> 0;
     return () => {
@@ -3043,34 +3129,7 @@ try {
       group.add(mesh);
     }
 
-    // tiled roadside barrier, instanced per material
-    if (this.barrierParts.length) {
-      const mats = [];
-      const matsRight = [];
-      for (let d = start + 4.2; d < start + INF_CHUNK; d += 8.4) {
-        const f = this.frameAt(d);
-        for (const side of [1]) {
-          this._p.set(f.center.x + f.right.x * RAIL_OFFSET * side, f.center.y - 0.035, f.center.z + f.right.z * RAIL_OFFSET * side);
-          this._q.setFromAxisAngle(UP, f.yaw + (side > 0 ? Math.PI : 0));
-          this._scale.set(1, 1, 1);
-          this._m.compose(this._p, this._q, this._scale);
-          (side < 0 ? mats : matsRight).push(this._m.clone());
-        }
-      }
-      for (const part of this.barrierParts) {
-        for (const list of [mats, matsRight]) {
-          if (!list.length) continue;
-          const inst = new THREE.InstancedMesh(part.geo, part.mat, list.length);
-          for (let i = 0; i < list.length; i++) inst.setMatrixAt(i, list[i]);
-          inst.instanceMatrix.needsUpdate = true;
-          inst.castShadow = false;
-          inst.receiveShadow = true;
-          inst.frustumCulled = true;
-          inst.computeBoundingSphere();
-          group.add(inst);
-        }
-      }
-    }
+    this.buildGuardrail(group, start);
 
     // Uphill stone retaining wall replaces the left guardrail: this is the
     // layered concrete/stone edge that defines the reference pass.
@@ -3148,7 +3207,7 @@ try {
  placements.push({
  variant: Math.floor(rnd() * variants),
  x: f.center.x + f.right.x * side * lateral,
- y: f.center.y + h - 0.05,
+ y: f.center.y + h - TREE_ROOT_SINK,
  z: f.center.z + f.right.z * side * lateral,
  rot: rnd() * Math.PI * 2,
  scale: 0.7 + rnd() * 0.9,
@@ -3165,7 +3224,7 @@ for (let k = 0; k < 9; k++) {
  placements.push({
  variant: Math.floor(rnd() * variants),
  x: f.center.x + f.right.x * side * lateral,
- y: f.center.y + h - 0.05,
+ y: f.center.y + h - TREE_ROOT_SINK,
  z: f.center.z + f.right.z * side * lateral,
  rot: rnd() * Math.PI * 2,
  scale: 1.0 + rnd() * 0.7,
@@ -3183,7 +3242,7 @@ for (let k = 0; k < 4; k++) {
  placements.push({
  variant: Math.floor(rnd() * variants),
  x: f.center.x + f.right.x * side * lateral,
- y: f.center.y + h - 0.05,
+ y: f.center.y + h - TREE_ROOT_SINK,
  z: f.center.z + f.right.z * side * lateral,
  rot: rnd() * Math.PI * 2,
  scale: 1.1 + rnd() * 0.45,
@@ -3200,7 +3259,7 @@ for (let k = 0; k < 4; k++) {
  placements.push({
  variant: Math.floor(rnd() * variants),
  x: f.center.x + f.right.x * side * lateral,
- y: f.center.y + h - 0.05,
+ y: f.center.y + h - TREE_ROOT_SINK,
  z: f.center.z + f.right.z * side * lateral,
  rot: rnd() * Math.PI * 2,
  scale: 0.3 + rnd() * 0.34,
@@ -3335,6 +3394,14 @@ scene.add(group);
     });
     scene.remove(chunk.group);
     this.chunks.delete(index);
+  }
+
+  // Rebuild every streamed chunk after the road section or the barrier offset
+  // changes, i.e. when the start screen switches game mode.
+  rebuildAll() {
+    for (const key of Array.from(this.chunks.keys())) this.disposeChunk(key);
+    this.lastS = player.frame ? player.frame.distance : INF_START_S;
+    this.ensureAround(this.lastS);
   }
 
   ensureAround(s) {
@@ -3911,7 +3978,8 @@ const tireMat = new THREE.MeshStandardMaterial({ color: 0x121313, roughness: 0.9
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xb3b4b0, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.3 });
 const brakeMat = new THREE.MeshStandardMaterial({ color: 0x2b2a28, metalness: 0.65, roughness: 0.5 });
 const headlightMat = new THREE.MeshStandardMaterial({ color: 0xfff7df, emissive: 0xffe2ae, emissiveIntensity: 2.2, roughness: 0.16, metalness: 0.3 });
-const brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x390906, emissive: 0xff0500, emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.1 });
+const brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x2a0603, emissive: 0xff2312, emissiveIntensity: 1.45, roughness: 0.18, metalness: 0.05, envMapIntensity: 0.35 });
+brakeLightMat.userData.tougeBaseEmissive = 1.45;
 const exhaustMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.9, roughness: 0.3 });
 
 function makeNumberTexture() {
@@ -4180,9 +4248,11 @@ function createProceduralCar() {
   const headR = makeBox(0.43, 0.13, 0.045, headlightMat, 0.58, 0.75, 2.023);
   bodyPivot.add(headL, headR);
 
-  const tailL = makeBox(0.51, 0.14, 0.055, brakeLightMat, -0.55, 0.73, -2.091);
-  const tailR = makeBox(0.51, 0.14, 0.055, brakeLightMat, 0.55, 0.73, -2.091);
-  bodyPivot.add(tailL, tailR);
+  // Full-width rear lamp bar split by the number-plate recess.
+  const tailL = makeBox(0.635, 0.19, 0.05, brakeLightMat, -0.605, 0.715, -2.088);
+  const tailR = makeBox(0.635, 0.19, 0.05, brakeLightMat, 0.605, 0.715, -2.088);
+  const tailCentre = makeBox(0.30, 0.16, 0.045, carPaintDark, 0, 0.72, -2.086);
+  bodyPivot.add(tailL, tailR, tailCentre);
   const rearBar = makeBox(1.56, 0.055, 0.04, carPaintDark, 0, 0.54, -2.09);
   bodyPivot.add(rearBar);
   const diffuser = makeBox(1.67, 0.14, 0.32, carPaintDark, 0, 0.35, -1.98);
@@ -4270,9 +4340,9 @@ function addCarGlows(rig) {
  return s;
  };
  if (rig.isCustom && rig.body) {
-  // The AE86 tail lenses are recessed, so a camera-facing sprite reads as a
-  // red streak behind the car. Put a flat emissive pane on the lens face
-  // instead: it stays welded to the bodywork from every camera angle.
+  // The tail lenses are recessed and a sticker on each lens reads as stamped
+  // foam. Wall the whole housing with one red pane sized to the lens cluster,
+  // so the light keeps a continuous silhouette from every camera angle.
   rig.root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(rig.body.matrixWorld).invert();
   const m4 = new THREE.Matrix4();
@@ -4287,12 +4357,12 @@ function addCarGlows(rig) {
    if (tmp.getCenter(new THREE.Vector3()).z < 0) rear.union(tmp);
   });
   if (!rear.isEmpty()) {
-   const w = Math.min(0.30, (rear.max.x - rear.min.x) * 0.22);
-   const h = Math.min(0.10, (rear.max.y - rear.min.y) * 0.50);
+   const w = Math.min(0.42, (rear.max.x - rear.min.x) * 0.34);
+   const h = Math.min(0.07, (rear.max.y - rear.min.y) * 0.34);
    const geo = new THREE.PlaneGeometry(w, h);
    const mat = new THREE.MeshBasicMaterial({ map: glowTexture, color: 0xff1406, transparent: true, opacity: 0.62, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false });
-   const x = Math.min(0.52, (rear.max.x - rear.min.x) * 0.38);
-   const y = rear.max.y - 0.055;
+   const x = Math.min(0.60, (rear.max.x - rear.min.x) * 0.42);
+   const y = rear.max.y - 0.062;
    for (const side of [-1, 1]) {
     const pane = new THREE.Mesh(geo, mat);
     pane.position.set(side * x, y, rear.min.z - 0.002);
@@ -4305,8 +4375,8 @@ function addCarGlows(rig) {
  }
  make(-0.58, 0.75, 2.048, 0xffe6c0, 0.56, 0.25, 0.6);
  make(0.58, 0.75, 2.048, 0xffe6c0, 0.56, 0.25, 0.6);
- make(-0.55, 0.73, -2.116, 0xff1200, 0.46, 0.16, 0.5);
- make(0.55, 0.73, -2.116, 0xff1200, 0.46, 0.16, 0.5);
+ make(-0.605, 0.715, -2.14, 0xff1200, 0.92, 0.26, 0.55);
+ make(0.605, 0.715, -2.14, 0xff1200, 0.92, 0.26, 0.55);
 
 }
 function setCarRig(rig) {
@@ -4784,9 +4854,15 @@ const traffic = [];
 // slalom, so there is always a physical route through the formation. All cars
 // cruise at one speed so the openings do not drift apart.
 const TRAFFIC_OPEN_LANES = [1, 2, 1, 0];
-const TRAFFIC_FIRST_GAP = 280;
-const TRAFFIC_WAVE_GAP = 180;
-const TRAFFIC_SPEED = 17.5;
+const TRAFFIC_FIRST_GAP = 150;
+const TRAFFIC_WAVE_GAP = 120;
+// Rivals cruise a shade slower than a tidy line, so a clean run overtakes
+// them rather than the other way round. Driven by the active game mode.
+let TRAFFIC_SPEED = 18.5;
+function applyRivalSettings(mode) {
+  const cfg = TOUGE_CONFIG.gameplay.modes[mode];
+  TRAFFIC_SPEED = (cfg && cfg.rivalSpeed) || 18.5;
+}
 const TRAFFIC_SLOT_OFFSETS = [-4.2, 0, 4.2];
 const TRAFFIC_CRASH_SPEED = 12;
 const trafficWaves = [];
@@ -4809,7 +4885,9 @@ TRAFFIC_OPEN_LANES.forEach((openLane, waveIndex) => {
       slotOffset,
       distance: wave.distance + slotOffset,
       lane: LANE_OFFSETS[laneIndex],
-      dir: -1,
+      // Rivals run downhill alongside the player, so they are printed in the
+      // direction of travel and the player weaves through them.
+      dir: 1,
       speed: TRAFFIC_SPEED,
     });
   }
@@ -5071,10 +5149,12 @@ function respawnWave(wave, playerS) {
   for (const other of trafficWaves) {
     if (other !== wave) frontmost = Math.max(frontmost, other.distance);
   }
-  const behindQueue = Number.isFinite(frontmost)
-    ? frontmost + TRAFFIC_WAVE_GAP
-    : playerS + 300;
-  wave.distance = Math.max(playerS + 300, behindQueue);
+  // Stack the next formation ahead of the last one, never closer than ~95 m
+  // so it does not pop into view.
+  const aheadQueue = Number.isFinite(frontmost)
+    ? frontmost + TRAFFIC_WAVE_GAP * 0.52
+    : playerS + TRAFFIC_FIRST_GAP;
+  wave.distance = Math.max(playerS + 95, aheadQueue);
   for (const car of wave.cars) {
     car.distance = wave.distance + car.slotOffset;
     car.shove = 0;
@@ -5144,8 +5224,10 @@ function updateTraffic(dt) {
   if (!traffic.length) return;
   const playerS = player.frame ? player.frame.distance : track.getFrame(player.pos.x, player.pos.z).distance;
   for (const wave of trafficWaves) {
-    if (dt > 0) wave.distance -= TRAFFIC_SPEED * dt;
-    if (wave.distance < playerS - 130) respawnWave(wave, playerS);
+    // Rivals descend the same way the player does: the pack holds a few
+    // hundred metres ahead and is only recycled once it is well behind.
+    if (dt > 0) wave.distance += TRAFFIC_SPEED * dt;
+    if (wave.distance < playerS - 130 || wave.distance > playerS + 560) respawnWave(wave, playerS);
   }
   for (const car of traffic) {
     if (dt > 0) {
@@ -6158,30 +6240,63 @@ function updateCockpit(dt) {
 function updateEffects(dt, frame) {
   if (!carRig) return;
   vehicleRoot.updateMatrixWorld(true);
-  const rearWheels = [-0.82, 0.82];
-  const smoking = player.speed > 5.5 && (player.drifting || controls.handbrake || (player.brake > 0.65 && Math.abs(player.longSpeed) > 5) || player.slipDeg > 8);
-  player.smokeTimer += dt;
-  if (smoking && player.smokeTimer > 0.013) {
-    player.smokeTimer = 0;
-    for (const x of rearWheels) {
-      const world = new THREE.Vector3(x, 0.15, -1.38);
-      vehicleRoot.localToWorld(world);
-      const vel = new THREE.Vector3(-player.velocity.x * 0.055, rand(0.45, 1.3), -player.velocity.z * 0.055);
-      vel.x += rand(-0.6, 0.6);
-      vel.z += rand(-0.6, 0.6);
-      smokeFX.spawn(world, vel, {
-        color: { r: 1, g: 1, b: 1 },
-        life: rand(1.1, 2.3), size: rand(0.34, 0.62), growth: rand(0.6, 1.3), gravity: 0.45, drag: 0.9,
-      });
+  // Sample the actual rear tyre contact patches from the rig, so the smoke
+  // always leaves the road at the tyre instead of floating near the bumper.
+  const rearWheels = [];
+  const wheelNodes = carRig.wheels || {};
+  for (const key of ["RL", "RR"]) {
+    const w = wheelNodes[key];
+    if (w && w.mesh) {
+      const p = new THREE.Vector3();
+      w.mesh.getWorldPosition(p);
+      rearWheels.push(p);
     }
+  }
+  if (!rearWheels.length) {
+    for (const x of [-0.82, 0.82]) {
+      const p = new THREE.Vector3(x, 0.12, -1.38);
+      vehicleRoot.localToWorld(p);
+      rearWheels.push(p);
+    }
+  }
+  for (const p of rearWheels) p.y -= 0.02;
+  const kmhOut = Math.abs(player.longSpeed);
+  const heavy = player.drifting || controls.handbrake;
+  const smoking = kmhOut > 4.5 && (heavy || (player.brake > 0.6 && kmhOut > 5) || player.slipDeg > 7);
+  if (smoking) {
+    player.smokeTimer += dt;
+    // Ninety puffs a second per tyre with a two-second life: a continuous,
+    // unmistakable plume instead of three dots that fade before they read.
+    const interval = heavy ? 1 / 110 : 1 / 55;
+    const intensity = clamp(player.slipDeg / 26, 0.35, 1) * (heavy ? 1 : 0.55);
+    while (player.smokeTimer > interval) {
+      player.smokeTimer -= interval;
+      for (const wheelPos of rearWheels) {
+        const world = wheelPos.clone();
+        world.x += rand(-0.09, 0.09);
+        world.z += rand(-0.09, 0.09);
+        world.y += rand(0.02, 0.1);
+        const vel = new THREE.Vector3(-player.velocity.x * 0.09, rand(0.5, 1.7), -player.velocity.z * 0.09);
+        vel.x += rand(-1.3, 1.3);
+        vel.z += rand(-1.3, 1.3);
+        smokeFX.spawn(world, vel, {
+          color: { r: 1, g: 1, b: 1 },
+          life: rand(1.4, 2.9), size: rand(0.55, 0.95) * (0.6 + intensity * 0.7),
+          growth: rand(1.5, 2.6) * (0.7 + intensity * 0.5), gravity: 1.05, drag: 0.42,
+        });
+      }
+    }
+  } else {
+    player.smokeTimer = Math.min(player.smokeTimer, 0.2);
   }
   const skidding = player.slipDeg > 8 && player.speed > 7 && Math.abs(frame.lateral) < COLLISION_LIMIT + 0.3;
  for (let i = 0; i < rearWheels.length; i++) {
  if (!skidding) break;
- const world = new THREE.Vector3(rearWheels[i], 0.015, -1.34);
- vehicleRoot.localToWorld(world);
+ // Lay the mark at the contact patch, not at the wheel hub.
+ const world = rearWheels[i].clone();
+ world.y = frame.center.y + 0.016;
  const prev = player.skidPrev[i];
- if (player.skidHasPrev) skidmarks.addSegment(prev, world, frame.normal, 0.27);
+ if (player.skidHasPrev) skidmarks.addSegment(prev, world, frame.normal, 0.29);
  prev.copy(world);
  }
  player.skidHasPrev = skidding;
@@ -6380,6 +6495,50 @@ function finishRun(reason = "") {
     if (!game.finished) return;
     $("resultsScreen").classList.remove("is-hidden");
   }, 1200);
+}
+
+function rebuildRoadForMode() {
+  if (!track) return;
+  // Re-derive everything measured from the road section.
+  track.rebuildAll();
+  const f = player.frame;
+  if (f) {
+    player.pos.y = infRoadY(f.distance) + 0.012;
+    if (carSim) {
+      carSim.body.setTranslation({ x: player.pos.x, y: infRoadY(f.distance) + carSim.d.rest + carSim.d.half.y + 0.06, z: player.pos.z }, true);
+      carSim.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      carSim.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+    updatePhysicsGround(f.distance, player.pos.x, player.pos.z);
+  }
+}
+
+function selectGameMode(mode) {
+  const cfg = applyGameModeSettings(mode);
+  if (!cfg) return null;
+  for (const btn of document.querySelectorAll(".mode-btn")) {
+    const active = btn.dataset.mode === gameMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  }
+  const sub = $("startSub");
+  if (sub) sub.textContent = cfg.subtitle ? "A fog-drowned evening descent on the old Sekiyado pass. " + cfg.subtitle.charAt(0) + cfg.subtitle.slice(1).toLowerCase() + "." : sub.textContent;
+  applyRivalSettings(gameMode);
+  rebuildRoadForMode();
+  // Rivals belong to race mode; endless drive stays an empty pass.
+  const wantRivals = (cfg.rivals || 0) > 0;
+  for (const car of traffic) car.root.visible = wantRivals;
+  if (wantRivals) resetTrafficWaves(player.frame ? player.frame.distance : INF_START_S);
+  return cfg;
+}
+
+function returnToTitle() {
+  $("resultsScreen").classList.add("is-hidden");
+  game.started = false;
+  game.finished = false;
+  game.countdown = 0;
+  setHudHidden(true);
+  $("startScreen").classList.remove("is-hidden");
 }
 
 function restartRun() {
@@ -6849,6 +7008,18 @@ class AudioManager {
   toggleMusic() {
     if (this.musicPlaying) this.pauseMusic();
     else this.playMusic();
+  }
+
+  setSynthEnabled(enabled, silent) {
+    this.synthEnabled = !!enabled;
+    TOUGE_CONFIG.audio.synthEnabled = this.synthEnabled;
+    if (!silent) showToast(this.synthEnabled ? "SYNTH ENGINE ON" : "SYNTH ENGINE OFF");
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.05);
+    showToast(this.muted ? "AUDIO MUTED" : "AUDIO LIVE");
   }
 
   setVolume(value) {
