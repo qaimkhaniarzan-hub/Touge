@@ -1663,11 +1663,15 @@ class DropzoneVehicle {
       // Keep a little stability alive even in a big slide. The old curve
       // switched the assist off past 26 degrees of slip - exactly when the car
       // needed it - so a small correction tipped the car into a spin.
-      const free = pClamp(1 - (slipA - 0.2) / 0.55, 0.34, 1) * (1 - pClamp(Math.abs(inp.steer) * 1.4, 0, 1) * 0.32);
+      const free = pClamp(1 - (slipA - 0.28) / 0.6, 0.5, 1) * (1 - pClamp(Math.abs(inp.steer) * 0.9, 0, 1) * 0.3);
       const k = pClamp((hs2 - 0.8) / 3.5, 0, 1) * free;
       if (k > 0) {
         const yawRate = pDot(w, F.u);
-        const rdes = Math.abs(this.fwdSpeed) > 0.5 ? this.fwdSpeed * Math.tan(this.steer) / this.wb : 0;
+        // Desired yaw rate follows the steer angle even when the car is well
+        // sideways: the nose stays pointed where the driver is pointing.
+        let rdes = 0;
+        if (Math.abs(this.fwdSpeed) > 0.5) rdes = this.fwdSpeed * Math.tan(this.steer) / this.wb;
+        else if (Math.abs(pDot(v, F.l)) > 0.4) rdes = this.steer * 1.4;
         const rmax = this.surfMu * 9.81 * 0.9 / Math.max(hs2, 4);
         const err = yawRate - pClamp(rdes, -rmax, rmax);
         const tq = pClamp(-this.Iz * d.assist * 5 * err * k, -this.Iz * 6, this.Iz * 6);
