@@ -255,7 +255,21 @@ kbd {
 }
 .primary-btn:hover { background: var(--ink); border-color: var(--ink); color: #0b0f11; transform: translateX(3px); }
 .primary-btn .arrow { font-size: 16px; line-height: 0.5; }
-.start-assets { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.mode-select { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 430px; margin: 0 0 16px; }
+.mode-btn {
+  position: relative; display: grid; gap: 5px; padding: 13px 14px 12px; cursor: pointer; text-align: left;
+  border: 1px solid rgba(244, 239, 228, 0.16); background: rgba(8, 12, 14, 0.26);
+  font-family: var(--font-mono); letter-spacing: 0.12em; color: var(--ink-dim);
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+.mode-btn:hover { border-color: rgba(232, 184, 109, 0.6); color: var(--ink); }
+.mode-btn .mode-num { font-size: 8px; color: var(--ink-faint); letter-spacing: 0.2em; }
+.mode-btn .mode-name { font-size: 11px; letter-spacing: 0.18em; color: var(--ink); }
+.mode-btn .mode-desc { font-size: 8px; letter-spacing: 0.1em; color: var(--ink-faint); text-transform: uppercase; }
+.mode-btn.is-active { border-color: rgba(232, 184, 109, 0.85); background: rgba(232, 184, 109, 0.09); }
+.mode-btn.is-active .mode-name { color: var(--gold); }
+.mode-btn.is-active .mode-desc { color: rgba(244, 239, 228, 0.72); }
+.mode-btn.is-active::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 2px; background: var(--gold); }
 .quiet-btn {
   padding: 9px 12px; border: 1px solid rgba(244, 239, 228, 0.16); background: rgba(8, 12, 14, 0.22);
   font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.12em; color: var(--ink-dim); cursor: pointer;
@@ -549,12 +563,20 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
   <div class="start-main">
     <div class="kicker"><i></i> SEKIYADO PASS / EVENING DESCENT</div>
     <h1><span>FUJI</span><em>TOUGE</em></h1>
-    <p class="start-sub">A fog-drowned evening descent on the old Sekiyado pass. Two narrow lanes, no safety net. Hold the slide. Bank the run.</p>
-    <button class="primary-btn" id="startBtn">START DESCENT <span class="arrow">&rarr;</span></button>
-    <div class="start-assets">
-      <button class="quiet-btn" id="startCarBtn">01 &nbsp; LOAD CAR .GLB</button>
-      <button class="quiet-btn" id="startAudioBtn">02 &nbsp; LOAD SOUNDTRACK</button>
+    <p class="start-sub" id="startSub">A fog-drowned evening descent on the old Sekiyado pass. Weave the drift pack. Hold the slide. Bank the run.</p>
+    <div class="mode-select" role="radiogroup" aria-label="Game mode">
+      <button class="mode-btn is-active" data-mode="race" role="radio" aria-checked="true">
+        <span class="mode-num">01</span>
+        <span class="mode-name">RACE</span>
+        <span class="mode-desc">Weave the drift pack</span>
+      </button>
+      <button class="mode-btn" data-mode="endless" role="radio" aria-checked="false">
+        <span class="mode-num">02</span>
+        <span class="mode-name">ENDLESS DRIVE</span>
+        <span class="mode-desc">Empty pass, no safety net</span>
+      </button>
     </div>
+    <button class="primary-btn" id="startBtn">START DESCENT <span class="arrow">&rarr;</span></button>
     <div class="start-controls">
       <div class="key-item"><b>W / &uarr;</b>THROTTLE</div>
       <div class="key-item"><b>A D / &larr; &rarr;</b>STEER</div>
@@ -562,7 +584,7 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
       <div class="key-item"><b>SHIFT</b>NITRO</div>
       <div class="key-item"><b>R</b>RESET</div>
       <div class="key-item"><b>M</b>MUTE</div>
-      <div class="key-item"><b>G</b>GARAGE</div>
+      <div class="key-item"><b>C</b>CAMERA</div>
     </div>
   </div>
   <div class="start-vertical">富士 &nbsp; 峠 &nbsp; ドリフト</div>
@@ -659,7 +681,19 @@ const TOUGE_CONFIG = {
     bpm: 130,
   },
   gameplay: {
-    roadHalfWidth: 2.2,
+    // Two ways to run the pass. Both share one analytic centreline; only the
+    // road section, the barrier offset and the rival pack differ.
+    //   race    - a wider touge closed for a drifting grid: weave the pack.
+    //   endless - the narrow two-lane descent: nobody else on the pass.
+    modes: {
+      race:    { label: "RACE",         subtitle: "Weave the drift pack",   roadHalfWidth: 4.1, guardrailOffset: 4.75, collisionLimit: 3.8, rivals: 5, rivalSpeed: 18.5 },
+      endless: { label: "ENDLESS DRIVE", subtitle: "Empty pass, no safety net", roadHalfWidth: 2.2, guardrailOffset: 2.95, collisionLimit: 2.0, rivals: 0, rivalSpeed: 0 },
+    },
+    defaultMode: "race",
+    // Plug-in contract for the race grid: drop your own rigs in here and the
+    // built-in rivals are replaced one for one: [{ id, url }] or plain paths.
+    rivalRigs: [],
+    roadHalfWidth: 4.1,
     guardrailOffset: 2.95,
     collisionLimit: 2.0,
 trafficEnabled: false,
@@ -1346,13 +1380,38 @@ function createRidgeRing(radius, baseHeight, amplitude, phase, palette, snowTint
 /* ============================================================
    04. PROCEDURAL MOUNTAIN PASS - ROAD & MARKINGS
    ============================================================ */
-const ROAD_HALF = TOUGE_CONFIG.gameplay.roadHalfWidth;
+const GAMEPLAY_MODES = TOUGE_CONFIG.gameplay.modes;
+let gameMode = GAMEPLAY_MODES[TOUGE_CONFIG.gameplay.defaultMode] ? TOUGE_CONFIG.gameplay.defaultMode : "endless";
+// Mutable: the start screen switches between the narrow descent and the wider
+// section closed for racing, and the streamed road is rebuilt around these.
+let ROAD_HALF = TOUGE_CONFIG.gameplay.roadHalfWidth;
 const SHOULDER_WIDTH = 0.72;
-const RAIL_OFFSET = TOUGE_CONFIG.gameplay.guardrailOffset;
-const COLLISION_LIMIT = TOUGE_CONFIG.gameplay.collisionLimit;
-// A true two-lane country pass: one metalled lane each side of a double yellow.
-const LANE_WIDTH = (ROAD_HALF * 2) / 2;
-const LANE_OFFSETS = [-0.5, 0.5].map((lane) => lane * LANE_WIDTH);
+let RAIL_OFFSET = TOUGE_CONFIG.gameplay.guardrailOffset;
+let COLLISION_LIMIT = TOUGE_CONFIG.gameplay.collisionLimit;
+// Road section per mode. A true two-lane country pass when open; a wider
+// touge when it is closed for the drift grid.
+function laneGeometryFor(halfWidth) {
+  const laneWidth = halfWidth;
+  return { laneWidth, laneOffsets: [-0.5, 0.5].map((lane) => lane * laneWidth) };
+}
+let LANE_WIDTH = laneGeometryFor(ROAD_HALF).laneWidth;
+let LANE_OFFSETS = laneGeometryFor(ROAD_HALF).laneOffsets;
+
+function applyGameModeSettings(mode) {
+  const key = GAMEPLAY_MODES[mode] ? mode : "endless";
+  const cfg = GAMEPLAY_MODES[key];
+  gameMode = key;
+  ROAD_HALF = cfg.roadHalfWidth;
+  RAIL_OFFSET = cfg.guardrailOffset;
+  COLLISION_LIMIT = cfg.collisionLimit;
+  const lanes = laneGeometryFor(ROAD_HALF);
+  LANE_WIDTH = lanes.laneWidth;
+  LANE_OFFSETS = lanes.laneOffsets;
+  TOUGE_CONFIG.gameplay.roadHalfWidth = cfg.roadHalfWidth;
+  TOUGE_CONFIG.gameplay.guardrailOffset = cfg.guardrailOffset;
+  TOUGE_CONFIG.gameplay.collisionLimit = cfg.collisionLimit;
+  return cfg;
+}
 const PLAYER_LANE = LANE_OFFSETS[0];
 const TRACK_SAMPLE_COUNT = 2300;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -1446,6 +1505,9 @@ const VEHICLE_DEFAULTS = {
   steerRate: 2.9,
   abs: true,
   assist: 0.11,
+  // Extra yaw damping that only switches on when the driver counter-steers a
+  // slide, so the pass stays loose but a mistake is recoverable.
+  slideDamp: 2.9,
   tc: 0.14,
   rearGrip: 0.88,
   antiFlip: 1.05,
@@ -1591,7 +1653,10 @@ class DropzoneVehicle {
     }
     if (d.assist > 0 && g >= 3 && !inp.hand) {
       const hs2 = Math.hypot(v.x, v.z), slipA = Math.atan2(Math.abs(pDot(v, F.l)), Math.max(Math.abs(this.fwdSpeed), 1));
-      const free = pClamp(1 - (slipA - 0.2) / 0.25, 0, 1) * (1 - pClamp(Math.abs(inp.steer) * 1.4, 0, 1) * 0.7);
+      // Keep a little stability alive even in a big slide. The old curve
+      // switched the assist off past 26 degrees of slip - exactly when the car
+      // needed it - so a small correction tipped the car into a spin.
+      const free = pClamp(1 - (slipA - 0.2) / 0.55, 0.34, 1) * (1 - pClamp(Math.abs(inp.steer) * 1.4, 0, 1) * 0.32);
       const k = pClamp((hs2 - 0.8) / 3.5, 0, 1) * free;
       if (k > 0) {
         const yawRate = pDot(w, F.u);
@@ -1600,6 +1665,19 @@ class DropzoneVehicle {
         const err = yawRate - pClamp(rdes, -rmax, rmax);
         const tq = pClamp(-this.Iz * d.assist * 5 * err * k, -this.Iz * 6, this.Iz * 6);
         b.addTorque({ x: F.u.x * tq, y: F.u.y * tq, z: F.u.z * tq }, true);
+      }
+    }
+    if (d.slideDamp > 0 && g >= 2 && !inp.hand) {
+      // Counter-steer catch: the driver turning against the slide gets a
+      // proportional yaw damper, so the nose comes back instead of swapping
+      // ends. Turning with the slide is untouched, so drifts still hold.
+      const yawRate2 = pDot(w, F.u);
+      const lateralV = pDot(v, F.l);
+      const counter = pClamp(-Math.sign(yawRate2) * Math.sign(this.steer), 0, 1) * (Math.abs(this.steer) > 0.03 ? 1 : 0);
+      if (counter > 0) {
+        const bite = pClamp((Math.abs(lateralV) - 0.9) / 2.6, 0, 1) * pClamp((this.speed - 4) / 6, 0, 1);
+        const tq2 = -yawRate2 * d.slideDamp * counter * bite * this.Iz;
+        b.addTorque({ x: F.u.x * tq2, y: F.u.y * tq2, z: F.u.z * tq2 }, true);
       }
     }
     if (d.antiFlip > 0) {
@@ -2746,7 +2824,9 @@ for (const gltf of loadedTrees) {
  const name = (mat.name || "").toLowerCase();
  const leaf = /foliage|leaf|pine|needle|branch|crown|leaves|tree/i.test(name);
  const m = mat.clone();
- m.side = leaf ? THREE.DoubleSide : THREE.FrontSide;
+ // Single sided: a double sided pine hides the car whenever the camera slips
+ // inside a crown, and these crowns are convex enough not to need it.
+ m.side = THREE.FrontSide;
  if (leaf) {
  m.flatShading = true;
  const bark = /trunk|bark/i.test(name);
@@ -3062,7 +3142,7 @@ try {
     // and into the hillside; no bare tan gap at the barrier feet.
     {
       const inner = ROAD_HALF + SHOULDER_WIDTH - 0.015;
-      const outer = 5.32;
+      const outer = 9.0;
       for (const side of [-1, 1]) {
         const pos = [], uv = [], idx = [];
         for (let i = 0; i < frames.length; i++) {
@@ -3093,7 +3173,9 @@ try {
     }
     // mountainside / valley terrain ribbons
     for (const side of [-1, 1]) {
-      const offsets = [5.2, 6.4, 8.5, 12, 17, 25, 36, 52, 76, 110, 160, 230, 330];
+      // The first ring sits 9 m out on purpose: at 5 m the hillside rose faster
+      // than the chase camera could clear it and swallowed the car.
+      const offsets = [9, 12, 16, 21, 28, 37, 49, 66, 90, 124, 170, 235, 330];
       const pos = [], col = [], uv = [], idx = [];
       const c = new THREE.Color();
       for (let i = 0; i < frames.length; i++) {
@@ -3207,7 +3289,9 @@ try {
  for (let k = 0; k < 15; k++) {
  const side = k % 2 === 0 ? -1 : 1;
  const d = start - 6 + rnd() * (INF_CHUNK + 12);
- const lateral = 7.8 + Math.pow(rnd(), 1.55) * 54;
+ // Never nearer than 11 m: closer than that and the chase camera flies
+ // through the crown and the car disappears behind foliage.
+ const lateral = 11.5 + Math.pow(rnd(), 1.45) * 52;
  const h = infTerrainProfile(d, side, lateral);
  const f = this.frameAt(d);
  placements.push({
@@ -3224,7 +3308,7 @@ try {
 for (let k = 0; k < 9; k++) {
  const side = k % 2 === 0 ? -1 : 1;
  const d = start + ((k + 0.5) / 9) * INF_CHUNK;
- const lateral = 7.45 + rnd() * 2.1;
+ const lateral = 10.2 + rnd() * 2.6;
  const f = this.frameAt(d);
  const h = infTerrainProfile(d, side, lateral);
  placements.push({
@@ -3242,7 +3326,7 @@ for (let k = 0; k < 9; k++) {
 for (let k = 0; k < 4; k++) {
  const side = k % 2 === 0 ? -1 : 1;
  const d = start + ((k + 0.5) / 4) * INF_CHUNK + (rnd() - 0.5) * 5;
- const lateral = 6.4 + rnd() * 0.9;
+ const lateral = 9.6 + rnd() * 1.4;
  const f = this.frameAt(d);
  const h = infTerrainProfile(d, side, lateral);
  placements.push({
@@ -3259,7 +3343,7 @@ for (let k = 0; k < 4; k++) {
  for (let k = 0; k < 3; k++) {
  const side = k % 2 === 0 ? 1 : -1;
  const d = start + rnd() * INF_CHUNK;
- const lateral = 7.15 + rnd() * 15;
+ const lateral = 10.4 + rnd() * 15;
  const f = this.frameAt(d);
  const h = infTerrainProfile(d, side, lateral);
  placements.push({
@@ -3886,8 +3970,9 @@ function buildPhysicsWorld() {
     final: 3.9,
     steerMax: 0.57,
     steerRate: 2.9,
-    steerV: 16,
+    steerV: 19,
     assist: 0.11,
+    slideDamp: 2.9,
     tc: 0.14,
     rearGrip: 0.88,
     antiFlip: 1.05,
@@ -4895,6 +4980,10 @@ TRAFFIC_OPEN_LANES.forEach((openLane, waveIndex) => {
       // direction of travel and the player weaves through them.
       dir: 1,
       speed: TRAFFIC_SPEED,
+      // Each rival works its own lazy slide down the pass, so the pack is a
+      // moving slalom rather than four parked lanes.
+      phase: waveIndex * 1.9 + slot * 2.3,
+      swayAmp: 0.42 + slot * 0.22 + waveIndex * 0.12,
     });
   }
 });
@@ -5021,6 +5110,7 @@ async function loadNpcTraffic() {
       laneIndex: spec.laneIndex,
       slotOffset: spec.slotOffset,
       dir: spec.dir, speed: spec.speed,
+      phase: spec.phase, swayAmp: spec.swayAmp, driftYaw: 0,
       shove: 0, bumpYaw: 0,
       wheelBones, steerBones,
       steer: 0, spin: 0, hitCd: 0,
@@ -5246,8 +5336,13 @@ function updateTraffic(dt) {
     trafficForward.copy(p.tangent).multiplyScalar(car.dir).normalize();
     trafficRight.crossVectors(p.normal, trafficForward).normalize();
     trafficBasis.makeBasis(trafficRight, p.normal, trafficForward);
+    // Slow lateral sway plus the yaw it implies: the rival is visibly sliding
+    // across the pass, which is what makes the player commit to a gap.
+    const swayT2 = car.distance * 0.026 + car.phase;
+    const sway = Math.sin(swayT2) * car.swayAmp + Math.sin(swayT2 * 2.7 + 1.1) * car.swayAmp * 0.28;
+    const swayRate = Math.cos(swayT2) * car.swayAmp * 0.026 + Math.cos(swayT2 * 2.7 + 1.1) * car.swayAmp * 0.28 * 0.026 * 2.7;
     const lane = clamp(
-      car.lane + car.shove,
+      car.lane + sway + car.shove,
       -RAIL_OFFSET + car.width * 0.5 + 0.12,
       RAIL_OFFSET - car.width * 0.5 - 0.12
     );
@@ -5258,6 +5353,9 @@ function updateTraffic(dt) {
       p.center.z + p.right.z * lane
     );
     car.root.quaternion.setFromRotationMatrix(trafficBasis);
+    // Drift angle: the body points a little away from the travel direction.
+    car.driftYaw = damp(car.driftYaw, clamp(-swayRate * car.speed * 0.9, -0.34, 0.34), 3.2, Math.max(0.001, dt));
+    car.root.rotateY(car.driftYaw);
     if (Math.abs(car.bumpYaw) > 0.0001) car.root.rotateY(car.bumpYaw);
     car.yaw = Math.atan2(trafficForward.x, trafficForward.z);
 
@@ -6036,29 +6134,26 @@ function integrateChassis(dt, frame, vLong0, vLat0) {
   return { vLong, vLat, heading, yawRate: r, ax };
 }
 
-// Rotate the body about the road normal so the nose is forced back onto the
-// road. A side contact turns the nose away from the barrier.
-function deflectPhysicsYaw(angle) {
- const body = carSim.body;
- const q = body.rotation();
- const w = body.angvel();
- const axis = player.frame && player.frame.normal ? player.frame.normal : UP;
- physQuat.set(q.x, q.y, q.z, q.w);
- physHitQuat.setFromAxisAngle(axis, angle);
- physQuat.premultiply(physHitQuat);
- body.setRotation({ x: physQuat.x, y: physQuat.y, z: physQuat.z, w: physQuat.w }, true);
- body.setAngvel({
-  x: w.x * 0.92,
-  y: (w.y + angle * (axis.y || 1)) * 0.94,
-  z: w.z * 0.92,
- }, true);
+// A guardrail contact is a real impulse at a real point, not a scripted snap.
+// We take the corner of the chassis that actually touched, turn the normal
+// impulse into a torque about the centre of mass, and add it as angular
+// velocity. A square hit on a corner spins the car; a parallel scrape along the
+// middle of the door barely changes the heading. That is what makes grinding
+// the rail survivable instead of a random 10 degree jump.
+function applyBarrierImpulse(rx, rz, dvx, dvz) {
+  const body = carSim.body;
+  const w = body.angvel();
+  const halfL = carSim.d.half.z;
+  const halfW = carSim.d.half.x;
+  // Yaw inertia through the centre of mass, per unit mass.
+  const k2 = Math.max(0.35, (4 * halfL * halfL + 4 * halfW * halfW) / 12);
+  const torque = (rz * dvx - rx * dvz) / k2;
+  const spin = clamp(torque, -3.4, 3.4);
+  // The rail drags on the body, so a hit sheds a little yaw either way.
+  const keep = 0.86;
+  body.setAngvel({ x: w.x * keep, y: w.y * keep + spin, z: w.z * keep }, true);
 }
 
-// The guardrail is a wall, not a soft limit on the centre line. Each frame we
-// find the deepest body corner inside the barrier, push the whole chassis back
-// out by exactly that much, and kill the outward velocity. The impact also
-// rotates the nose away from the wall, so a scrape slews the car along the
-// rail and a square hit spins it and ends the run.
 function handlePhysicsBarrier(frame, dt = 0) {
  if (!frame || !carSim) return;
  const body = carSim.body;
@@ -6072,11 +6167,14 @@ function handlePhysicsBarrier(frame, dt = 0) {
  const hLateral = right.x * physRight.x + right.z * physRight.z;
  const halfW = carSim.d.half.x;
  const halfL = carSim.d.half.z;
- let off = 0;
- for (const [fz, fx] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-  const lateral = frame.lateral + fLateral * fz * halfL + hLateral * fx * halfW;
-  if (Math.abs(lateral) > Math.abs(off)) off = lateral;
- }
+  // Track which chassis corner is deepest so the impulse acts at that point.
+  let off = 0;
+  let cornerF = 0;
+  let cornerR = 0;
+  for (const [fz, fx] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+   const lateral = frame.lateral + fLateral * fz * halfL + hLateral * fx * halfW;
+   if (Math.abs(lateral) > Math.abs(off)) { off = lateral; cornerF = fz; cornerR = fx; }
+  }
  const over = Math.abs(off) - (RAIL_OFFSET - 0.035);
  if (over <= 0.002) {
   player.railContact = Math.max(0, player.railContact - dt);
@@ -6088,35 +6186,45 @@ function handlePhysicsBarrier(frame, dt = 0) {
   y: t.y,
   z: t.z - right.z * sign * (over + 0.003),
  }, true);
- const v = body.linvel();
- const w = body.angvel();
- const along = v.x * physForward.x + v.z * physForward.z;
- const outward = (v.x * right.x + v.z * right.z) * sign;
- const bite = clamp(fLateral * sign, 0, 1);
- if (outward > 0.2) {
-  const restitution = clamp(0.04 + outward * 0.01, 0.04, 0.22);
-  const scrub = 1 - clamp(0.02 + Math.abs(along) * 0.004 + outward * 0.008, 0.02, 0.16);
-  const nx = (v.x - right.x * sign * outward * (1 + restitution)) * scrub;
-  const nz = (v.z - right.z * sign * outward * (1 + restitution)) * scrub;
-  body.setLinvel({ x: nx, y: v.y * 0.995, z: nz }, true);
-  player.velocity.set(nx, v.y * 0.995, nz);
-  const deflect = clamp(outward * 0.03 + bite * 0.34, 0.06, 0.55);
-  deflectPhysicsYaw(sign > 0 ? -deflect : deflect);
-  if (player.crashCooldown <= 0) {
-   spawnCollisionSparks(frame, sign, outward > 4.2 ? 14 : 5);
-   triggerImpact(clamp(outward / 9, 0.25, 0.95));
-   player.crashCooldown = outward > 4.2 ? 0.5 : 0.2;
-   if (outward > 3.4 && bite > 0.45) failDrift("GUARDRAIL IMPACT");
+  const v = body.linvel();
+  const along = v.x * physForward.x + v.z * physForward.z;
+  const outward = (v.x * right.x + v.z * right.z) * sign;
+  const bite = clamp(fLateral * sign, 0, 1);
+  if (outward > 0.2) {
+   // Restitution rises with impact severity: a nudge off the rail barely
+   // changes the car, a square hit throws it back onto the road.
+   const restitution = clamp(0.06 + outward * 0.035, 0.06, 0.42);
+   // Friction along the rail: a glancing hit keeps nearly all its speed, a
+   // square one scrubs hard, which is the honest price of hitting a wall.
+   const graze = 1 - clamp(Math.abs(along) * 0.004 * (1 - bite), 0, 0.06);
+   const impact = 1 - clamp(0.03 + bite * 0.30 + outward * 0.012, 0.02, 0.42);
+   const dvn = -(1 + restitution) * outward;
+   const nx = v.x + right.x * sign * dvn;
+   const nz = v.z + right.z * sign * dvn;
+   const fx = nx * graze * impact;
+   const fz = nz * graze * impact;
+   body.setLinvel({ x: fx, y: v.y * 0.99, z: fz }, true);
+   player.velocity.set(fx, v.y * 0.99, fz);
+   // Torque about the corner that actually touched the rail.
+   const rx = physForward.x * cornerF * halfL + physRight.x * cornerR * halfW;
+   const rz = physForward.z * cornerF * halfL + physRight.z * cornerR * halfW;
+   applyBarrierImpulse(rx, rz, right.x * sign * dvn, right.z * sign * dvn);
+   if (player.crashCooldown <= 0) {
+    const hard = outward > 3.2;
+    spawnCollisionSparks(frame, sign, hard ? 14 : 5);
+    triggerImpact(clamp(outward / 9, 0.25, 0.95));
+    player.crashCooldown = hard ? 0.45 : 0.18;
+    if (outward > 5.5 && bite > 0.55) failDrift("GUARDRAIL IMPACT");
+   }
+  } else {
+   const scrub = 1 - 0.35 * dt;
+   body.setLinvel({ x: v.x * scrub, y: v.y, z: v.z * scrub }, true);
+   player.velocity.set(v.x * scrub, v.y, v.z * scrub);
+   if (player.crashCooldown <= 0) {
+    spawnCollisionSparks(frame, sign, 2);
+    player.crashCooldown = 0.3;
+   }
   }
- } else {
-  const scrub = 1 - 0.35 * dt;
-  body.setLinvel({ x: v.x * scrub, y: v.y, z: v.z * scrub }, true);
-  player.velocity.set(v.x * scrub, v.y, v.z * scrub);
-  if (player.crashCooldown <= 0) {
-   spawnCollisionSparks(frame, sign, 2);
-   player.crashCooldown = 0.3;
-  }
- }
  player.railContact = 0.12;
  player.railSide = sign;
 }
@@ -7325,8 +7433,14 @@ function bindUi() {
     if (audio) audio.ensureContext();
     startRun();
   });
-  $("startCarBtn").addEventListener("click", () => $("carFileInput").click());
-  $("startAudioBtn").addEventListener("click", () => $("audioFileInput").click());
+  for (const btn of document.querySelectorAll(".mode-btn")) {
+    btn.addEventListener("click", () => {
+      if (game.started) return;
+      selectGameMode(btn.dataset.mode);
+      if (audio) audio.ensureContext();
+      showToast(btn.querySelector(".mode-name").textContent + " \u00b7 READY");
+    });
+  }
   $("restartBtn").addEventListener("click", restartRun);
   $("resultsGarageBtn").addEventListener("click", openGarage);
   $("cameraChip").addEventListener("click", cycleCameraMode);
@@ -7526,6 +7640,30 @@ window.Touge = {
   loadSoundtrack: (source, label) => audio.loadSoundtrack(source, label),
   ghost,
   step: (dt = 1 / 60) => updateVehicle(Math.min(0.05, Math.max(0.001, Number(dt) || 1 / 60))),
+  // Deterministic tick for capture tooling: sample the held keys, then advance
+  // the simulation by exactly dt. Lets a recorder play the run back at a fixed
+  // rate even when the software rasteriser cannot keep up.
+  advance: (dt = 1 / 60, input) => {
+    if (input) Object.assign(controls, input);
+    else readControls();
+    const total = Math.min(0.05, Math.max(0.001, Number(dt) || 1 / 60));
+    let remaining = total;
+    let steps = 0;
+    while (remaining > 0.0001 && steps < 4) {
+      const slice = Math.min(remaining, 1 / 60);
+      updateVehicle(slice);
+      remaining -= slice;
+      steps++;
+    }
+    updateCamera(total);
+    updateGhostPlayback();
+    drawMinimap();
+    updateMessages(total);
+    smokeFX.update(total);
+    sparkFX.update(total);
+    updateHud();
+    return steps;
+  },
   updateCamera: (dt = 1 / 60) => updateCamera(Math.min(0.05, Math.max(0.001, Number(dt) || 1 / 60))),
   cameraState,
   reset: resetToCheckpoint,
