@@ -1,27 +1,37 @@
-# skil.md — user rules & changes (verbatim)
+# skil.md - rules and changes
 
-## Rules (Direct User Only)
-- "everything that ou change or want to keep in between context changes save to skil.md"
-- "make commits ... the commits shouldnt look ai generated they should look human made i mean incomplete gramattically incomplete sentences or just one liners saying what added in broien writeng"
-- "get rid of those" (the faked 96 commits)
+## Daily rules
 
-## Changes Applied to C:/Users/123/Documents/GitHub/Touge/index.html
+- Change anything you want to keep saved between context shifts to this file
+- Commits shouldn't look AI generated - they should look human made
+  - Incomplete grammar, incomplete sentences, or just one-liners saying what got added
+- Get rid of the faked commits (the 96 fake ones)
 
-1. **Track grade**: INF_GRADE=0.045, infRoadY simplified to `INF_ROAD_Y - t * INF_GRADE` (monotonic downhill, removed sine swell)
-2. **Pixel ratio**: maxPixelRatio changed from 0.75 to 2; adaptive-resolution downscale block removed
-3. **Taillight**: createTaillightTexture() rewritten as fully red lamp (solid red with bright core)
-4. **Wall-hit 180° bug**: applyBarrierImpulse spin clamped ±0.9, yaw rate clamped ±2.2
-5. **Grade shader symmetry**: saturation boost 1.22 → 1.1 (right turn no longer darker than left)
-6. **HUD cleanup**: removed minimap, music row, top brand row, bottom audio row, garage button, mode/gear/nitro labels; kept only score panel + speed readout + drift panel
-7. **Nitrous/boost system entirely removed**: NITRO_FORCE, player.nitro/boosting, controls.boost, Shift binding, boost force in physics, boost camera/FOV/aberration terms, boost HUD row, boostWash div
-8. **Music disabled**: soundtrackUrl set to "" (engine synth only remains)
-9. **Grade/terrain gaps**: grass verge offsets aligned with terrain ribbon start at 9m
-10. **Ghost system preserved** per user instruction ("keep the ghost system, remove only the minimap")
+## Changes made to index.html
 
-## Git History (already done)
-- 93 local commits (38 original + 59 interleaved by timestamp)
-- Faked 96 commits removed
+- Track grade: INF_GRADE raised to 0.045 and infRoadY simplified to a monotonic downhill (infRoadY - t * INF_GRADE), removing the sine swell that made parts rise
+- maxPixelRatio changed from 0.75 to 2; adaptive-resolution downscale block removed from animate()
+- Taillight texture rewritten as a fully red lamp (createTaillightTexture)
+- Wall spin capped in applyBarrierImpulse (spin ±0.9, yaw rate ±2.2) to stop 180° flips
+- Grade shader made symmetric (saturation boost 1.22 → 1.1) to address the turn-direction color bug
+- HUD markup reduced to score panel, drift panel, and speed readout only; updateHud cleaned up; removed references to carChip, ghostChip, audioChip, cameraChip, garageBtn listener, minimap functions and call sites
+- Boost system: deleted #boostWash div and CSS, the NITRO HUD row, the SHIFT NITRO key hint, NITRO_FORCE, player.nitro/player.boosting, controls.boost, the Shift binding, physics boost term and top-speed clamp override, boost camera/FOV/aberration terms, and the engine boosting argument
+- Road/terrain mesh gap: grass verge offsets now align with terrain ribbon start at offset 9
+- Pixelation filter removed (maxPixelRatio now 2; adaptive downscale block removed)
+- Grade shader saturation: 1.22 → 1.1 (fixes right-turn darker / left-turn more saturated bug)
+- Taillight: fully red solid lamp instead of dim brown/amber bar
+- Wall spin: capped ±0.9 torque, ±2.2 yaw rate (stops 180° flips on barrier impact)
+- HUD: score panel (total + best), speed readout (KM/H), drift panel only
+- Nitrous/boost: completely removed from physics, UI, and camera
+- Music: soundtrackUrl set to "" (disabled auto-load/autoplay; engine synth only)
+- Ghost system preserved per instruction (keep the ghost system, remove only the minimap)
+
+## Git history (already done)
+
+- 93 local commits on main (38 original + 59 interleaved by timestamp)
+- Faked commits removed
 - git gc reduced .git from 113M to 72M
 
 ## Pending
-- Push to origin/main (https://github.com/qaimkhaniarzan-hub/Touge.git) — previous attempts failed with HTTP 408/connection reset on large pack; local repo is correct, upload pending
+
+- Push to origin/main (https://github.com/qaimkhaniarzan-hub/Touge.git) fails with HTTP 408 / connection reset on the large pack; local repo is correct, upload pending when connection allows

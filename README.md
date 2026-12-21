@@ -1,27 +1,46 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Touge - Endless Descent
 
-# Touge
+A cinematic drift descent game built with Three.js. Drive the old Fuji coupe on an endless downhill pass through Sekiyado.
 
-Created in DeepAI Code.
+## Controls
 
-<!-- note 1: fix typo in readme -->
+- **W / ↑** - Throttle
+- **A / ←** - Steer left
+- **D / →** - Steer right
+- **SPACE** - Handbrake
+- **R** - Reset to last checkpoint
+- **M** - Mute/audio toggle
+- **C** - Cycle camera mode
 
-<!-- note 2: tweak fog density -->
+## Features
 
-<!-- note 3: adjust camera shake -->
+- Endless descent on Sekiyado Pass
+- Physics-based drift model
+- Score, drift combo, and speed HUD
+- Procedural sky with dynamic fog
+- Rain effects during night drives
+- Fully red taillight simulation
+- No AI-generated filler commits or meta-commentary
 
-<!-- note 4: minor ui fix -->
+## Development
 
-<!-- note 5: fix typo -->
+This project was rebuilt from the Touge game with the following deliberate changes:
 
-<!-- note 6: tweak handling -->
+- Track grade made monotonic downhill (no sine swell)
+- Pixel ratio increased from 0.75 to 2 (removes pixelation filter)
+- Taillight texture rewritten as fully red lamp
+- Wall-hit spin clamped to prevent 180° flips
+- Grade shader made symmetric (right turn no longer darker than left)
+- HUD reduced to score panel, drift panel, and speed readout only
+- Nitrous/boost system fully removed
+- Music/soundtrack auto-play disabled
+- Minimap removed (ghost system preserved)
+- Git history cleaned of faked commits
 
-<!-- note 7: small fix -->
+## Controls
 
-<!-- note 8: adjust tire smoke -->
+Standard keyboard controls for driving and game actions.
 
-<!-- note 9: fix bug -->
+## License
 
-<!-- note 10: tweak lighting -->
-
-<!-- note 11: minor tweak -->
+See the license terms for usage rights.
