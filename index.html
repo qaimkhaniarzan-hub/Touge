@@ -69,11 +69,6 @@ button { color: inherit; }
   will-change: opacity, transform;
   mix-blend-mode: screen;
 }
-#boostWash {
-  position: fixed; inset: 0; pointer-events: none; z-index: 3; opacity: 0;
-  background: radial-gradient(ellipse at 50% 55%, transparent 42%, rgba(122, 206, 218, 0.12) 78%, rgba(122, 206, 218, 0.25) 100%);
-  transition: opacity 0.2s ease;
-}
 #crashFlash {
   position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0;
   background: radial-gradient(ellipse at 50% 45%, transparent 26%, rgba(175, 25, 17, 0.72) 100%);
@@ -160,10 +155,9 @@ background: #000;
 .drive-line { display: flex; align-items: center; gap: 9px; margin-top: 12px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.16em; color: var(--ink-dim); }
 .drive-line b { font-weight: 500; color: var(--ink); }
 .drive-line .bar { width: 58px; height: 1px; background: rgba(244, 239, 228, 0.18); }
-.boost-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.boost-row span { font-family: var(--font-mono); font-size: 7px; letter-spacing: 0.16em; color: var(--ink-faint); width: 40px; }
-.boost-track { width: 124px; height: 4px; background: rgba(244, 239, 228, 0.13); overflow: hidden; }
-.boost-track i { display: block; width: 100%; height: 100%; transform-origin: left; transform: scaleX(0.75); background: linear-gradient(90deg, var(--cyan), #d8f7f9); transition: transform 0.1s linear; }
+.boost-row { display: none; }
+.boost-track { display: none; }
+.boost-track i { display: none; }
 .drift-panel { width: min(390px, 42vw); padding: 11px 18px 12px; text-align: center; position: relative; }
 .drift-panel:before { content: ""; position: absolute; inset: 0; border-top: 1px solid var(--line); background: linear-gradient(180deg, rgba(6, 10, 12, 0.05), rgba(6, 10, 12, 0.30)); z-index: -1; }
 .drift-head { display: flex; justify-content: space-between; align-items: center; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.2em; color: var(--ink-dim); }
@@ -220,7 +214,8 @@ kbd {
 #toast.gold { border-color: rgba(232, 184, 109, 0.4); color: var(--gold); }
 .screen { position: fixed; inset: 0; z-index: 10; transition: opacity 0.55s ease, visibility 0.55s; }
 .screen.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
-.loading-screen { display: grid; place-items: center; background: radial-gradient(ellipse at 50% 40%, #172025 0%, #080b0d 62%, #050708 100%); z-index: 20; }
+.loading-screen { display: grid; place-items: center; background: transparent; z-index: 20; }
+body:not(.title-mode) .loading-screen { display: none; }
 .loading-card { width: min(420px, 78vw); text-align: center; }
 .load-monogram { width: 76px; height: 76px; margin: 0 auto 24px; display: grid; place-items: center; border: 1px solid rgba(232, 184, 109, 0.38); color: var(--gold); font-family: "Matcha Style", "Yu Mincho", serif; font-size: 42px; line-height: 1; box-shadow: inset 0 0 0 4px rgba(9,12,14,0.4); }
 .loading-card h2 { margin: 0; font-family: var(--font-display); font-size: 17px; font-weight: 500; letter-spacing: 0.34em; }
@@ -387,14 +382,12 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
 }
 .tb-layer img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; user-select: none; -webkit-user-drag: none; }
 .tb-bg {
-  transform: translate3d(calc(var(--title-x, 0) * -8px), calc(var(--title-y, 0) * -5px), 0);
+  transform: translate3d(calc(var(--title-x, 0) * -8px), 0, 0);
   transition: transform 0.85s cubic-bezier(0.16, 0.7, 0.3, 1);
-}
-.tb-fg {
-  transform: translate3d(calc(var(--title-x, 0) * 20px), calc(var(--title-y, 0) * 11px), 0);
+}.tb-fg {
+  transform: translate3d(calc(var(--title-x, 0) * 20px), 0, 0);
   transition: transform 0.55s cubic-bezier(0.16, 0.7, 0.3, 1);
-}
-.tb-holo {
+}.tb-holo {
   position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
   background: linear-gradient(112deg, transparent 31%, rgba(150, 232, 255, 0.055) 43%, rgba(255, 255, 255, 0.025) 49%, rgba(150, 232, 255, 0.04) 55%, transparent 66%);
   background-size: 230% 100%;
@@ -503,30 +496,18 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
 <div id="vignette"></div>
 <div id="grain"></div>
 <div id="speedLines"></div>
-<div id="boostWash"></div>
 <div id="crashFlash"></div>
 <div id="cinemaBars" aria-hidden="true"></div>
 
 <div id="hud" class="is-hidden" aria-hidden="true">
-  <div class="hud-corner hud-top-left">
-    <div class="brand-row">
-      <div class="brand-seal">富</div>
-      <div class="brand-copy"><b>FUJI <i>//</i> TOUGE</b><span>SEKIYADO PASS &middot; DESCENT 01</span></div>
-    </div>
-    <div class="run-strip"><span>DISTANCE <strong id="cpHud">0.00 KM</strong></span><i class="dot"></i><span id="runTimeHud">00:00.000</span><i class="dot"></i><span>ALT <strong id="altHud">194 M</strong></span></div>
-    <div class="minimap-wrap" id="minimapWrap"><canvas id="minimapCanvas" width="264" height="352"></canvas><span class="minimap-tag">SEKIYADO PASS</span></div>
-  </div>
   <div class="hud-corner hud-top-right">
     <div class="score-panel" id="scorePanel">
       <div class="score-row"><span>TOTAL SCORE</span><strong id="totalScoreHud">0</strong></div>
       <div class="score-row small"><span>BEST RUN</span><strong id="bestScoreHud">0</strong></div>
     </div>
-    <div class="asset-chips"><span class="chip" id="carChip">CAR &middot; PROCEDURAL</span><span class="chip" id="cameraChip">CAM &middot; CHASE</span><span class="chip" id="audioChip">AUDIO &middot; SYNTH</span><span class="chip" id="ghostChip">GHOST &middot; NONE</span></div>
   </div>
   <div class="hud-corner hud-bottom-left">
-    <div class="speed-wrap"><span class="speed-number" id="speedHud">0</span><div class="speed-unit"><b>KM/H</b><span id="gearHud">GEAR 1</span></div></div>
-    <div class="drive-line"><span class="bar"></span><span id="modeHud">DESCENT</span><span class="bar"></span></div>
-    <div class="boost-row"><span>NITRO</span><div class="boost-track"><i id="nitroHud"></i></div></div>
+    <div class="speed-wrap"><span class="speed-number" id="speedHud">0</span><div class="speed-unit"><b>KM/H</b></div></div>
   </div>
   <div class="hud-corner hud-bottom-center">
     <div class="drift-panel" id="driftPanel">
@@ -534,10 +515,6 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
       <div class="drift-score-line"><strong id="driftHud">0</strong><span>ACTIVE DRIFT</span></div>
       <div class="drift-meter"><i id="driftFill"></i></div>
     </div>
-  </div>
-  <div class="hud-corner hud-bottom-right">
-    <div class="audio-row"><div class="audio-bars" id="audioBars"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="audio-copy"><b id="audioHudLabel">SYNTH ENGINE</b><span id="audioStateHud">LIVE MIX</span></div></div>
-    <button class="hud-btn garage-launch" id="garageBtn">GARAGE <kbd>G</kbd></button>
   </div>
   <div id="centerMessage"><b id="centerTitle"></b><span id="centerSub"></span></div>
 </div>
@@ -582,7 +559,6 @@ body:not(.title-mode) .tb-holo { animation-play-state: paused; }
       <div class="key-item"><b>W / &uarr;</b>THROTTLE</div>
       <div class="key-item"><b>A D / &larr; &rarr;</b>STEER</div>
       <div class="key-item"><b>SPACE</b>HANDBRAKE</div>
-      <div class="key-item"><b>SHIFT</b>NITRO</div>
       <div class="key-item"><b>R</b>RESET</div>
       <div class="key-item"><b>M</b>MUTE</div>
       <div class="key-item"><b>C</b>CAMERA</div>
@@ -675,7 +651,7 @@ const TOUGE_CONFIG = {
     brakeLightColor: 0xff2b16,
   },
   audio: {
-    soundtrackUrl: "assets/audio/boogie.mp3",
+    soundtrackUrl: "",
     volume: 0.62,
     synthEnabled: true,
     engineLevel: 0.55,
@@ -704,7 +680,7 @@ trafficEnabled: true,
   graphics: {
     bloom: false,
  motionBlur: true,
-    maxPixelRatio: 0.75,
+    maxPixelRatio: 2,
     shadows: false,
   },
 };
@@ -1439,7 +1415,6 @@ let physicsAccumulator = 0;
 const PHYSICS_STEP = 1 / 120;
 const VEHICLE_SPAWN_LIFT = 0.54;
 const VEHICLE_FALLBACK_RIDE = 0.42;
-const NITRO_FORCE = 4600;
 const Q_PI = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 
 const pClamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -1987,41 +1962,28 @@ const roadTexture = createRoadTexture();
 const stoneTexture = createStoneTexture();
 const chevronTexture = createChevronTexture();
 function createTaillightTexture() {
-  // A full-width rear lamp bar rather than two stamped ovals: a bright LED core
-  // runs edge to edge across an inner reflector, so the whole cluster reads as
-  // the light the moment the brakes bite.
+  // A full-width rear lamp bar: the whole cluster is a saturated red lens with a
+  // hot core, so it reads as a normal car's tail light instead of a dim brown
+  // strip with an amber streak.
   const tex = makeCanvasTexture(256, 128, (ctx, w, h) => {
-    ctx.fillStyle = "#0a0706";
+    ctx.fillStyle = "#2a0301";
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = "#2c2721";
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, w - 8, h - 8);
-    for (const [x0, x1] of [[w * 0.045, w * 0.15], [w * 0.85, w * 0.955]]) {
-      const g = ctx.createLinearGradient(0, h * 0.3, 0, h * 0.7);
-      g.addColorStop(0, "#f2b878");
-      g.addColorStop(0.5, "#d8893c");
-      g.addColorStop(1, "#6a3110");
-      ctx.fillStyle = g;
-      ctx.fillRect(x0, h * 0.36, x1 - x0, h * 0.28);
-    }
-    const band = ctx.createLinearGradient(0, h * 0.26, 0, h * 0.74);
-    band.addColorStop(0, "#7e1207");
-    band.addColorStop(0.28, "#ff2a12");
-    band.addColorStop(0.5, "#ff6a3c");
-    band.addColorStop(0.72, "#ff2a12");
-    band.addColorStop(1, "#6a0f05");
+    const band = ctx.createLinearGradient(0, h * 0.2, 0, h * 0.8);
+    band.addColorStop(0, "#8f0a04");
+    band.addColorStop(0.3, "#e8180c");
+    band.addColorStop(0.5, "#ff3a22");
+    band.addColorStop(0.7, "#e8180c");
+    band.addColorStop(1, "#8f0a04");
     ctx.fillStyle = band;
-    ctx.fillRect(w * 0.155, h * 0.27, w * 0.69, h * 0.46);
-    const core = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.58);
-    core.addColorStop(0, "rgba(255,120,90,0.55)");
-    core.addColorStop(0.5, "rgba(255,230,210,0.95)");
-    core.addColorStop(1, "rgba(255,110,80,0.55)");
+    ctx.fillRect(w * 0.03, h * 0.18, w * 0.94, h * 0.64);
+    const core = ctx.createLinearGradient(0, h * 0.4, 0, h * 0.6);
+    core.addColorStop(0, "rgba(255,60,40,0.6)");
+    core.addColorStop(0.5, "rgba(255,150,120,0.95)");
+    core.addColorStop(1, "rgba(255,60,40,0.6)");
     ctx.fillStyle = core;
-    ctx.fillRect(w * 0.17, h * 0.43, w * 0.66, h * 0.14);
-    ctx.fillStyle = "rgba(28,4,2,0.45)";
-    for (let i = 0; i < 13; i++) ctx.fillRect(w * (0.18 + i * 0.05), h * 0.29, w * 0.012, h * 0.42);
-    ctx.fillStyle = "#d7b25a";
-    ctx.fillRect(w * 0.455, h * 0.76, w * 0.09, h * 0.1);
+    ctx.fillRect(w * 0.05, h * 0.4, w * 0.9, h * 0.2);
+    ctx.fillStyle = "rgba(60,4,2,0.4)";
+    for (let i = 0; i < 13; i++) ctx.fillRect(w * (0.06 + i * 0.07), h * 0.2, w * 0.012, h * 0.6);
   });
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -2681,16 +2643,15 @@ const INF_STEP = 4;
 const INF_AHEAD = 1;
 const INF_BEHIND = 0;
 const INF_ROAD_Y = 176;
-// A constant 2.8% grade with a slow swell; the road drops ~28 m every
-// kilometre, so the pass reads as an endless descent rather than a flat
-// test track.
-const INF_GRADE = 0.028;
+// A constant downhill grade: the road always drops as s grows, never rises.
+// The pass is a continuous descent from start to horizon.
+const INF_GRADE = 0.045;
 function infRoadY(s) {
   const t = s - INF_START_S;
-  return INF_ROAD_Y - t * INF_GRADE - 2.2 * Math.sin(s * 0.0045) + 2.2 * Math.sin(INF_START_S * 0.0045);
+  return INF_ROAD_Y - t * INF_GRADE;
 }
 function infRoadDY(s) {
-  return -INF_GRADE - 2.2 * 0.0045 * Math.cos(s * 0.0045);
+  return -INF_GRADE;
 }
 // Hairpin lattice. Rather than one long shallow arc, the pass is a chain of
 // switchbacks: each leg swings the full width of the hillside and turns back on
@@ -4523,8 +4484,6 @@ if (!vehicleRoot.userData.headlight) {
   vehicleRoot.userData.headlight = spot;
 }
 carRig.root.add(new THREE.Object3D());
-  $("carChip").textContent = "CAR · " + carRig.label;
-  $("carChip").classList.toggle("ready", carRig.isCustom === true);
   $("garageCarStatus").innerHTML = carRig.isCustom
     ? "Loaded <b>" + carRig.label + "</b>. Orientation and scale are normalized to a " + TOUGE_CONFIG.car.targetLength.toFixed(2) + " m wheelbase footprint. Wheel and steering nodes are live."
     : "A factory-built <b>procedural drift coupe</b> with separate front steering pivots, four wheel spin nodes, suspension body group, brake lights and exhaust hooks.";
@@ -4886,7 +4845,6 @@ async function loadCustomCarModel(source, labelHint = "") {
     return;
   }
   showToast("LOADING CAR MODEL...");
-  $("carChip").textContent = "CAR · LOADING";
   const manager = new THREE.LoadingManager();
   if (map) {
     manager.setURLModifier((requested) => {
@@ -4950,7 +4908,6 @@ async function loadCustomCarModel(source, labelHint = "") {
     console.error("Car load failed", err);
     const needsServer = typeof source === "string" && location.protocol === "file:";
     showToast(needsServer ? "CAR LOAD BLOCKED · RUN run.bat" : "CAR LOAD FAILED · USING CURRENT RIG");
-    $("carChip").textContent = needsServer ? "CAR · RUN run.bat" : (carRig ? "CAR · " + carRig.label : "CAR · PROCEDURAL");
   } finally {
     setTimeout(() => createdUrls.forEach((u) => URL.revokeObjectURL(u)), 1500);
   }
@@ -5612,8 +5569,6 @@ const player = {
   throttle: 0,
   brake: 0,
   handbrake: 0,
-  nitro: 1,
-  boosting: false,
   speed: 0,
   longSpeed: 0,
   lateralSpeed: 0,
@@ -5642,7 +5597,7 @@ const player = {
 }
 
 const heldKeys = new Set();
-const controls = { throttle: false, brake: false, left: false, right: false, handbrake: false, boost: false };
+const controls = { throttle: false, brake: false, left: false, right: false, handbrake: false };
 
 // Capture tooling can drive the car without a keyboard: while a scripted input
 // is set it replaces the sampled keys entirely.
@@ -5651,7 +5606,7 @@ let scriptedControls = null;
 function readControls() {
   const driveable = game.started && !game.finished && !game.garageOpen && game.countdown <= 0;
   if (scriptedControls) {
-    for (const key of ["throttle", "brake", "left", "right", "handbrake", "boost"]) controls[key] = driveable && !!scriptedControls[key];
+    for (const key of ["throttle", "brake", "left", "right", "handbrake"]) controls[key] = driveable && !!scriptedControls[key];
     return;
   }
   controls.throttle = driveable && (heldKeys.has("KeyW") || heldKeys.has("ArrowUp"));
@@ -5659,7 +5614,6 @@ function readControls() {
   controls.left = driveable && (heldKeys.has("KeyA") || heldKeys.has("ArrowLeft"));
   controls.right = driveable && (heldKeys.has("KeyD") || heldKeys.has("ArrowRight"));
   controls.handbrake = driveable && heldKeys.has("Space");
-  controls.boost = driveable && (heldKeys.has("ShiftLeft") || heldKeys.has("ShiftRight"));
 }
 
 function placeVehicleAt(index, headingOverride = null) {
@@ -5680,8 +5634,6 @@ function placeVehicleAt(index, headingOverride = null) {
   player.steerVisual = 0;
   player.yawRate = 0;
   player.lastAx = 0;
-  player.nitro = 1;
-  player.boosting = false;
   player.bodyRoll = 0;
   player.bodyPitch = 0;
   player.bodyBounce = 0;
@@ -5714,7 +5666,6 @@ function placeVehicleAt(index, headingOverride = null) {
      recording is saved to localStorage and replayed as a
      translucent silhouette on later runs.
    ============================================================ */
-const minimap = { built: false, ctx: null, w: 264, h: 352, path: null, mapX: null, mapZ: null, dots: [] };
 const ghost = {
   enabled: TOUGE_CONFIG.gameplay.ghost !== false,
   recording: [],
@@ -5725,74 +5676,6 @@ const ghost = {
 };
 let ghostPtr = 0;
 
-function buildMinimap(trackData) {
-  const canvas = $("minimapCanvas");
-  if (!canvas || !trackData) return;
-  minimap.ctx = canvas.getContext("2d");
-  minimap.built = true;
-}
-
-function drawMinimap() {
-  if (!minimap.built || !track || !player.frame) return;
-  const ctx = minimap.ctx;
-  const w = minimap.w, h = minimap.h;
-  const heading = player.heading;
-  const sin = Math.sin(heading), cos = Math.cos(heading);
-  const scale = 0.72;
-  const originX = w * 0.5, originY = h * 0.68;
-  const project = (x, z) => {
-    const dx = x - player.pos.x;
-    const dz = z - player.pos.z;
-    const fwd = dx * sin + dz * cos;
-    const right = dx * cos - dz * sin;
-    return [originX + right * scale, originY - fwd * scale];
-  };
-  ctx.clearRect(0, 0, w, h);
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  const s0 = player.frame.distance - 170;
-  const s1 = player.frame.distance + 300;
-  const path = new Path2D();
-  let first = true;
-  for (let s = s0; s <= s1; s += 8) {
-    const f = track.frameAt(s);
-    const [px, py] = project(f.center.x, f.center.z);
-    if (first) { path.moveTo(px, py); first = false; }
-    else path.lineTo(px, py);
-  }
-  ctx.strokeStyle = "rgba(5, 8, 10, 0.72)";
-  ctx.lineWidth = 8;
-  ctx.stroke(path);
-  ctx.strokeStyle = "rgba(238, 227, 205, 0.88)";
-  ctx.lineWidth = 2.6;
-  ctx.stroke(path);
-  for (const car of traffic) {
-    const [px, py] = project(car.root.position.x, car.root.position.z);
-    if (px < -10 || px > w + 10 || py < -10 || py > h + 10) continue;
-    ctx.beginPath();
-    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = car.dir < 0 ? "rgba(211, 92, 74, 0.95)" : "rgba(232, 184, 109, 0.95)";
-    ctx.fill();
-  }
-  if (ghost.activeDot) {
-    const [px, py] = project(ghost.activeDot.x, ghost.activeDot.z);
-    ctx.beginPath();
-    ctx.arc(px, py, 4.2, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(122, 202, 234, 0.55)";
-    ctx.fill();
-  }
-  ctx.save();
-  ctx.translate(originX, originY);
-  ctx.beginPath();
-  ctx.moveTo(0, -9);
-  ctx.lineTo(6, 6);
-  ctx.lineTo(0, 3.4);
-  ctx.lineTo(-6, 6);
-  ctx.closePath();
-  ctx.fillStyle = "rgba(232, 184, 109, 0.98)";
-  ctx.fill();
-  ctx.restore();
-}
 
 function buildGhostMesh() {
   if (ghost.mesh) return;
@@ -5840,12 +5723,6 @@ function loadGhostRecord() {
   } catch (err) { ghost.best = null; }
 }
 
-function updateGhostChip() {
-  const el = $("ghostChip");
-  if (!el) return;
-  el.textContent = ghost.best ? "GHOST \u00b7 " + formatTime(ghost.best.time) : "GHOST \u00b7 NONE";
-  el.classList.toggle("ready", !!ghost.best);
-}
 
 function saveGhostIfBest(finalScore) {
   if (!ghost.enabled || !ghost.recording.length) return false;
@@ -5853,7 +5730,6 @@ function saveGhostIfBest(finalScore) {
   const record = { score: finalScore, time: game.finishTime, data: ghost.recording.map((v, i) => (i % 5 === 0 ? Math.round(v * 1000) / 1000 : Math.round(v * 100) / 100)) };
   ghost.best = record;
   try { localStorage.setItem("fuji-touge-ghost", JSON.stringify(record)); } catch (err) { /* storage full: ghost lives for this session only */ }
-  updateGhostChip();
   return true;
 }
 
@@ -6129,7 +6005,6 @@ function integrateChassis(dt, frame, vLong0, vLat0) {
   const steerRad = Math.min(rackLimit, gripLimit) * player.steerVisual;
   const brakeOn = controls.brake ? 1 : 0;
   const hb = player.handbrake;
-  const boostOn = player.boosting ? 1 : 0;
   const slopeAccel = -frame.tangent.y * 9.81;
   // A locked rear axle loses most of its cornering grip. At higher speed the
   // rear carries more load, so the handbrake bites less violently and the car
@@ -6156,7 +6031,6 @@ function integrateChassis(dt, frame, vLong0, vLat0) {
     const fyR = -maxR * Math.tanh(c.cornerR * alphaR / maxR);
     let fx = 0;
     if (player.throttle > 0.01) fx += player.throttle * Math.min(c.maxDrive, c.power / Math.max(vLong, 6));
-    if (boostOn) fx += 6000;
     if (brakeOn) fx -= c.brakeDecel * c.mass * Math.tanh(vLong / 0.5);
     fx -= hb * 3.2 * c.mass * Math.tanh(vLong / 0.5);
     fx -= c.drag * vLong * Math.abs(vLong);
@@ -6173,7 +6047,7 @@ function integrateChassis(dt, frame, vLong0, vLat0) {
     ax = axNow;
   }
   // Forward-only chassis: the slip-angle geometry assumes positive forward speed.
-  vLong = clamp(vLong, 0, player.boosting ? c.topSpeed + 6 : c.topSpeed);
+  vLong = clamp(vLong, 0, c.topSpeed);
   return { vLong, vLat, heading, yawRate: r, ax };
 }
 
@@ -6191,10 +6065,16 @@ function applyBarrierImpulse(rx, rz, dvx, dvz) {
   // Yaw inertia through the centre of mass, per unit mass.
   const k2 = Math.max(0.35, (4 * halfL * halfL + 4 * halfW * halfW) / 12);
   const torque = (rz * dvx - rx * dvz) / k2;
-  const spin = clamp(torque, -3.4, 3.4);
-  // The rail drags on the body, so a hit sheds a little yaw either way.
+  // Cap the spin put into the car by one contact: enough to peel it off the
+  // rail, never enough to whip it around. Repeated contact frames used to
+  // stack uncapped and flip the car 180 degrees at speed.
+  const spin = clamp(torque, -0.9, 0.9);
+  // The rail drags on the body, so a hit sheds a little yaw either way, and the
+  // resulting yaw rate is clamped so rubbing a wall can't accumulate into a
+  // spin.
   const keep = 0.86;
-  body.setAngvel({ x: w.x * keep, y: w.y * keep + spin, z: w.z * keep }, true);
+  const yaw = clamp(w.y * keep + spin, -2.2, 2.2);
+  body.setAngvel({ x: w.x * keep, y: yaw, z: w.z * keep }, true);
 }
 
 function handlePhysicsBarrier(frame, dt = 0) {
@@ -6335,9 +6215,6 @@ function updateVehicle(dt) {
   player.throttle = damp(player.throttle, crashing ? 0 : controls.throttle ? 1 : 0, 11, dt);
   player.brake = damp(player.brake, crashing ? 1 : controls.brake ? 1 : 0, 14, dt);
   player.handbrake = damp(player.handbrake, crashing ? 0 : controls.handbrake ? 1 : 0, 16, dt);
-  player.boosting = !crashing && controls.boost && player.nitro > 0.01;
-  if (player.boosting) player.nitro = Math.max(0, player.nitro - 0.24 * dt);
-  else player.nitro = Math.min(1, player.nitro + 0.052 * dt);
   const input = {
     thr: crashing ? 0 : controls.throttle ? 1 : 0,
     brk: crashing ? 1 : controls.brake ? 1 : 0,
@@ -6350,10 +6227,6 @@ function updateVehicle(dt) {
     const b0 = carSim.body.translation();
     updatePhysicsGround(player.frame ? player.frame.distance : INF_START_S, b0.x, b0.z);
     carSim.step(PHYSICS_STEP, input);
-    if (player.boosting) {
-      const f = carSim.frame().f;
-      carSim.body.addForce({ x: f.x * NITRO_FORCE, y: f.y * NITRO_FORCE * 0.25, z: f.z * NITRO_FORCE }, true);
-    }
     physicsWorld.step();
     physicsAccumulator -= PHYSICS_STEP;
     steps++;
@@ -6476,31 +6349,7 @@ function updateEffects(dt, frame) {
  prev.copy(world);
  }
  player.skidHasPrev = skidding;
- if (player.boosting) {
-    const exhausts = [];
-    if (carRig.exhaustNodes && carRig.exhaustNodes.length) {
-      for (const node of carRig.exhaustNodes) {
-        const pos = new THREE.Vector3();
-        node.getWorldPosition(pos);
-        exhausts.push(pos);
-      }
-    } else {
-      for (const x of [-0.43, 0.43]) {
-        const pos = new THREE.Vector3(x, 0.33, -2.2);
-        vehicleRoot.localToWorld(pos);
-        exhausts.push(pos);
-      }
-    }
-    for (const p of exhausts) {
-      const v = new THREE.Vector3(-player.velocity.x * 0.12, rand(0.4, 1.3), -player.velocity.z * 0.12);
-      v.x += rand(-0.3, 0.3);
-      v.z += rand(-0.3, 0.3);
-      smokeFX.spawn(p, v, { color: { r: 0.35, g: 0.7, b: 1.0 }, life: 0.18, size: 0.16, growth: 0.15, gravity: 0.4, drag: 1.0 });
-      if (Math.random() < 0.5) sparkFX.spawn(p, v, { color: { r: 0.3, g: 0.6, b: 1.0 }, life: 0.28, size: 0.24, growth: 0.12, gravity: 0.2, drag: 0.8 });
-    }
-  }
 }
-
 /* ============================================================
    09. HUD, MESSAGES & RUN FLOW
    ============================================================ */
@@ -6549,35 +6398,16 @@ function gearForSpeed(kmh) {
 function updateHud() {
   const kmh = Math.round(Math.abs(player.longSpeed) * 3.6);
   setText($("speedHud"), kmh);
-  setText($("gearHud"), "GEAR " + gearForSpeed(kmh));
   setText($("totalScoreHud"), formatScore(game.totalScore + (player.drifting ? player.driftPoints : 0)));
   setText($("bestScoreHud"), formatScore(game.bestScore));
   setText($("driftHud"), formatScore(player.driftPoints));
   setText($("comboHud"), "×" + player.combo.toFixed(2));
-  setText($("cpHud"), (game.distance / 1000).toFixed(2) + " KM");
-  setText($("runTimeHud"), formatTime(game.elapsed));
-  setText($("altHud"), Math.round(player.pos.y) + " M");
-  $("nitroHud").style.transform = "scaleX(" + clamp(player.nitro, 0, 1).toFixed(3) + ")";
   $("driftFill").style.transform = "scaleX(" + clamp(player.driftPoints / 2800, 0, 1).toFixed(3) + ")";
   $("driftPanel").classList.toggle("active", player.drifting);
   setText($("driftLabel"), player.drifting ? "HOLDING THE SLIDE" : "DRIFT READY");
-  const mode = player.boosting ? "NITRO" : player.drifting ? "DRIFT" : kmh > 170 ? "FLAT OUT" : "DESCENT";
-  setText($("modeHud"), mode);
   const speedIntensity = clamp((Math.abs(player.longSpeed) - 22) / 45, 0, 1);
-  const lineOpacity = clamp((speedIntensity * 0.26) + (player.boosting ? 0.3 : 0), 0, 0.64);
+  const lineOpacity = clamp(speedIntensity * 0.26, 0, 0.64);
   $("speedLines").style.setProperty("--speed", lineOpacity.toFixed(3));
-  $("boostWash").style.opacity = player.boosting ? "1" : "0";
-  if (audio) {
-    setText($("audioHudLabel"), audio.trackName ? audio.trackName.toUpperCase() : "SYNTH ENGINE");
-    setText($("audioStateHud"), audio.muted ? "MUTED" : audio.musicPlaying ? "LIVE MIX" : audio.isPlaying ? "SYNTH LIVE" : "LIVE MIX");
-  }
-  const bars = $("audioBars").children;
-  const level = audio && audio.getLevel ? audio.getLevel() : 0.08;
-  for (let i = 0; i < bars.length; i++) {
-    const jitter = 0.3 + 0.7 * Math.abs(Math.sin(game.elapsed * (2.4 + i * 0.7) + i));
-    bars[i].style.height = (3 + level * 16 * jitter).toFixed(1) + "px";
-    bars[i].style.opacity = (0.38 + level * 1.4).toFixed(2);
-  }
 }
 
 function updateMessages(dt) {
@@ -6631,7 +6461,6 @@ function startRun() {
   if (audio) {
     audio.ensureContext();
     audio.startEngine();
-    if (audio.hasTrack && !audio.musicPlaying) audio.playMusic();
   }
   heldKeys.clear();
 }
@@ -6793,8 +6622,6 @@ const CAMERA_MODES = ["CHASE", "COCKPIT"];
 function cycleCameraMode() {
  cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
  cameraState.initialized = false;
- const chip = $("cameraChip");
- if (chip) { chip.textContent = "CAM · " + CAMERA_MODES[cameraMode]; chip.classList.toggle("ready", cameraMode === 1); }
  showToast("CAMERA · " + CAMERA_MODES[cameraMode]);
 }
 
@@ -6853,7 +6680,7 @@ function updateCamera(dt) {
  camLook.addScaledVector(camRight, cameraState.steer * 0.9);
  stiffness = 24;
  lookLambda = 22;
- cameraState.fov = 68 + speedT * 6 + (player.boosting ? 2 : 0);
+ cameraState.fov = 68 + speedT * 6;
  } else {
  if (carRig) {
   if (carRig.root) carRig.root.visible = true;
@@ -6886,7 +6713,7 @@ function updateCamera(dt) {
  camUp.copy(carUp);
  camUp.addScaledVector(camRight, clamp(cameraState.steer * 0.04 - player.lateralSpeed * 0.0011, -0.075, 0.075));
  camUp.normalize();
- cameraState.fov = 48 + speedT * 5.5 + (player.boosting ? 3 : 0);
+ cameraState.fov = 48 + speedT * 5.5;
  }
   }
 
@@ -6908,7 +6735,7 @@ function updateCamera(dt) {
 
   // Impact shake + a very light speed tremor. Both are applied after the look
   // solve so they read as camera shake instead of moving the whole rig.
-  const impact = player.impactShake * 0.042 + speedT * 0.0015 + (player.boosting ? 0.0016 : 0);
+  const impact = player.impactShake * 0.042 + speedT * 0.0015;
   if (impact > 0.0008) {
     camera.position.x += rand(-impact, impact);
     camera.position.y += rand(-impact, impact);
@@ -7065,12 +6892,12 @@ class AudioManager {
     this.updateAssetUi();
   }
 
-  updateEngine(speed, throttle, boosting, drifting, handbrake) {
+  updateEngine(speed, throttle, drifting, handbrake) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const kmh = Math.abs(speed) * 3.6;
     const rev = clamp(kmh / 225, 0, 1);
-    const target = 40 + rev * 118 + throttle * 13 + (boosting ? 14 : 0);
+    const target = 40 + rev * 118 + throttle * 13;
     const setTarget = (param, value) => { try { param.setTargetAtTime(value, now, 0.08); } catch (err) {} };
     setTarget(this.oscA.frequency, target);
     setTarget(this.oscB.frequency, target * 1.505);
@@ -7309,15 +7136,6 @@ class AudioManager {
   ui() { this.tone(660, 0.06, "sine", 0.025); }
 
   updateAssetUi() {
-    const chip = $("audioChip");
-    if (chip) {
-      chip.textContent = this.hasTrack ? "AUDIO · " + this.trackName.toUpperCase().slice(0, 18) : "AUDIO · SYNTH";
-      chip.classList.toggle("ready", this.hasTrack);
-    }
-    const label = $("audioHudLabel");
-    if (label) label.textContent = this.hasTrack && this.trackName ? this.trackName.toUpperCase().slice(0, 22) : "SYNTH ENGINE";
-    const state = $("audioStateHud");
-    if (state) state.textContent = this.muted ? "MUTED" : this.loading ? "DECODING" : this.hasTrack ? (this.musicPlaying ? "LIVE MIX" : "PAUSED") : "LIVE MIX";
     const status = $("garageAudioStatus");
     if (status) {
       if (this.loading) status.textContent = "Decoding soundtrack…";
@@ -7412,8 +7230,11 @@ async function setupPostProcessing() {
           col.r = mix(col.r, texture2D(tDiffuse, vUv + ca).r, 0.55);
           col.b = mix(col.b, texture2D(tDiffuse, vUv - ca).b, 0.55);
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          // Symmetric warm/cool grade: the same split-tone regardless of which
+          // way the camera swings, so a right turn no longer looks darker than
+          // a left turn.
           col = mix(col * vec3(0.92, 0.98, 1.09), col * vec3(1.08, 1.0, 0.91), smoothstep(0.06, 0.85, lum));
-          col = mix(vec3(lum), col, 1.22);
+          col = mix(vec3(lum), col, 1.1);
  col = (col - 0.5) * 1.04 + 0.5;
           col *= 1.0 - 0.24 * smoothstep(0.36, 0.98, r);
           float grain = fract(sin(dot(vUv * vec2(1271.0, 2317.0) + uTime, vec2(12.9898, 78.233))) * 43758.5453);
@@ -7505,8 +7326,6 @@ function bindUi() {
   }
   $("restartBtn").addEventListener("click", restartRun);
   $("resultsGarageBtn").addEventListener("click", openGarage);
-  $("cameraChip").addEventListener("click", cycleCameraMode);
- $("garageBtn").addEventListener("click", openGarage);
   $("garageClose").addEventListener("click", closeGarage);
   $("garageShade").addEventListener("click", closeGarage);
   $("carFileBtn").addEventListener("click", () => $("carFileInput").click());
@@ -7608,38 +7427,27 @@ function animate(now) {
     controls.left = false;
     controls.right = false;
     controls.handbrake = false;
-    controls.boost = false;
   }
   updateCamera(dt);
   updateGhostPlayback();
-  drawMinimap();
   updateMessages(dt);
   smokeFX.update(dt);
   sparkFX.update(dt);
   if (raw > 0.0001) game.fps = game.fps ? game.fps * 0.9 + (1 / raw) * 0.1 : 1 / raw;
  updateHud();
-  if (audio) audio.updateEngine(player.speed, player.throttle, player.boosting, player.drifting, controls.handbrake);
+  if (audio) audio.updateEngine(player.speed, player.throttle, player.drifting, controls.handbrake);
   if (atmosphereMat) atmosphereMat.uniforms.uTime.value += dt;
   if (motionBlurPass) {
  motionBlurPass.enabled = game.started && !game.finished && player.speed > 13.5;
     const speedT = clamp(player.speed / 55, 0, 1);
-    const target = (game.started && !game.finished && player.speed > 13.5 ? clamp((player.speed - 13.5) / 45, 0, 1) * 0.072 + (player.boosting ? 0.018 : 0) : 0);
+    const target = (game.started && !game.finished && player.speed > 13.5 ? clamp((player.speed - 13.5) / 45, 0, 1) * 0.072 : 0);
     motionBlurPass.uniforms.uStrength.value = damp(motionBlurPass.uniforms.uStrength.value, target, 6, dt);
-    motionBlurPass.uniforms.uAberration.value = 0.0012 * speedT + (player.boosting ? 0.0007 : 0);
+    motionBlurPass.uniforms.uAberration.value = 0.0012 * speedT;
     motionBlurPass.uniforms.uTime.value += dt;
   }
   game.perfClock = (game.perfClock || 0) + raw;
  game.perfFrames = (game.perfFrames || 0) + 1;
  if (game.perfClock > 2.2) {
-  const fpsNow = game.perfFrames / game.perfClock;
-  const cap = TOUGE_CONFIG.graphics.maxPixelRatio;
-  if (game.started && fpsNow < 46 && cap > 0.55) {
- TOUGE_CONFIG.graphics.maxPixelRatio = Math.max(0.55, cap - 0.1);
-   resize();
-  } else if (game.started && fpsNow > 58 && cap < 1.0) {
- TOUGE_CONFIG.graphics.maxPixelRatio = Math.min(1.0, cap + 0.05);
-   resize();
-  }
   game.perfClock = 0;
   game.perfFrames = 0;
  }
@@ -7657,10 +7465,8 @@ async function init() {
   resize();
   try {
     await buildWorld();
-    buildMinimap(track);
     loadGhostRecord();
     buildGhostMesh();
-    updateGhostChip();
     game.lastCountdown = 4;
     if (TOUGE_CONFIG.car.modelUrl) {
       setLoadStatus("MOUNTING THE TOUGE COUPE");
@@ -7704,7 +7510,6 @@ window.Touge = {
   step: (dt = 1 / 60) => updateVehicle(Math.min(0.05, Math.max(0.001, Number(dt) || 1 / 60))),
   cameraMode: (mode) => {
     cameraMode = ((Number(mode) || 0) % CAMERA_MODES.length + CAMERA_MODES.length) % CAMERA_MODES.length;
-    if (cameraChip) cameraChip.textContent = "CAM \u00b7 " + CAMERA_MODES[cameraMode];
     cameraState.initialized = false;
     return CAMERA_MODES[cameraMode];
   },
@@ -7725,7 +7530,6 @@ window.Touge = {
     }
     updateCamera(total);
     updateGhostPlayback();
-    drawMinimap();
     updateMessages(total);
     smokeFX.update(total);
     sparkFX.update(total);
