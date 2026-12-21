@@ -133,18 +133,6 @@ background: #000;
   background: rgba(7, 10, 12, 0.34);
 }
 .chip.ready { color: var(--gold); border-color: rgba(232, 184, 109, 0.3); }
-.minimap-wrap {
-  position: relative; width: 148px; margin-top: 14px; padding: 8px;
-  border: 1px solid rgba(244, 239, 228, 0.14); background: rgba(7, 10, 12, 0.34);
-}
-.minimap-wrap canvas { display: block; width: 132px; height: 176px; }
-.minimap-tag {
-  position: absolute; left: 8px; bottom: -1px; padding: 2px 6px 1px;
-  font-family: var(--font-mono); font-size: 6.5px; letter-spacing: 0.2em; color: var(--ink-faint);
-  background: rgba(7, 10, 12, 0.55);
-}
-.speed-wrap { display: flex; align-items: flex-end; gap: 10px; }
-.speed-number {
   font-family: var(--font-display); font-size: clamp(54px, 7vw, 84px); line-height: 1; padding-bottom: 4px;
   font-weight: 300; letter-spacing: -0.045em; font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 30px rgba(0, 0, 0, 0.34);
@@ -1387,8 +1375,7 @@ function applyGameModeSettings(mode) {
   TOUGE_CONFIG.gameplay.roadHalfWidth = cfg.roadHalfWidth;
   TOUGE_CONFIG.gameplay.guardrailOffset = cfg.guardrailOffset;
   TOUGE_CONFIG.gameplay.collisionLimit = cfg.collisionLimit;
-  // The drift pack only exists on the closed section. Referenced lazily because
-  // this runs before the traffic array is populated at boot.
+  // Drift pack only on closed section; referenced lazily at boot.
   trafficActive = !!(cfg && cfg.rivals > 0);
   if (typeof traffic !== "undefined") {
     for (const car of traffic) if (car && car.root) car.root.visible = trafficActive;
@@ -4531,9 +4518,7 @@ function findWheelNodeByGeometry(root, sideSign, front) {
  return candidates.length ? candidates[0].obj : null;
 }
 
-// Supplied glTF exports frequently bake the wheel offset into the vertices and
-// leave the node at the origin. The spin group is therefore placed on the
-// wheel bounding-box centre and the node keeps its original offset inside it.
+// Wheel offset baked into glTF vertices; spin group offset adjusted.
 function wrapCustomWheel(node, key) {
  if (!node) return null;
  const parent = node.parent;
