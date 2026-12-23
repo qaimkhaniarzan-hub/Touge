@@ -99,7 +99,7 @@ async function boot() {
   applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
-  rendererWarmup();
+  warmupRender();
 
   window.Touge = api;
   window.__touge = api.debug;
@@ -117,15 +117,36 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 
-function rendererWarmup() {
-  // compile shaders & upload textures while the dark loading screen is still up
+function warmupRender() {
+  // Draw through the real post chain at a standstill while nobody is driving. The first render with a
+  // fresh material set is what triggers pipeline compilation on the old D3D11 driver, so we pay that
+  // cost here (under the loading screen or a title-screen mode click) instead of on the first turn.
   try {
+    const tw = performance.now();
+    const wlog = (window.__warmLog = []);
+    const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
     stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
     stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
-    stage.scene.updateMatrixWorld(true);
+    const vis = [];
+    for (const ch of world.chunks.values()) {
+      for (const m of ch.nearOnly) { vis.push([m, m.visible]); m.visible = true; }
+      if (ch.lods) for (const set of ch.lods) for (const o of [...set.near, ...set.mid, ...set.far]) { vis.push([o.im, o.im.visible]); o.im.visible = true; }
+    }
+    const carVis = [];
+    for (const k in cars) { carVis.push([cars[k].root, cars[k].root.visible]); cars[k].root.visible = true; }
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     weather.update(0.016, stage.camera);
+    stage.scene.updateMatrixWorld(true);
+    mark('setup');
     stage.renderer.compile(stage.scene, stage.camera);
+    mark('compile');
+    stage.render(0.016);
+    mark('render1');
+    stage.render(0.016);
+    mark('render2');
+    for (const [o, v] of vis) o.visible = v;
+    for (const [o, v] of carVis) o.visible = v;
+    world.updateLOD(phys.s, true);
   } catch (e) { console.warn('warmup', e); }
 }
 
@@ -165,7 +186,8 @@ function syncModeUi() {
 
 function applyMode(id, opts = {}) {
   if (!MODES[id]) return;
-  const changed = activeMode !== id;
+  const prev = activeMode;
+  const changed = prev !== id;
   activeMode = id;
   const m = MODES[id];
   if (stage) stage.setMode(m);
@@ -181,6 +203,8 @@ function applyMode(id, opts = {}) {
   }
   syncModeUi();
   try { localStorage.setItem('tougeMode', id); } catch (e) {}
+  // a title-screen mode click rebuilds the world with new materials: warm them before START is pressed
+  if (changed && state === 'title' && ready && opts.rebuild !== false) warmupRender();
   if (changed && !opts.silent && ui) ui.toast(`${m.name} · ${m.short}`, true, 1.6);
 }
 
@@ -637,14 +661,17 @@ function updateCamera(dt) {
 }
 function heaveClamped() { return clamp(phys.heave || 0, -0.05, 0.05); }
 
+const frameLog = [];
 function frame(nowMs) {
   requestAnimationFrame(frame);
   if (!ready) return;
   const now = nowMs / 1000;
+  const frameGap = Math.max(0, now - lastTime) * 1000;
   let rawDt = now - lastTime; lastTime = now;
   if (!(rawDt > 0)) rawDt = 0.016;
   if (rawDt > 0.1) rawDt = 0.1;
   if (state === 'title') return;
+  const fT0 = performance.now();
 
   const dt = Math.min(rawDt, 0.05);
   const paused = garageOpen || debugPaused;
@@ -696,6 +723,8 @@ function frame(nowMs) {
   }, dt);
 
   stage.render(dt);
+  frameLog.push({ gap: +frameGap.toFixed(1), cpu: +(performance.now() - fT0).toFixed(1) });
+  if (frameLog.length > 60) frameLog.shift();
 
   // ---------------- adaptive quality (only ever steps down, and only after warm-up)
   fpsEMA = lerp(fpsEMA, rawDt * 1000, 0.04);
@@ -771,6 +800,7 @@ const api = {
     get smoke() { return smoke; },
     get weatherObj() { return weather; },
     get input() { return debugInput; },
+    get frameLog() { return frameLog; },
     setAutoQuality(v) { autoQuality = !!v; },
     stats() {
       return {

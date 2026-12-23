@@ -167,6 +167,10 @@ export class StageRenderer {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
+    // Linking ~70 programs is expensive on older D3D11 drivers and the default per-program info-log
+    // query forces ANGLE to finish each link one by one (multi-second stalls). We validate shaders in
+    // development; shipping with this off lets the driver batch links and start much faster.
+    r.debug.checkShaderErrors = false;
     container.appendChild(r.domElement);
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.0);
     this.quality = 2;
