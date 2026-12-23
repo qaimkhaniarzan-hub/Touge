@@ -23597,6 +23597,7 @@ var StageRenderer = class {
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
     r.info.autoReset = false;
+    r.debug.checkShaderErrors = false;
     container.appendChild(r.domElement);
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1);
     this.quality = 2;
@@ -31863,7 +31864,7 @@ async function boot() {
   applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
-  rendererWarmup();
+  warmupRender();
   window.Touge = api;
   window.__touge = api.debug;
   stage.resize(window.innerWidth, window.innerHeight);
@@ -31879,14 +31880,42 @@ async function boot() {
   state = "title";
   requestAnimationFrame(frame);
 }
-function rendererWarmup() {
+function warmupRender() {
   try {
+    const tw = performance.now();
+    const wlog = window.__warmLog = [];
+    const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
     stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
     stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
-    stage.scene.updateMatrixWorld(true);
+    const vis = [];
+    for (const ch of world.chunks.values()) {
+      for (const m of ch.nearOnly) {
+        vis.push([m, m.visible]);
+        m.visible = true;
+      }
+      if (ch.lods) for (const set of ch.lods) for (const o of [...set.near, ...set.mid, ...set.far]) {
+        vis.push([o.im, o.im.visible]);
+        o.im.visible = true;
+      }
+    }
+    const carVis = [];
+    for (const k in cars) {
+      carVis.push([cars[k].root, cars[k].root.visible]);
+      cars[k].root.visible = true;
+    }
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     weather.update(0.016, stage.camera);
+    stage.scene.updateMatrixWorld(true);
+    mark("setup");
     stage.renderer.compile(stage.scene, stage.camera);
+    mark("compile");
+    stage.render(0.016);
+    mark("render1");
+    stage.render(0.016);
+    mark("render2");
+    for (const [o, v] of vis) o.visible = v;
+    for (const [o, v] of carVis) o.visible = v;
+    world.updateLOD(phys.s, true);
   } catch (e) {
     console.warn("warmup", e);
   }
@@ -31927,7 +31956,8 @@ function syncModeUi() {
 }
 function applyMode(id, opts = {}) {
   if (!MODES[id]) return;
-  const changed = activeMode !== id;
+  const prev = activeMode;
+  const changed = prev !== id;
   activeMode = id;
   const m = MODES[id];
   if (stage) stage.setMode(m);
@@ -31946,6 +31976,7 @@ function applyMode(id, opts = {}) {
     localStorage.setItem("tougeMode", id);
   } catch (e) {
   }
+  if (changed && state === "title" && ready && opts.rebuild !== false) warmupRender();
   if (changed && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
 }
 function newRun(seed) {
@@ -32497,15 +32528,18 @@ function updateCamera(dt) {
 function heaveClamped() {
   return clamp2(phys.heave || 0, -0.05, 0.05);
 }
+var frameLog = [];
 function frame(nowMs) {
   requestAnimationFrame(frame);
   if (!ready) return;
   const now2 = nowMs / 1e3;
+  const frameGap = Math.max(0, now2 - lastTime) * 1e3;
   let rawDt = now2 - lastTime;
   lastTime = now2;
   if (!(rawDt > 0)) rawDt = 0.016;
   if (rawDt > 0.1) rawDt = 0.1;
   if (state === "title") return;
+  const fT0 = performance.now();
   const dt = Math.min(rawDt, 0.05);
   const paused = garageOpen || debugPaused;
   const input = paused ? { throttle: 0, brake: 0, hand: 0, steer: 0 } : getInput();
@@ -32560,6 +32594,8 @@ function frame(nowMs) {
     reverse: phys.reverse
   }, dt);
   stage.render(dt);
+  frameLog.push({ gap: +frameGap.toFixed(1), cpu: +(performance.now() - fT0).toFixed(1) });
+  if (frameLog.length > 60) frameLog.shift();
   fpsEMA = lerp2(fpsEMA, rawDt * 1e3, 0.04);
   activeSeconds += rawDt;
   qualityTimer += rawDt;
@@ -32698,6 +32734,9 @@ var api = {
     },
     get input() {
       return debugInput;
+    },
+    get frameLog() {
+      return frameLog;
     },
     setAutoQuality(v) {
       autoQuality = !!v;
