@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { StageRenderer, FOG_COLOR, FOG_DENSITY } from './render.js';
 import { WorldStreamer, loadPropAssets, makeWorldKit, START_S, AHEAD, CHUNK } from './world.js';
 import { loadCar, updateCarVisual } from './car.js';
+import { loadR34, updateR34Visual } from './r34.js';
 import { CarPhysics } from './physics.js';
 import { Weather } from './weather.js';
 import { SmokeSystem } from './smoke.js';
@@ -20,7 +21,7 @@ let ready = false;
 let state = 'title';
 let garageOpen = false;
 let debugPaused = false;
-let world, weather, smoke, car, audio, phys;
+let world, weather, smoke, car, cars, activeCar, audio, phys;
 let debugInput = null;
 
 const keys = Object.create(null);
@@ -54,10 +55,11 @@ async function boot() {
   };
   manager.onError = (url) => console.warn('asset failed:', url);
 
-  const [env, assets, carAsset] = await Promise.all([
+  const [env, assets, carAsset, r34Asset] = await Promise.all([
     stage.loadEnvironment(SKY_URL, manager),
     loadPropAssets(manager),
     loadCar(manager),
+    loadR34(manager),
   ]);
   ui.setLoading('PLANTING THE PINES');
   const kit = makeWorldKit(manager, assets);
@@ -67,10 +69,13 @@ async function boot() {
   world = new WorldStreamer(scene, kit, assets);
   weather = new Weather(scene);
   smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
-  car = carAsset;
-  scene.add(car.root);
+  cars = { ae86: carAsset, r34: r34Asset };
+  scene.add(carAsset.root, r34Asset.root);
   audio = new GameAudio();
   phys = new CarPhysics();
+  let savedCar = 'ae86';
+  try { savedCar = localStorage.getItem('tougeCar') || 'ae86'; } catch (e) {}
+  setCar(cars[savedCar] ? savedCar : 'ae86');
 
   const qs = new URLSearchParams(location.search);
   const seedParam = qs.get('seed');
@@ -89,8 +94,6 @@ async function boot() {
   ui.setTitleMode(true);
   ui.showScreen('startScreen', true);
   ui.showHud(false);
-  document.getElementById('garageCarStatus').innerHTML =
-    `1985 <b>Toyota Sprinter Trueno AE86</b> · panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round(car.triCount).toLocaleString()}</b> triangles loaded.`;
   document.getElementById('garageAudioStatus').textContent = 'No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.';
   ready = true;
   api.ready = true;
@@ -119,7 +122,7 @@ function newRun(seed) {
   run.wasDrifting = false; run.topSpeed = 0; run.banked = 0; run.smokeAcc = 0; run.drifts = 0;
   world.setSeed(run.seed, START_S);
   const f = world.road.frameAt(START_S, {});
-  phys.resetOnRoad(f, 0);
+  phys.resetOnRoad(f, 1.55);
   camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0; camState.fov = CAMS[camState.mode].fov;
   if (smoke) smoke.clear();
   if (ui) {
@@ -205,6 +208,36 @@ window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 // ------------------------------------------------------------------ garage / audio wiring
+const CAR_BLURB = {
+  ae86: () => {
+    const c = cars ? cars.ae86 : null;
+    return `1985 <b>Toyota Sprinter Trueno AE86</b> · panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round((c && c.triCount) || 0).toLocaleString()}</b> triangles loaded.`;
+  },
+  r34: () => {
+    const c = cars ? cars.r34 : null;
+    return `2001 <b>Nissan Skyline GT-R R34 V·spec II</b> · Bayside Blue pearl, RB26DETT twin-turbo, Brembo gold calipers, carbon aero. <b>${Math.round((c && c.triCount) || 0).toLocaleString()}</b> triangles loaded. <span style="opacity:.72">Model &amp; maps: Diffusion Studio “Fuji Drift” (MIT).</span>`;
+  },
+};
+function setCar(id) {
+  if (!cars || !cars[id]) return;
+  activeCar = id;
+  car = cars[id];
+  for (const k in cars) {
+    const on = k === id;
+    cars[k].root.visible = on;
+    if (on) {
+      cars[k].steerVis = 0; cars[k].wheelSpin = 0; cars[k].rearSpin = 0;
+      cars[k].rollS = 0; cars[k].pitchS = 0;
+    }
+  }
+  const ae = document.getElementById('carAe86Btn'), r34 = document.getElementById('carR34Btn');
+  if (ae) ae.classList.toggle('on', id === 'ae86');
+  if (r34) r34.classList.toggle('on', id === 'r34');
+  const st = document.getElementById('garageCarStatus');
+  if (st) st.innerHTML = CAR_BLURB[id]();
+  camState.snap = true;
+  try { localStorage.setItem('tougeCar', id); } catch (e) {}
+}
 let muted = false;
 function toggleMute() {
   muted = !muted;
@@ -230,7 +263,9 @@ function wireUi() {
   on('garageClose', 'click', () => toggleGarage(false));
   on('garageShade', 'click', () => toggleGarage(false));
   on('garageMuteBtn', 'click', () => toggleMute());
-  on('carResetBtn', 'click', () => { ui.toast('AE86 ALREADY INSTALLED', true); });
+  on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 PANDA SELECTED', true, 1.1); });
+  on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('SKYLINE GT-R R34 SELECTED', true, 1.1); });
+  on('carResetBtn', 'click', () => { setCar('ae86'); ui.toast('AE86 PANDA SELECTED', true, 1.1); });
   on('carFileBtn', 'click', () => document.getElementById('carFileInput')?.click());
   on('carFileInput', 'change', (e) => {
     const f = e.target.files && e.target.files[0];
@@ -369,7 +404,7 @@ function emitEffects(dt) {
   const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
   if (driftSmoke) {
     const strength = clamp(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
-    const rate = 9 + 22 * strength * (t.hand > 0.1 ? 1.25 : 1);
+    const rate = 14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1);
     run.smokeAcc += rate * dt;
     let guard = 0;
     while (run.smokeAcc >= 1 && guard++ < 6) {
@@ -380,6 +415,8 @@ function emitEffects(dt) {
       const out = (t.vLat >= 0 ? 1 : -1) * (0.35 + 0.55 * strength) * (side * 0.35 + 0.65);
       const sx = rx * out - fx * 0.25 * (side), sz = rz * out - fz * 0.25 * (side);
       smoke.tyreSmoke(wx, y, wz, phys.vx, phys.vz, sx, sz, strength);
+      // low rolling wisps that hang over the tarmac and stretch the smoke plume out behind the car
+      if (Math.random() < 0.34) smoke.tyreMist(wx, y, wz, phys.vx, phys.vz, sx * 0.6, sz * 0.6, strength);
     }
   } else {
     run.smokeAcc = Math.min(run.smokeAcc, 0.5);
@@ -416,9 +453,8 @@ function updateCar(dt, input) {
   car.model.position.y = Math.sin(run.time * 10.7) * 0.0035 + Math.sin(run.time * 17.3) * 0.0015;
   // rear wheel overspin while the tail is lit
   car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
-  updateCarVisual(car, dt, {
-    steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true,
-  });
+  if (car.kind === 'r34') updateR34Visual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
+  else updateCarVisual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
 }
 
 function updateCamera(dt) {
@@ -473,6 +509,7 @@ function updateCamera(dt) {
   const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh;
   cam.position.set(cs.pos.x + ox + rx * ox * 0.4, cs.pos.y + oy, cs.pos.z + oy * 0.7 + rz * ox * 0.4);
   cam.lookAt(cs.look.x + ox * 0.7, cs.look.y + oy * 0.8, cs.look.z);
+  if (cs.freeCam) { cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz); cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz); }
   if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
   // post-process drives
   const gu = stage.grade.uniforms;
@@ -518,7 +555,7 @@ function frame(nowMs) {
   if (paused) {
     // keep camera fixed while in the garage (no dt drift)
   }
-  weather.update(dt, stage.camera);
+  weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   shared.uTime.value = performance.now() * 0.001;
@@ -529,7 +566,7 @@ function frame(nowMs) {
   const t = phys.telemetry;
   const mult = 1 + Math.min(5, run.combo) * 0.12;
   ui.updateHud({
-    rpm: phys.rpm, gear: phys.gear, kmh: Math.max(0, t.vLong) * 3.6, time: run.time,
+    rpm: phys.rpm, gear: phys.gear, kmh: Math.max(0, phys.reverse ? 0 : phys.vLong) * 3.6, time: run.time,
     score: run.score + run.chain * mult, runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
     reverse: phys.reverse, throttle: input.throttle,
   });
@@ -557,9 +594,9 @@ function frame(nowMs) {
 
 function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
-  if (qLevel === 0) { stage.setPixelRatio(Math.min(dpr, 1.25)); stage.setQuality(2); }
-  else if (qLevel === 1) { stage.setPixelRatio(Math.min(dpr, 1.0)); stage.setQuality(1); }
-  else { stage.setPixelRatio(0.75); stage.setQuality(0); }
+  if (qLevel === 0) { stage.setPixelRatio(Math.min(dpr, 1.0)); stage.setQuality(2); }
+  else if (qLevel === 1) { stage.setPixelRatio(Math.min(dpr, 1.0) * 0.84); stage.setQuality(1); }
+  else { stage.setPixelRatio(0.72); stage.setQuality(0); }
   if (window.__touge) window.__touge.quality = qLevel;
 }
 
@@ -574,6 +611,9 @@ const api = {
   get camera() { return stage.camera; },
   get renderer() { return stage.renderer; },
   get car() { return car; },
+  get cars() { return cars; },
+  get activeCar() { return activeCar; },
+  setCar,
   get audio() { return audio; },
   get scene() { return stage.scene; },
   get ui() { return ui; },
@@ -600,6 +640,8 @@ const api = {
     release() { debugInput = null; },
     pause(v) { debugPaused = !!v; },
     camera(m) { camState.mode = clamp(m, 0, 2); camState.snap = true; },
+    setCar(id) { setCar(id); },
+    freeCam(o) { camState.freeCam = o || null; },
     get run() { return run; },
     get stage() { return stage; },
     get camState() { return camState; },

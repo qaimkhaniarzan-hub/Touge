@@ -221,6 +221,7 @@ export class CarPhysics {
     // slide, and the tail can never run away into a spin.
     const canAssist = this.assist > 0 && !this.reverse && thr > 0.08 && Math.abs(vLong) > 5 && speed > 6;
     let omega = this.omega + omegaDot * dt;
+    let dbgOmegaCmd = null, dbgBT = 0, dbgInto = 0;
     if (canAssist && sliding > 0.001 && Math.abs(beta) > 0.05) {
       const dir = Math.sign(beta);
       const into = -clamp(input.steer, -1, 1) * dir; // +1 steering into the slide, -1 countersteer
@@ -232,12 +233,14 @@ export class CarPhysics {
       const omegaCmd = clamp(-(Fy / MASS) / Math.max(vLong, 4) - err * 5.2, -2.6, 2.6);
       const resp = 1 - Math.exp(-dt * (5.5 + 4 * sliding) * this.assist);
       omega += (omegaCmd - omega) * resp;
+      dbgOmegaCmd = omegaCmd; dbgBT = bT; dbgInto = into;
     }
     // power-on drift thrust: driven rears keep pushing along the car's nose while lit
     if (thr > 0.2 && sliding > 0.05 && vLong > 3) {
       const push = thr * 760 * sliding;
       axW += fx * push / MASS; azW += fz * push / MASS;
     }
+    this._dbg = { omegaCmd: dbgOmegaCmd, bT: dbgBT, into: dbgInto, Fy, FyF, FyR, Dr, Df, sliding };
     this.omega = clamp(omega, -4.5, 4.5);
     this.yaw += this.omega * dt;
 
@@ -307,6 +310,7 @@ export class CarPhysics {
       rearSlipSpeed: relSpd, wheelSpin: this.wheelSpin,
       drifting: this.speed > 6.5 && Math.abs(this.beta) > 0.16 && !this.reverse,
       sliding: relSpd > 2.2 || Math.abs(this.beta) > 0.14,
+      omegaCmd: this._dbg.omegaCmd, bT: this._dbg.bT, into: this._dbg.into, Fy: this._dbg.Fy, Dr: this._dbg.Dr, Df: this._dbg.Df,
     };
   }
 }

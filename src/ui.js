@@ -22,12 +22,12 @@ export class UI {
     // rpm ladder
     const bars = this.el.rpmBars;
     this.bars = [];
-    const N = 20;
+    const N = 14;
     if (bars) {
       bars.innerHTML = '';
       for (let i = 0; i < N; i++) {
         const b = document.createElement('i');
-        if (i >= 13) b.classList.add('red');
+        if (i >= 9) b.classList.add('red');
         bars.appendChild(b); this.bars.push(b);
       }
     }
@@ -63,7 +63,7 @@ export class UI {
   }
 
   _setRpm(rpm, throttle) {
-    const lit = Math.round(Math.min(1, Math.max(0, (rpm - 800) / 7600)) * this.N);
+    const lit = Math.ceil(Math.min(1, Math.max(0, (rpm - 800) / 7300)) * this.N);
     const litN = Math.max(0, Math.min(this.N, lit));
     if (litN === this._last.rpmLit) return;
     const prev = this._last.rpmLit; this._last.rpmLit = litN;

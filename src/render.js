@@ -8,7 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 export const FOG_COLOR = 0x87969a;
-export const FOG_DENSITY = 0.0092;
+export const FOG_DENSITY = 0.0058;
 
 // ------------------------------------------------------------------ procedural overcast sky dome
 const SkyShader = {
@@ -150,10 +150,10 @@ export class StageRenderer {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.80;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
     container.appendChild(r.domElement);
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.35);
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.0);
     this.quality = 2;
     this.width = 1; this.height = 1;
     this.effects = []; // {speed, flash} callbacks from gameplay (smoke etc. read camera)
@@ -176,14 +176,14 @@ export class StageRenderer {
     this.scene.add(this.sky);
 
     // ---- lights: diffuse overcast dome; weak directional for form & soft contact shadows
-    const hemi = this.hemi = new THREE.HemisphereLight(0xc6d5dc, 0x283224, 1.04);
+    const hemi = this.hemi = new THREE.HemisphereLight(0xc6d8e0, 0x2c3627, 1.22);
     this.scene.add(hemi);
-    const sun = this.sun = new THREE.DirectionalLight(0xe6eef0, 0.66);
+    const sun = this.sun = new THREE.DirectionalLight(0xe6eef0, 0.58);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
-    sc.near = 1; sc.far = 140; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30;
-    sun.shadow.bias = -0.0009; sun.shadow.normalBias = 0.085; sun.shadow.radius = 2.6;
+    sc.near = 1; sc.far = 112; sc.left = -26; sc.right = 26; sc.top = 26; sc.bottom = -26;
+    sun.shadow.bias = -0.0007; sun.shadow.normalBias = 0.09; sun.shadow.radius = 2.2;
     this.scene.add(sun); this.scene.add(sun.target);
     // cool rim from behind to separate silhouettes from the mist
     this.rim = new THREE.DirectionalLight(0x93adbc, 0.30);
@@ -248,7 +248,7 @@ export class StageRenderer {
     this.renderer.shadowMap.enabled = q >= 1;
     if (this.sun) {
       this.sun.castShadow = q >= 1;
-      this.sun.shadow.mapSize.set(q === 2 ? 2048 : 1024, q === 2 ? 2048 : 1024);
+      this.sun.shadow.mapSize.set(q === 2 ? 1024 : 512, q === 2 ? 1024 : 512);
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
     this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
