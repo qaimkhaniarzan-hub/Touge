@@ -162,8 +162,15 @@ export class SmokeSystem {
     for (let i = 0; i < N_SP; i++) this.sparks.list.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, heat: 1 });
   }
 
+  // keep tyre smoke haze-matched to the active scenery mode
+  setFog(color, density) {
+    this.mesh.material.uniforms.uFogColor.value.set(color);
+    this.mesh.material.uniforms.uFogDensity.value = density;
+  }
+
   clear() {
     for (const p of this.P) p.alive = false;
+    this.cursor = 0;
     this.geo.instanceCount = 0;
     for (const s of this.sparks.list) { s.alive = false; }
     const arr = this.spPos;

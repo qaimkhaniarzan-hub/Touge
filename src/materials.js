@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export const TEX = 'assets/touge/textures/';
+export const FUJI = 'assets/touge/fuji/';
 export const MODELS = 'assets/touge/models_opt/';
 export const CAR_URL = 'assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb';
 export const SKY_URL = 'assets/touge/sky/kloofendal_misty_morning_puresky_4k.hdr';
@@ -21,10 +22,14 @@ float fbm(vec2 p){
 }
 `;
 
-// Shared time/weather uniforms (updated each frame from main).
+// Shared time/weather/mode uniforms (updated each frame or on mode change from main).
 export const shared = {
   uTime: { value: 0 },
-  uRain: { value: 1 },       // 0..1 rain wetness
+  uRain: { value: 1 },       // 0..1 falling-rain intensity (rings, shimmer)
+  uWet: { value: 1 },        // 0..1 road wetness & standing water (rainy pine = 1, sakura = 0.86, fuji = 0.62)
+  uPetal: { value: 0 },      // 0..1 blossom petal cover: drifts on tarmac, banks and verges
+  uGrassTint: { value: new THREE.Color(1, 1, 1) },  // per-mode terrain albedo multiplier
+  uBright: { value: 0 },     // per-mode albedo lift (sunlit fuji morning vs brooding rain)
   uHeadlights: { value: 1 },
 };
 
@@ -40,29 +45,35 @@ export function createRoadMaterial(manager) {
   const map = loadTex(manager, TEX + 'asphalt_03_Diffuse_2k.jpg', true);
   const nor = loadTex(manager, TEX + 'asphalt_03_nor_gl_2k.jpg', false);
   const arm = loadTex(manager, TEX + 'asphalt_03_arm_2k.jpg', false);
+  // Fuji Drift (MIT) cracked asphalt + tar repair sheet, overlaid in road space
+  const patches = loadTex(manager, FUJI + 'patches.webp', true);
+  patches.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({
     map, normalMap: nor, roughnessMap: arm,
     color: 0x77828f,
-    roughness: 1.0, metalness: 0.0, envMapIntensity: 0.8,
+    roughness: 1.0, metalness: 0.0, envMapIntensity: 1.0,
     normalScale: new THREE.Vector2(1.3, 1.3),
   });
-  const uniforms = { uTime: shared.uTime, uRain: shared.uRain };
+  const uniforms = {
+    uTime: shared.uTime, uRain: shared.uRain, uWet: shared.uWet, uPetal: shared.uPetal, uBright: shared.uBright,
+    uPatches: { value: patches },
+  };
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = uniforms.uTime;
-    shader.uniforms.uRain = uniforms.uRain;
+    for (const k of Object.keys(uniforms)) shader.uniforms[k] = uniforms[k];
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uTime; uniform float uRain; varying vec2 vRoad;
-float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo;
+uniform float uTime, uRain, uWet, uPetal, uBright; uniform sampler2D uPatches; varying vec2 vRoad;
+float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo, g_petal, g_tar;
 ${NOISE_GLSL}`)
       .replace('#include <map_fragment>', /* glsl */`#include <map_fragment>
 {
   float lat = vRoad.x, sd = vRoad.y;
   float al = abs(lat);
+  float wetAmt = clamp(uWet, 0.0, 1.0);
   // ---- wetness: rain-soaked asphalt everywhere, shallow standing water in the hollows & ruts
   float wn1 = fbm(vec2(lat * 0.38 + 4.0, sd * 0.046));
   float wn2 = fbm(vec2(lat * 1.7 + 1.3, sd * 0.23) + 31.7);
@@ -71,10 +82,12 @@ ${NOISE_GLSL}`)
   // puddles: elongated water films hugging the ruts & low crown edges (stretched along the road)
   float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
   float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
-  float puddle = smoothstep(0.605, 0.665, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
-  float halo = smoothstep(0.555, 0.605, pool) * (1.0 - smoothstep(0.605, 0.665, pool));
-  puddle = clamp(puddle * uRain, 0.0, 1.0);
-  float wet = clamp(uRain * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
+  // the road dries from the crown outwards: thresholds climb as uWet drops below 1
+  float pThr = mix(0.775, 0.605, smoothstep(0.50, 1.0, wetAmt));
+  float puddle = smoothstep(pThr, pThr + 0.06, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
+  puddle *= smoothstep(0.40, 0.95, wetAmt);
+  float halo = smoothstep(pThr - 0.05, pThr, pool) * (1.0 - smoothstep(pThr, pThr + 0.06, pool));
+  float wet = clamp(wetAmt * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
   // ---- road paint: double yellow centre + yellow edge lines, procedural & crisp
   float aa = fwidth(lat) * 1.15 + 0.004;
   float mC = 1.0 - smoothstep(0.048, 0.048 + aa, abs(abs(lat) - 0.15));
@@ -88,17 +101,30 @@ ${NOISE_GLSL}`)
   float lum = dot(asph, vec3(0.30, 0.52, 0.18));
   asph = mix(asph, vec3(lum), 0.62) * vec3(0.59, 0.67, 0.78);
   asph *= 0.87 + 0.26 * grain;
+  // ---- Fuji Drift tar-patch & crack sheet: mirrored tiling in road space so it never seams
+  vec2 puv = abs(fract(vec2(lat * 0.078 + 0.21, sd * 0.047 + 0.37)) - 0.5) * 2.0;
+  vec3 pt = texture2D(uPatches, puv).rgb;
+  float ptL = dot(pt, vec3(0.30, 0.52, 0.18));
+  // the sheet's very dark bands read as bitumen-sealed repair strips; lighter areas as worn resurfacing
+  float tarZone = smoothstep(0.46, 0.64, fbm(vec2(lat * 0.36 + 1.0, sd * 0.055) + 2.0));
+  float tar = smoothstep(0.055, 0.018, ptL) * tarZone;
+  float rep = smoothstep(0.16, 0.34, ptL) * smoothstep(0.50, 0.72, fbm(vec2(lat * 0.29 + 4.0, sd * 0.041) + 9.0));
+  asph *= 0.76 + 0.42 * smoothstep(0.02, 0.30, ptL);
+  asph = mix(asph, asph * 0.42 + vec3(0.004, 0.005, 0.006), tar * 0.82);
+  asph = mix(asph, asph * 1.15 + vec3(0.006, 0.007, 0.008), rep * 0.46);
   // polished wheel paths (darker, hold less water)
   float trk = exp(-pow((al - 1.55) / 0.42, 2.0));
   asph *= mix(1.0, 0.86, trk * (0.45 + 0.55 * wn2));
-  asph *= mix(1.0, 0.55, wet);
-  asph *= mix(1.0, 0.42, puddle);
+  // dry mornings lift the tarmac toward a paler, dusty grey
+  asph *= mix(1.0, 1.14, (1.0 - wet) * 0.62);
+  asph *= mix(1.0, 0.44, wet);
+  asph *= mix(1.0, 0.40, puddle);
   asph *= mix(1.0, 0.87, halo * 0.75);
   // tar-sealed cracks & patch seams (ridgelines of low-frequency noise)
   float cn = fbm(vec2(lat * 1.05 + 9.0, sd * 0.12));
   float crack = 1.0 - smoothstep(0.0, 0.02, abs(cn - 0.5));
   crack *= smoothstep(0.44, 0.62, fbm(vec2(lat * 0.3 + 2.0, sd * 0.028) + 4.0));
-  asph *= 1.0 - crack * 0.52;
+  asph *= 1.0 - crack * 0.46;
   // damp grit, moss & broken tarmac creeping in from the very edges
   float edge = smoothstep(3.52, 4.26, al);
   float en = fbm(vec2(lat * 2.4, sd * 0.55) + 3.0);
@@ -106,29 +132,45 @@ ${NOISE_GLSL}`)
   vec3 grit = mix(vec3(0.050, 0.048, 0.041), vec3(0.105, 0.098, 0.082), grain);
   grit = mix(grit, grit * vec3(0.74, 0.88, 0.62), smoothstep(0.5, 0.8, en) * 0.5);
   float edgeMix = edge * clamp(eg * 0.85 + 0.25, 0.0, 1.0);
-  asph = mix(asph, grit, edgeMix);
+  asph = mix(asph, grit * mix(1.0, 1.7, uBright * 0.6), edgeMix);
   vec3 paintCol = vec3(0.86, 0.50, 0.02) * (0.66 + 0.34 * wear) * mix(1.0, 0.72, edge * 0.6);
   asph = mix(asph, paintCol, paint * 0.96);
+  // ---- fallen blossom petals: soft drifts gather in the gutters and along the crown edges,
+  //      with only a few wind-blown flecks reaching the middle of the lane
+  float driftN = fbm(vec2(lat * 0.40 + 3.0, sd * 0.085) + 17.0);
+  float gutter = smoothstep(2.50, 4.20, al) * (0.40 + 0.60 * fbm(vec2(lat * 0.85, sd * 0.21) + 2.0));
+  float drift = smoothstep(0.54, 0.80, driftN + gutter * 0.34 + puddle * 0.07) * uPetal;
+  float fleck = smoothstep(0.60, 0.84, vnoise(vec2(lat * 6.8, sd * 4.6))) * 0.72
+              + smoothstep(0.66, 0.86, fbm(vec2(lat * 17.0 + 5.0, sd * 12.0))) * 0.42;
+  float petalMask = clamp(drift * (0.28 + 0.80 * fleck), 0.0, 0.84);
+  vec3 petalCol = mix(vec3(0.82, 0.50, 0.62), vec3(0.99, 0.84, 0.90), vnoise(vec2(lat * 8.5, sd * 6.2)));
+  petalCol *= mix(1.0, 0.78, wet);
+  float petalFade = petalMask * (1.0 - puddle * 0.5);
+  asph = mix(asph, petalCol, petalFade);
   diffuseColor.rgb = asph;
-  g_puddle = puddle; g_wet = wet; g_paint = paint; g_rut = rut; g_edge = edge; g_trk = trk; g_halo = halo;
+  g_puddle = puddle * (1.0 - petalFade * 0.6); g_wet = wet; g_paint = paint * (1.0 - petalFade); g_rut = rut;
+  g_edge = edge; g_trk = trk; g_halo = halo; g_petal = petalFade; g_tar = tar;
 }`)
       .replace('#include <roughnessmap_fragment>', /* glsl */`#include <roughnessmap_fragment>
 {
   float base = roughnessFactor;
+  float wetDrive = smoothstep(0.30, 0.95, clamp(uWet, 0.0, 1.0));
   float rough = base * 0.74 + 0.04;
   float streak = vnoise(vec2(vRoad.x * 0.9 + 3.0, vRoad.y * 0.17));
-  rough = mix(rough, 0.25 + 0.2 * streak, g_wet);
+  rough = mix(rough, 0.25 + 0.2 * streak, g_wet * (0.45 + 0.55 * wetDrive));
   rough = mix(rough, rough * 0.72, g_trk * g_wet * 0.5);
-  rough = mix(rough, 0.045 + 0.035 * (1.0 - g_wet), g_puddle);
+  rough = mix(rough, 0.045 + 0.035 * (1.0 - wetDrive), g_puddle);
+  rough = mix(rough, 0.24 + 0.10 * (1.0 - wetDrive), g_tar * 0.65);
   rough = mix(rough, 0.20, g_paint * 0.85);
   rough = mix(rough, 0.86, g_edge * 0.55);
+  rough = mix(rough, 0.56, g_petal * 0.82);
   roughnessFactor = clamp(rough, 0.035, 1.0);
 }`)
       .replace('#include <normal_fragment_maps>', /* glsl */`#include <normal_fragment_maps>
 {
   vec3 gn = normalize(vNormal);
   normal = normalize(mix(normal, gn, clamp(g_puddle * 0.9 + g_wet * 0.22, 0.0, 0.95)));
-  // rain rings + wind shimmer on standing water
+  // rain rings + wind shimmer on standing water (rain amount drives them, so dry mornings stay glassy)
   vec2 rp = vRoad;
   vec2 rgrad = vec2(0.0);
   float t = uTime;
@@ -146,14 +188,21 @@ ${NOISE_GLSL}`)
   }
   vec2 wsh = vec2(vnoise(vec2(rp.x * 2.6 + t * 0.22, rp.y * 2.2)) - 0.5,
                   vnoise(vec2(rp.x * 2.6 + 7.0, rp.y * 2.2 - t * 0.18)) - 0.5);
-  vec3 pw = vec3(rgrad.x * 0.085 + wsh.x * 0.02, 0.0, rgrad.y * 0.085 + wsh.y * 0.02) * uRain;
+  float calm = 1.0 - g_petal * 0.65;
+  vec3 pw = vec3(rgrad.x * 0.085 + wsh.x * 0.02, 0.0, rgrad.y * 0.085 + wsh.y * 0.02) * uRain * calm;
   normal = normalize(normal + (viewMatrix * vec4(pw, 0.0)).xyz * (g_puddle * 1.0 + g_wet * 0.08));
 }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-  // wet-road sheen: standing water picks up a strong grazing-angle sky reflection
-  reflectedLight.indirectSpecular *= max(0.0, 1.0 + g_puddle * 0.98 + g_wet * 0.16 + g_paint * 0.32 - g_halo * 0.14 - g_edge * 0.42);`);
+  // wet-road mirror sheen: standing water picks up a strong grazing-angle sky reflection.
+  // A Fresnel-style boost makes puddles flash bright white-blue as the camera drops toward the surface.
+  {
+    float grazing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+    float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
+    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.9 + grazing * 1.75) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
+    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.30 + g_wet * 0.055) * (0.45 + 0.55 * uWet);
+  }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v6';
+  mat.customProgramCacheKey = () => 'touge-road-v9';
   return mat;
 }
 
@@ -165,25 +214,33 @@ export function createTerrainMaterial(manager) {
   const rockNor = loadTex(manager, TEX + 'mossy_rock_nor_gl_2k.jpg', false);
   const rockArm = loadTex(manager, TEX + 'mossy_rock_arm_2k.jpg', false);
   const floorMap = loadTex(manager, TEX + 'forest_floor_Diffuse_2k.jpg', true);
+  // Fuji Drift (MIT) ground layers
+  const turf = loadTex(manager, FUJI + 'turf.webp', true);
+  const duff = loadTex(manager, FUJI + 'duff.webp', true);
+  const ochiba = loadTex(manager, FUJI + 'ochiba.webp', true);
+  const scree = loadTex(manager, FUJI + 'scree.webp', true);
+  for (const t of [turf, duff, ochiba, scree]) t.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({
     map, normalMap: nor, roughnessMap: arm,
-    roughness: 1.0, metalness: 0.0, envMapIntensity: 0.34,
+    roughness: 1.0, metalness: 0.0, envMapIntensity: 0.38,
     normalScale: new THREE.Vector2(1.45, 1.45),
   });
+  const uniforms = {
+    uRockMap: { value: rockMap }, uRockNor: { value: rockNor }, uRockArm: { value: rockArm }, uFloorMap: { value: floorMap },
+    uTurf: { value: turf }, uDuff: { value: duff }, uOchiba: { value: ochiba }, uScree: { value: scree },
+    uTime: shared.uTime, uPetal: shared.uPetal, uGrassTint: shared.uGrassTint, uBright: shared.uBright, uWet: shared.uWet,
+  };
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRockMap = { value: rockMap };
-    shader.uniforms.uRockNor = { value: rockNor };
-    shader.uniforms.uRockArm = { value: rockArm };
-    shader.uniforms.uFloorMap = { value: floorMap };
-    shader.uniforms.uTime = shared.uTime;
+    for (const k of Object.keys(uniforms)) shader.uniforms[k] = uniforms[k];
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aMix;\nvarying vec3 vMix;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMix = aMix;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform sampler2D uRockMap; uniform sampler2D uRockNor; uniform sampler2D uRockArm; uniform sampler2D uFloorMap;
-uniform float uTime; varying vec3 vMix;
-float g_rm, g_floorMix, g_toe, g_roughRock;
+uniform sampler2D uTurf; uniform sampler2D uDuff; uniform sampler2D uOchiba; uniform sampler2D uScree;
+uniform float uTime, uPetal, uBright, uWet; uniform vec3 uGrassTint; varying vec3 vMix;
+float g_rm, g_floorMix, g_toe, g_roughRock, g_petal;
 ${NOISE_GLSL}`)
       .replace('#include <map_fragment>', /* glsl */`#include <map_fragment>
 {
@@ -195,11 +252,11 @@ ${NOISE_GLSL}`)
   float blotch = fbm(uv * 1.7 + 3.0);
   float midn = fbm(uv * 2.9 + 7.4);
   float tuft = fbm(uv * 7.5 + 19.0);
-  // ---- rain-fed mountain grass
+  // ---- rain-fed mountain grass from the scanned turf
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
   grass = mix(grass, vec3(gl), 0.38);
-  grass *= vec3(0.375, 0.585, 0.345);
+  grass *= vec3(0.34, 0.53, 0.31);
   // broad colour masses: dark wet green -> paler wind-dried olive on the crests
   grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
   grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
@@ -207,14 +264,25 @@ ${NOISE_GLSL}`)
   vec3 gd = texture2D(map, uv * 2.7 + vec2(0.37, 0.19)).rgb;
   float gdl = dot(gd, vec3(0.3, 0.55, 0.15));
   grass *= mix(1.0, clamp(gdl / max(gl, 0.03), 0.55, 1.55), 0.40);
+  // Fuji Drift clover-rich turf: two scales layered over the scan for lush spring growth
+  vec3 turfA = texture2D(uTurf, uv * 0.78 + vec2(0.13, 0.41)).rgb;
+  vec3 turfB = texture2D(uTurf, uv * 1.93 + vec2(0.57, 0.09)).rgb;
+  float tA = dot(turfA, vec3(0.3, 0.55, 0.15)), tB = dot(turfB, vec3(0.3, 0.55, 0.15));
+  vec3 lush = turfA * vec3(0.30, 0.46, 0.29) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
+  float lushM = smoothstep(0.34, 0.66, fbm(uv * 0.9 + vec2(2.7, 5.1))) * 0.58 + 0.16;
+  grass = mix(grass, lush, clamp(lushM, 0.0, 0.68));
   // fine tuft mottling + dry straw flecks
   grass *= mix(0.78, 1.16, tuft);
   grass = mix(grass, grass * vec3(1.10, 0.97, 0.62), smoothstep(0.58, 0.92, blotch) * 0.40 * (1.0 - vMix.x));
-  // ---- needle litter & moss carpets under the conifers (rainforest floor scan)
+  // ---- needle litter, duff & fallen leaves under the trees
   vec3 floorC = texture2D(uFloorMap, uv * 1.35 + vec2(0.21, 0.47)).rgb;
   float fl = dot(floorC, vec3(0.3, 0.55, 0.15));
   floorC = mix(floorC, vec3(fl), 0.28) * vec3(0.44, 0.52, 0.40);
   floorC *= 0.72 + 0.56 * midn;
+  vec3 duffT = texture2D(uDuff, uv * 1.55 + vec2(0.31, 0.63)).rgb;
+  vec3 ochT = texture2D(uOchiba, uv * 1.12 + vec2(0.71, 0.14)).rgb;
+  floorC = mix(floorC, duffT * vec3(0.46, 0.60, 0.44) * (0.78 + 0.4 * midn), 0.48);
+  floorC = mix(floorC, ochT * vec3(0.56, 0.50, 0.42) * (0.8 + 0.35 * tuft), smoothstep(0.34, 0.70, blotch) * 0.56);
   float floorMix = smoothstep(3.2, 16.0, t) * (0.36 + 0.46 * smoothstep(0.38, 0.72, midn + 0.28 * macro));
   floorMix = clamp(floorMix + clamp(vMix.y, 0.0, 1.0) * 0.95, 0.0, 0.9);
   // ---- mossy rock strata (second scale + damp moss veining)
@@ -225,6 +293,12 @@ ${NOISE_GLSL}`)
   float mossM = smoothstep(0.46, 0.72, fbm(uv * 3.2 + 23.0));
   rock = mix(rock, rock * vec3(0.62, 0.86, 0.52) + vec3(0.006, 0.016, 0.004), mossM * 0.55);
   float rm = smoothstep(0.54, 0.88, vMix.x + 0.30 * (midn - 0.5) + 0.16 * (tuft - 0.5));
+  // loose scree: rubble spills out of the cut bank and gathers below rock faces
+  vec3 scr = texture2D(uScree, uv * 2.05 + vec2(0.41, 0.23)).rgb;
+  vec3 scrB = texture2D(uScree, uv * 0.83 + vec2(0.17, 0.71)).rgb;
+  vec3 screeC = scr * vec3(0.44, 0.42, 0.40) * (0.72 + 0.52 * dot(scrB, vec3(0.33))) * (0.78 + 0.5 * midn);
+  float screeM = smoothstep(0.42, 0.70, fbm(uv * 1.35 + 12.0) + 0.38 * (rm - 0.3));
+  vec3 rockMix = mix(rock, screeC, screeM * 0.62);
   // ---- wet earth & gravel at the verge and along the foot of the cut bank
   float toe = d > 0.0 ? 1.0 - smoothstep(-0.2, 2.8, t + (midn - 0.5) * 2.0)
                       : 1.0 - smoothstep(-0.25, 1.5, t + (blotch - 0.5) * 1.6);
@@ -233,11 +307,24 @@ ${NOISE_GLSL}`)
   earth *= 0.86 + 0.5 * (macro - 0.5);
   // ---- compose layers
   vec3 col = mix(grass, floorC, floorMix);
-  col = mix(col, rock, rm);
+  col = mix(col, rockMix, rm);
   col = mix(col, earth, toe * (1.0 - rm * 0.75) * 0.78);
   col *= mix(1.0, 0.52, clamp(vMix.y, 0.0, 1.0));
+  // ---- fallen blossom carpet: soft drifts settle along the verges, in hollows and on the forest floor
+  float pd = fbm(uv * 0.85 + vec2(3.3, 8.1));
+  float nearRoad = 1.0 - smoothstep(1.0, 22.0, t + (blotch - 0.5) * 12.0);
+  float hollowBoost = clamp(vMix.y, 0.0, 1.0) * 0.22;
+  float petalDrift = smoothstep(0.56, 0.76, pd + 0.22 * nearRoad + hollowBoost) * uPetal;
+  float petalSpeck = smoothstep(0.44, 0.72, fbm(uv * 5.5 + vec2(4.0, 1.0))) * 0.72
+                   + smoothstep(0.58, 0.82, fbm(uv * 15.0 + 2.0)) * 0.38;
+  petalDrift = clamp(petalDrift * (0.30 + 0.72 * petalSpeck) * (1.0 - vMix.x * 0.55), 0.0, 0.70);
+  vec3 petalC = mix(vec3(0.80, 0.54, 0.64), vec3(0.98, 0.84, 0.89), fbm(uv * 7.5 + 1.0)) * 0.84;
+  float petalApply = petalDrift * (1.0 - rm * 0.82);
+  col = mix(col, petalC, petalApply);
+  // ---- per-mode palette: tint + lift (clear sunlit morning vs brooding rain)
+  col *= uGrassTint * (1.0 + 0.42 * uBright);
   diffuseColor.rgb = col;
-  g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm;
+  g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm; g_petal = petalApply;
 }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 {
@@ -245,6 +332,7 @@ ${NOISE_GLSL}`)
   float rr = texture2D(uRockArm, vMapUv * 1.9 + vec2(0.13, 0.57)).g;
   float rough = mix(rg * 0.94, 0.58 + rr * 0.40, g_roughRock);
   rough = mix(rough, 0.92, g_floorMix * 0.5 + g_toe * 0.35);
+  rough = mix(rough, 0.62, g_petal * 0.7);
   roughnessFactor = clamp(rough, 0.45, 1.0);
 }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -262,7 +350,7 @@ ${NOISE_GLSL}`)
   #endif
 }`);
   };
-  mat.customProgramCacheKey = () => 'touge-terrain-v6';
+  mat.customProgramCacheKey = () => 'touge-terrain-v8';
   return mat;
 }
 
@@ -308,10 +396,12 @@ export function createGravelMaterial() {
   map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 4;
   const bump = new THREE.CanvasTexture(hc);
   bump.colorSpace = THREE.NoColorSpace; bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     map, bumpMap: bump, bumpScale: 0.045,
     color: 0x9aa09c, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.42,
   });
+  mat.userData.owned = true;
+  return mat;
 }
 
 export function createMetalMaterial(manager) {
@@ -335,6 +425,7 @@ export function createMetalMaterial(manager) {
     color: 0x7f8b91, metalness: 0.82, roughness: 0.62, roughnessMap: roughTex,
     envMapIntensity: 1.0, side: THREE.DoubleSide,
   });
+  mat.userData.owned = true;
   return mat;
 }
 
@@ -378,6 +469,73 @@ export function createBarkMaterial(manager) {
   return mat;
 }
 
+// Cherry blossom boughs (Fuji Drift "somei" atlas, alpha-cut cards). Vertex aShade = crown AO.
+export function createBlossomMaterial(manager) {
+  const map = loadTex(manager, FUJI + 'somei.webp', true, false);
+  const mat = new THREE.MeshStandardMaterial({
+    map, alphaTest: 0.36, side: THREE.DoubleSide,
+    roughness: 0.86, metalness: 0.0, color: 0xffffff, envMapIntensity: 0.34,
+    emissive: 0x32242a, emissiveIntensity: 0.42,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aShade;\nvarying float vShade;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvShade = aShade;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vShade;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    // somei is a cool pale pink; warm it slightly and let the low boughs sink into shade
+    float l = dot(diffuseColor.rgb, vec3(0.32, 0.5, 0.18));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(1.06, 0.82, 0.88), 0.22);
+    diffuseColor.rgb *= mix(0.62, 1.10, clamp(vShade, 0.0, 1.2));
+    // translucency lift so blossom clouds stay luminous against a dark conifer backdrop
+    diffuseColor.rgb += vec3(0.055, 0.036, 0.042);
+  }`);
+  };
+  mat.customProgramCacheKey = () => 'touge-blossom-v1';
+  return mat;
+}
+
+// Wild cherry bark (Fuji Drift "yamazakura" scan): dark, lichen-flecked, horizontal lenticels.
+export function createSakuraBarkMaterial(manager) {
+  const map = loadTex(manager, FUJI + 'yamazakura.webp', true);
+  map.repeat.set(1.4, 1.4);
+  const mat = new THREE.MeshStandardMaterial({
+    map, roughness: 0.88, metalness: 0.0, color: 0xf0e0d4, envMapIntensity: 0.3,
+    emissive: 0x1a1210, emissiveIntensity: 1.0,
+  });
+  return mat;
+}
+
+// Distant cherry crowns: solid, alpha-free vertex-coloured blossom tiers (cheap LOD).
+export function createFarBlossomMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.92, metalness: 0.0, color: 0xffffff, envMapIntensity: 0.26,
+    side: THREE.DoubleSide, emissive: 0x2a1d22, emissiveIntensity: 0.35,
+  });
+  mat.customProgramCacheKey = () => 'touge-farblossom-v1';
+  return mat;
+}
+
+// Roadside wildflowers & long grass (Fuji Drift "tufts" sheet, 2 columns x 4 rows).
+export function createTuftMaterial(manager) {
+  const map = loadTex(manager, FUJI + 'tufts.webp', true, false);
+  const mat = new THREE.MeshStandardMaterial({
+    map, alphaTest: 0.42, side: THREE.DoubleSide,
+    roughness: 0.92, metalness: 0.0, color: 0xc9d2c2, envMapIntensity: 0.3,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        float l = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.62, 0.86, 0.56), 0.30);
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'touge-tuft-v1';
+  return mat;
+}
+
 // Distant LOD conifer material: solid, alpha-free tiers shaded dark evergreen with needle texture.
 export function createFarConiferMaterial(manager) {
   const dir = TEX + 'foliage/';
@@ -401,6 +559,13 @@ export function createFarConiferMaterial(manager) {
   };
   mat.customProgramCacheKey = () => 'touge-farconifer-v6';
   return mat;
+}
+
+// Plain vertex-coloured PBR material for merged roadside props (chevron boards, delineators, pebbles, drains).
+export function createPropsMaterial() {
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.58, metalness: 0.08, envMapIntensity: 0.5,
+  });
 }
 
 export function createRockMaterialFromGLTF(mat) {
