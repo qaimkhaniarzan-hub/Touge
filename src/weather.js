@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng32 } from './glb.js';
 
 // ---------------------------------------------------------------- rain streaks
-function makeRain(count = 2400) {
+function makeRain(count = 2800) {
   const rng = rng32(4242);
   const base = new THREE.PlaneGeometry(1, 1);
   const geo = new THREE.InstancedBufferGeometry();
@@ -12,7 +12,7 @@ function makeRain(count = 2400) {
   const off = new Float32Array(count * 3), sp = new Float32Array(count), ln = new Float32Array(count);
   for (let i = 0; i < count; i++) {
     off[i * 3] = rng() * 36; off[i * 3 + 1] = rng() * 20; off[i * 3 + 2] = rng() * 40;
-    sp[i] = rng(); ln[i] = 0.35 + rng() * 0.75;
+    sp[i] = rng(); ln[i] = 0.2 + rng() * rng() * 0.72;
   }
   geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(off, 3));
   geo.setAttribute('aSpeed', new THREE.InstancedBufferAttribute(sp, 1));
@@ -24,8 +24,8 @@ function makeRain(count = 2400) {
     blending: THREE.NormalBlending,
     uniforms: {
       uTime: { value: 0 }, uCam: { value: new THREE.Vector3() },
-      uWind: { value: new THREE.Vector3(2.6, 0, 1.1) }, uOpacity: { value: 0.34 },
-      uColor: { value: new THREE.Color(0xc7d4dc) },
+      uWind: { value: new THREE.Vector3(2.6, 0, 1.1) }, uOpacity: { value: 0.26 },
+      uColor: { value: new THREE.Color(0xbccad2) },
     },
     vertexShader: /* glsl */`
       attribute vec3 aOffset; attribute float aSpeed; attribute float aLen;
@@ -43,11 +43,12 @@ function makeRain(count = 2400) {
         vec4 vc = viewMatrix * vec4(world, 1.0);
         vec3 vdir = normalize((viewMatrix * vec4(vel, 0.0)).xyz);
         vec3 side = normalize(cross(vdir, vec3(0.0, 0.0, 1.0)) + vec3(1e-5, 0.0, 0.0));
-        float len = aLen * (0.55 + aSpeed * 0.6);
-        float wid = 0.011 + aLen * 0.009;
+        float len = aLen * (0.6 + aSpeed * 0.62);
+        float wid = 0.008 + aLen * 0.0085;
         vec3 vp = vc.xyz + side * position.x * wid + vdir * (position.y - 0.5) * len;
         float d = length(vc.xyz);
-        vFade = smoothstep(0.6, 2.2, d) * (1.0 - smoothstep(22.0, 34.0, d) * 0.5);
+        // fade at the lens, soften into the mist far ahead
+        vFade = smoothstep(0.7, 2.4, d) * (1.0 - smoothstep(24.0, 36.0, d) * 0.55);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
       }
     `,
@@ -55,9 +56,12 @@ function makeRain(count = 2400) {
       uniform float uOpacity; uniform vec3 uColor;
       varying vec2 vUv; varying float vFade;
       void main() {
-        float a = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
-        a *= 1.0 - abs(vUv.x - 0.5) * 1.6;
-        gl_FragColor = vec4(uColor, a * uOpacity * vFade);
+        // tapered streak: bright head, thin tail
+        float a = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
+        float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        a *= across * across;
+        vec3 col = uColor * (0.82 + 0.34 * vUv.y);
+        gl_FragColor = vec4(col, a * uOpacity * vFade);
       }
     `,
   });
@@ -66,6 +70,93 @@ function makeRain(count = 2400) {
   mesh.renderOrder = 9;
   mesh.name = 'rain';
   return mesh;
+}
+
+// ---------------------------------------------------------------- rain impact ripples on the tarmac
+class SplashField {
+  constructor(scene, count = 90) {
+    this.N = count;
+    this.rng = rng32(771);
+    const base = new THREE.PlaneGeometry(1, 1);
+    const geo = this.geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index;
+    geo.setAttribute('position', base.attributes.position);
+    geo.setAttribute('uv', base.attributes.uv);
+    this.aPos = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aData = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); // size, age01, alpha
+    this.aPos.setUsage(THREE.DynamicDrawUsage); this.aData.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iPos', this.aPos);
+    geo.setAttribute('iData', this.aData);
+    geo.instanceCount = 0;
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, depthTest: true, fog: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: {},
+      vertexShader: /* glsl */`
+        attribute vec3 iPos; attribute vec3 iData;
+        varying vec2 vUv; varying float vAge; varying float vAlpha;
+        void main() {
+          vUv = uv; vAge = iData.y; vAlpha = iData.z;
+          // flat ring lying on the road surface (plane x -> x, plane y -> z)
+          vec3 wp = iPos + vec3(position.x, 0.0, position.y) * iData.x;
+          gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        varying vec2 vUv; varying float vAge; varying float vAlpha;
+        void main() {
+          float d = length(vUv - 0.5) * 2.0;
+          float k = vAge;
+          float rad = mix(0.10, 0.84, sqrt(k));
+          // expanding ring + quick central crown that dies early
+          float ring = smoothstep(0.24, 0.0, abs(d - rad)) * (1.0 - smoothstep(0.78, 1.0, rad));
+          float core = (1.0 - smoothstep(0.0, rad + 0.02, d)) * (1.0 - smoothstep(0.0, 0.42, k));
+          float fade = (1.0 - k) * (1.0 - k);
+          float a = (ring * 0.9 + core * 0.55) * fade * vAlpha;
+          gl_FragColor = vec4(vec3(0.70, 0.80, 0.86), a);
+        }
+      `,
+    });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 6;
+    this.mesh.name = 'rainSplash';
+    scene.add(this.mesh);
+    this.list = [];
+    for (let i = 0; i < count; i++) this.list.push({ alive: false, x: 0, y: 0, z: 0, age: 0, life: 0.4, size: 0.2, alpha: 0.7 });
+    this.cursor = 0;
+  }
+
+  spawn(x, y, z) {
+    const r = this.rng;
+    let p = null;
+    for (let k = 0; k < this.N; k++) {
+      const q = this.list[this.cursor]; this.cursor = (this.cursor + 1) % this.N;
+      if (!q.alive) { p = q; break; }
+    }
+    if (!p) return;
+    p.alive = true; p.x = x; p.y = y; p.z = z; p.age = 0;
+    p.life = 0.24 + r() * 0.24;
+    p.size = 0.11 + r() * 0.15;
+    p.alpha = 0.34 + r() * 0.28;
+  }
+
+  update(dt) {
+    let n = 0;
+    const ap = this.aPos.array, ad = this.aData.array;
+    for (let i = 0; i < this.N; i++) {
+      const p = this.list[i];
+      if (!p.alive) continue;
+      p.age += dt;
+      if (p.age >= p.life) { p.alive = false; continue; }
+      ap[n * 3] = p.x; ap[n * 3 + 1] = p.y; ap[n * 3 + 2] = p.z;
+      ad[n * 3] = p.size; ad[n * 3 + 1] = p.age / p.life; ad[n * 3 + 2] = p.alpha;
+      n++;
+    }
+    this.geo.instanceCount = n;
+    this.aPos.needsUpdate = true; this.aData.needsUpdate = true;
+  }
 }
 
 // ---------------------------------------------------------------- low mist sheets
@@ -92,9 +183,12 @@ export class Weather {
     this.scene = scene;
     this.group = new THREE.Group(); this.group.name = 'weather';
     scene.add(this.group);
-    this.rain = makeRain(2400);
+    this.rain = makeRain(2800);
     this.group.add(this.rain);
+    this.splashes = new SplashField(scene, 90);
     this.time = 0;
+    this.spawnAcc = 0;
+    this._f = {};
     // drifting mist sheets
     const rng = rng32(909);
     this.mists = [];
@@ -118,9 +212,9 @@ export class Weather {
     }
   }
 
-  setRainAmount(v) { this.rain.material.uniforms.uOpacity.value = 0.34 * v; }
+  setRainAmount(v) { this.rain.material.uniforms.uOpacity.value = 0.26 * v; }
 
-  update(dt, camera) {
+  update(dt, camera, road, playerS) {
     this.time += dt;
     const ru = this.rain.material.uniforms;
     ru.uTime.value = this.time;
@@ -134,5 +228,21 @@ export class Weather {
       s.position.set(cx + m.x, cy + m.y + Math.sin(this.time * 0.21 + m.ph) * 0.6, cz + m.z);
       s.material.opacity = m.base * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
     }
+    // rain impacts on the tarmac ahead of the car (uses the real road frame, so rings sit on the surface)
+    if (road && playerS !== undefined) {
+      this.spawnAcc += dt * 78;
+      let guard = 0;
+      const r = this.splashes.rng, f = this._f;
+      while (this.spawnAcc >= 1 && guard++ < 5) {
+        this.spawnAcc -= 1;
+        const s = playerS - 3 + r() * r() * 34;
+        const lat = -4.15 + r() * 8.3;
+        road.frameAt(s, f);
+        const d = lat;
+        const y = f.y + 0.012 - Math.abs(d) * 0.006 + (1 - Math.abs(d) / 4.3) * 0.035 + 0.012;
+        this.splashes.spawn(f.x + f.rx * d, y, f.z + f.rz * d);
+      }
+    }
+    this.splashes.update(dt);
   }
 }

@@ -116,6 +116,57 @@ export function buildConiferNear(seed = 7) {
   return { foliage, trunk };
 }
 
+export function buildConiferMid(seed = 9) {
+  // medium-distance fir: same drooping bough cards, fewer whorls/branches per whorl
+  const rnd = rng32(seed);
+  const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
+  const mT = new THREE.Matrix4(), mRy = new THREE.Matrix4(), mRz = new THREE.Matrix4(), mRx = new THREE.Matrix4();
+  const m = new THREE.Matrix4();
+  const q = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const n = new THREE.Vector3();
+  function addBough(y, phi, len, droop, roll, region, shade) {
+    const W = len * 1.42;
+    q[0].set(0.0, -W * 0.5, 0); q[1].set(0.0, W * 0.5, 0);
+    q[2].set(len, W * 0.5, 0); q[3].set(len, -W * 0.5, 0);
+    mT.makeTranslation(0, y, 0); mRy.makeRotationY(phi); mRz.makeRotationZ(-droop); mRx.makeRotationX(roll);
+    m.copy(mT).multiply(mRy).multiply(mRz).multiply(mRx);
+    n.set(0.16, 0.86, 0.28).applyMatrix4(mRx); n.applyMatrix4(mRz); n.applyMatrix4(mRy).normalize();
+    pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, region, shade);
+  }
+  const WHORLS = 7;
+  for (let i = 0; i < WHORLS; i++) {
+    const t = i / (WHORLS - 1);
+    const y = 0.065 + 0.905 * Math.pow(t, 0.97);
+    const R = 0.232 * Math.pow(1 - t * 0.93, 0.82) * (0.9 + 0.12 * (1 - t));
+    const nB = i < 3 ? 4 : 3;
+    const phase = i * 1.37 + rnd() * 0.7;
+    for (let k = 0; k < nB; k++) {
+      const phi = phase + (k / nB) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+      const len = R * (0.98 + 0.3 * rnd());
+      const droop = 0.10 + 0.16 * rnd() + 0.25 * t + (i === 0 ? 0.10 : 0);
+      const roll = 0.66 + 0.34 * rnd();
+      const region = rnd() < 0.5 ? UV_BOUGH : UV_BOUGH_B;
+      const shade = 0.50 + 0.44 * Math.min(1, t * 1.55) + (rnd() - 0.5) * 0.16;
+      addBough(y + (rnd() - 0.5) * 0.02, phi, len, droop, roll, region, shade);
+    }
+  }
+  for (let c = 0; c < 2; c++) {
+    const phi = c * Math.PI * 0.5 + 0.3;
+    q[0].set(0, 0, -0.07); q[1].set(0, 0, 0.07); q[2].set(0.005, 0.27, 0.06); q[3].set(0.005, 0.27, -0.06);
+    mT.makeTranslation(0, 0.755, 0); mRy.makeRotationY(phi); m.copy(mT).multiply(mRy);
+    n.set(0, 0.72, 0.69).applyMatrix4(mRy).normalize();
+    pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, UV_SPRIG, 1.05);
+  }
+  const foliage = new THREE.BufferGeometry();
+  foliage.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
+  foliage.setAttribute('normal', new THREE.Float32BufferAttribute(fnor, 3));
+  foliage.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2));
+  foliage.setAttribute('aShade', new THREE.Float32BufferAttribute(fshade, 1));
+  foliage.setIndex(fidx);
+  foliage.computeBoundingSphere();
+  return { foliage };
+}
+
 // Distant conifer: 8 ragged, drooping skirt tiers + apex, vertex-shaded dark evergreen.
 export function buildConiferFar(seed = 11) {
   const rnd = rng32(seed);

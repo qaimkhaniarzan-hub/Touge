@@ -23154,7 +23154,7 @@ var SMAAPass = class extends Pass {
 
 // src/render.js
 var FOG_COLOR = 8885914;
-var FOG_DENSITY = 92e-4;
+var FOG_DENSITY = 58e-4;
 var SkyShader = {
   uniforms: {
     uTime: { value: 0 },
@@ -23307,10 +23307,10 @@ var StageRenderer = class {
     r.toneMapping = ACESFilmicToneMapping;
     r.toneMappingExposure = 0.8;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = PCFSoftShadowMap;
+    r.shadowMap.type = PCFShadowMap;
     r.info.autoReset = false;
     container.appendChild(r.domElement);
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.35);
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1);
     this.quality = 2;
     this.width = 1;
     this.height = 1;
@@ -23333,21 +23333,21 @@ var StageRenderer = class {
     this.sky.renderOrder = -10;
     this.sky.name = "sky";
     this.scene.add(this.sky);
-    const hemi = this.hemi = new HemisphereLight(13030876, 2634276, 1.04);
+    const hemi = this.hemi = new HemisphereLight(13031648, 2897447, 1.22);
     this.scene.add(hemi);
-    const sun = this.sun = new DirectionalLight(15134448, 0.66);
+    const sun = this.sun = new DirectionalLight(15134448, 0.58);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
     sc.near = 1;
-    sc.far = 140;
-    sc.left = -30;
-    sc.right = 30;
-    sc.top = 30;
-    sc.bottom = -30;
-    sun.shadow.bias = -9e-4;
-    sun.shadow.normalBias = 0.085;
-    sun.shadow.radius = 2.6;
+    sc.far = 112;
+    sc.left = -26;
+    sc.right = 26;
+    sc.top = 26;
+    sc.bottom = -26;
+    sun.shadow.bias = -7e-4;
+    sun.shadow.normalBias = 0.09;
+    sun.shadow.radius = 2.2;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.rim = new DirectionalLight(9678268, 0.3);
@@ -23411,7 +23411,7 @@ var StageRenderer = class {
     this.renderer.shadowMap.enabled = q >= 1;
     if (this.sun) {
       this.sun.castShadow = q >= 1;
-      this.sun.shadow.mapSize.set(q === 2 ? 2048 : 1024, q === 2 ? 2048 : 1024);
+      this.sun.shadow.mapSize.set(q === 2 ? 1024 : 512, q === 2 ? 1024 : 512);
       if (this.sun.shadow.map) {
         this.sun.shadow.map.dispose();
         this.sun.shadow.map = null;
@@ -26404,45 +26404,62 @@ function createRoadMaterial(manager) {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRoad = aRoad;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 uniform float uTime; uniform float uRain; varying vec2 vRoad;
-float g_puddle, g_wet, g_paint, g_rut, g_edge;
+float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo;
 ${NOISE_GLSL}`).replace(
       "#include <map_fragment>",
       /* glsl */
       `#include <map_fragment>
 {
   float lat = vRoad.x, sd = vRoad.y;
+  float al = abs(lat);
   // ---- wetness: rain-soaked asphalt everywhere, shallow standing water in the hollows & ruts
-  float wn1 = fbm(vec2(lat * 0.42 + 4.0, sd * 0.058));
-  float wn2 = fbm(vec2(lat * 1.55 + 1.3, sd * 0.23) + 31.7);
-  float wn = wn1 * 0.72 + wn2 * 0.28;
-  float crown = smoothstep(0.0, 1.8, 3.9 - abs(lat));
-  float rut = exp(-pow((abs(lat) - 1.55) / 0.48, 2.0)) * (0.45 + 0.55 * smoothstep(0.3, 0.62, fbm(vec2(lat * 1.8, sd * 0.1) + 5.0)));
-  // puddles gather along the low crown edges and wheel ruts; broken up by fine noise
-  float puddle = smoothstep(0.595, 0.665, wn + 0.045 * (1.0 - crown) + 0.065 * rut);
-  puddle *= smoothstep(0.34, 0.58, wn2 + 0.16);
+  float wn1 = fbm(vec2(lat * 0.38 + 4.0, sd * 0.046));
+  float wn2 = fbm(vec2(lat * 1.7 + 1.3, sd * 0.23) + 31.7);
+  float wn = wn1 * 0.68 + wn2 * 0.32;
+  float rut = exp(-pow((al - 1.55) / 0.5, 2.0)) * (0.45 + 0.55 * smoothstep(0.3, 0.62, fbm(vec2(lat * 1.8, sd * 0.1) + 5.0)));
+  // puddles: elongated water films hugging the ruts & low crown edges (stretched along the road)
+  float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
+  float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
+  float puddle = smoothstep(0.605, 0.665, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
+  float halo = smoothstep(0.555, 0.605, pool) * (1.0 - smoothstep(0.605, 0.665, pool));
   puddle = clamp(puddle * uRain, 0.0, 1.0);
-  float wet = clamp(uRain * (0.72 + 0.22 * rut + 0.12 * wn2), 0.0, 1.0);
+  float wet = clamp(uRain * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
   // ---- road paint: double yellow centre + yellow edge lines, procedural & crisp
   float aa = fwidth(lat) * 1.15 + 0.004;
   float mC = 1.0 - smoothstep(0.048, 0.048 + aa, abs(abs(lat) - 0.15));
   float mE = 1.0 - smoothstep(0.062, 0.062 + aa, abs(abs(lat) - 3.72));
   float wear = fbm(vec2(lat * 2.3, sd * 0.45) + 9.0);
   float chip = vnoise(vec2(lat * 13.0, sd * 2.8));
+  float grain = vnoise(vec2(lat * 27.0, sd * 24.0));
   float paint = clamp(mC + mE, 0.0, 1.0) * smoothstep(0.16, 0.42, wear + 0.34) * (0.72 + 0.28 * chip);
-  // ---- colours: cold, dark rain-darkened asphalt
+  // ---- colours: cold, dark rain-darkened asphalt with visible aggregate
   vec3 asph = diffuseColor.rgb;
   float lum = dot(asph, vec3(0.30, 0.52, 0.18));
-  asph = mix(asph, vec3(lum), 0.62) * vec3(0.62, 0.70, 0.80);
-  asph *= mix(1.0, 0.56, wet);
-  asph *= mix(1.0, 0.46, puddle);
-  // damp gravel / moss creeping in from the very edges
-  float edge = smoothstep(3.62, 4.24, abs(lat));
-  float en = fbm(vec2(lat * 2.2, sd * 0.5) + 3.0);
-  asph = mix(asph, asph * vec3(0.56, 0.66, 0.42) + vec3(0.008, 0.014, 0.004), edge * smoothstep(0.25, 0.7, en) * 0.9);
-  vec3 paintCol = vec3(0.84, 0.49, 0.022) * (0.68 + 0.32 * wear);
+  asph = mix(asph, vec3(lum), 0.62) * vec3(0.59, 0.67, 0.78);
+  asph *= 0.87 + 0.26 * grain;
+  // polished wheel paths (darker, hold less water)
+  float trk = exp(-pow((al - 1.55) / 0.42, 2.0));
+  asph *= mix(1.0, 0.86, trk * (0.45 + 0.55 * wn2));
+  asph *= mix(1.0, 0.55, wet);
+  asph *= mix(1.0, 0.42, puddle);
+  asph *= mix(1.0, 0.87, halo * 0.75);
+  // tar-sealed cracks & patch seams (ridgelines of low-frequency noise)
+  float cn = fbm(vec2(lat * 1.05 + 9.0, sd * 0.12));
+  float crack = 1.0 - smoothstep(0.0, 0.02, abs(cn - 0.5));
+  crack *= smoothstep(0.44, 0.62, fbm(vec2(lat * 0.3 + 2.0, sd * 0.028) + 4.0));
+  asph *= 1.0 - crack * 0.52;
+  // damp grit, moss & broken tarmac creeping in from the very edges
+  float edge = smoothstep(3.52, 4.26, al);
+  float en = fbm(vec2(lat * 2.4, sd * 0.55) + 3.0);
+  float eg = smoothstep(0.24, 0.62, en + (al - 3.52) * 0.62);
+  vec3 grit = mix(vec3(0.050, 0.048, 0.041), vec3(0.105, 0.098, 0.082), grain);
+  grit = mix(grit, grit * vec3(0.74, 0.88, 0.62), smoothstep(0.5, 0.8, en) * 0.5);
+  float edgeMix = edge * clamp(eg * 0.85 + 0.25, 0.0, 1.0);
+  asph = mix(asph, grit, edgeMix);
+  vec3 paintCol = vec3(0.86, 0.50, 0.02) * (0.66 + 0.34 * wear) * mix(1.0, 0.72, edge * 0.6);
   asph = mix(asph, paintCol, paint * 0.96);
   diffuseColor.rgb = asph;
-  g_puddle = puddle; g_wet = wet; g_paint = paint; g_rut = rut; g_edge = edge;
+  g_puddle = puddle; g_wet = wet; g_paint = paint; g_rut = rut; g_edge = edge; g_trk = trk; g_halo = halo;
 }`
     ).replace(
       "#include <roughnessmap_fragment>",
@@ -26450,10 +26467,13 @@ ${NOISE_GLSL}`).replace(
       `#include <roughnessmap_fragment>
 {
   float base = roughnessFactor;
-  float rough = base * 0.76 + 0.04;
-  rough = mix(rough, 0.30 + 0.16 * (1.0 - vnoise(vRoad * vec2(0.8, 0.5))), g_wet);
+  float rough = base * 0.74 + 0.04;
+  float streak = vnoise(vec2(vRoad.x * 0.9 + 3.0, vRoad.y * 0.17));
+  rough = mix(rough, 0.25 + 0.2 * streak, g_wet);
+  rough = mix(rough, rough * 0.72, g_trk * g_wet * 0.5);
   rough = mix(rough, 0.045 + 0.035 * (1.0 - g_wet), g_puddle);
-  rough = mix(rough, 0.24, g_paint * 0.85);
+  rough = mix(rough, 0.20, g_paint * 0.85);
+  rough = mix(rough, 0.86, g_edge * 0.55);
   roughnessFactor = clamp(rough, 0.035, 1.0);
 }`
     ).replace(
@@ -26486,9 +26506,9 @@ ${NOISE_GLSL}`).replace(
 }`
     ).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
   // wet-road sheen: standing water picks up a strong grazing-angle sky reflection
-  reflectedLight.indirectSpecular *= 1.0 + g_puddle * 1.15 + g_wet * 0.18 + g_paint * 0.35;`);
+  reflectedLight.indirectSpecular *= max(0.0, 1.0 + g_puddle * 0.98 + g_wet * 0.16 + g_paint * 0.32 - g_halo * 0.14 - g_edge * 0.42);`);
   };
-  mat.customProgramCacheKey = () => "touge-road-v4";
+  mat.customProgramCacheKey = () => "touge-road-v6";
   return mat;
 }
 function createTerrainMaterial(manager) {
@@ -26496,6 +26516,9 @@ function createTerrainMaterial(manager) {
   const nor = loadTex(manager, TEX + "grass_ground_nor_gl_2k.jpg", false);
   const arm = loadTex(manager, TEX + "grass_ground_arm_2k.jpg", false);
   const rockMap = loadTex(manager, TEX + "mossy_rock_Diffuse_2k.jpg", true);
+  const rockNor = loadTex(manager, TEX + "mossy_rock_nor_gl_2k.jpg", false);
+  const rockArm = loadTex(manager, TEX + "mossy_rock_arm_2k.jpg", false);
+  const floorMap = loadTex(manager, TEX + "forest_floor_Diffuse_2k.jpg", true);
   const mat = new MeshStandardMaterial({
     map,
     normalMap: nor,
@@ -26507,40 +26530,167 @@ function createTerrainMaterial(manager) {
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRockMap = { value: rockMap };
+    shader.uniforms.uRockNor = { value: rockNor };
+    shader.uniforms.uRockArm = { value: rockArm };
+    shader.uniforms.uFloorMap = { value: floorMap };
     shader.uniforms.uTime = shared.uTime;
-    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aMix;\nvarying vec2 vMix;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvMix = aMix;");
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aMix;\nvarying vec3 vMix;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvMix = aMix;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
-uniform sampler2D uRockMap; uniform float uTime; varying vec2 vMix;
+uniform sampler2D uRockMap; uniform sampler2D uRockNor; uniform sampler2D uRockArm; uniform sampler2D uFloorMap;
+uniform float uTime; varying vec3 vMix;
+float g_rm, g_floorMix, g_toe, g_roughRock;
 ${NOISE_GLSL}`).replace(
       "#include <map_fragment>",
       /* glsl */
       `#include <map_fragment>
 {
-  // vMix.x = rockiness 0..1, vMix.y = hollow / occlusion darkening
+  // vMix.x = rockiness 0..1, vMix.y = hollow / occlusion darkening, vMix.z = lateral offset (m)
   vec2 uv = vMapUv;
+  float d = vMix.z;
+  float t = abs(d) - 4.5;                 // distance beyond the asphalt edge
+  float macro = fbm(uv * 0.33 + vec2(4.1, 1.7));
   float blotch = fbm(uv * 1.7 + 3.0);
-  // lush rain-fed mountain grass: drive the scanned ground toward deep saturated greens
+  float midn = fbm(uv * 2.9 + 7.4);
+  float tuft = fbm(uv * 7.5 + 19.0);
+  // ---- rain-fed mountain grass
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
-  grass = mix(grass, vec3(gl), 0.35);
-  grass *= vec3(0.37, 0.59, 0.34);
-  grass *= mix(vec3(0.70, 0.80, 0.72), vec3(1.14, 1.05, 0.90), blotch);
-  // yellowed / dry tufts on the crest, dark moss in the hollows
-  grass = mix(grass, grass * vec3(1.06, 0.96, 0.64), smoothstep(0.52, 0.9, blotch) * 0.35 * (1.0 - vMix.x));
-  grass *= mix(1.0, 0.55, clamp(vMix.y, 0.0, 1.0));
-  // mossy rock strata
-  vec3 rock = texture2D(uRockMap, uv * vec2(0.86, 0.86) + vec2(0.13, 0.57)).rgb;
+  grass = mix(grass, vec3(gl), 0.38);
+  grass *= vec3(0.375, 0.585, 0.345);
+  // broad colour masses: dark wet green -> paler wind-dried olive on the crests
+  grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
+  grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
+  // a second copy of the scan at 2.7x scale breaks up visible tiling
+  vec3 gd = texture2D(map, uv * 2.7 + vec2(0.37, 0.19)).rgb;
+  float gdl = dot(gd, vec3(0.3, 0.55, 0.15));
+  grass *= mix(1.0, clamp(gdl / max(gl, 0.03), 0.55, 1.55), 0.40);
+  // fine tuft mottling + dry straw flecks
+  grass *= mix(0.78, 1.16, tuft);
+  grass = mix(grass, grass * vec3(1.10, 0.97, 0.62), smoothstep(0.58, 0.92, blotch) * 0.40 * (1.0 - vMix.x));
+  // ---- needle litter & moss carpets under the conifers (rainforest floor scan)
+  vec3 floorC = texture2D(uFloorMap, uv * 1.35 + vec2(0.21, 0.47)).rgb;
+  float fl = dot(floorC, vec3(0.3, 0.55, 0.15));
+  floorC = mix(floorC, vec3(fl), 0.28) * vec3(0.44, 0.52, 0.40);
+  floorC *= 0.72 + 0.56 * midn;
+  float floorMix = smoothstep(3.2, 16.0, t) * (0.36 + 0.46 * smoothstep(0.38, 0.72, midn + 0.28 * macro));
+  floorMix = clamp(floorMix + clamp(vMix.y, 0.0, 1.0) * 0.95, 0.0, 0.9);
+  // ---- mossy rock strata (second scale + damp moss veining)
+  vec2 ruv = uv * 1.9 + vec2(0.13, 0.57);
+  vec3 rock = texture2D(uRockMap, ruv).rgb;
   float rl = dot(rock, vec3(0.3, 0.5, 0.2));
-  rock = mix(rock, vec3(rl), 0.3) * vec3(0.36, 0.40, 0.385) * (0.7 + 0.5 * fbm(uv * 4.1));
-  float rm = smoothstep(0.56, 0.9, vMix.x + 0.24 * (fbm(uv * 3.3 + 11.0) - 0.5));
-  vec3 col = mix(grass, rock, rm);
+  rock = mix(rock, vec3(rl), 0.34) * vec3(0.40, 0.43, 0.41) * (0.64 + 0.66 * fbm(uv * 4.1));
+  float mossM = smoothstep(0.46, 0.72, fbm(uv * 3.2 + 23.0));
+  rock = mix(rock, rock * vec3(0.62, 0.86, 0.52) + vec3(0.006, 0.016, 0.004), mossM * 0.55);
+  float rm = smoothstep(0.54, 0.88, vMix.x + 0.30 * (midn - 0.5) + 0.16 * (tuft - 0.5));
+  // ---- wet earth & gravel at the verge and along the foot of the cut bank
+  float toe = d > 0.0 ? 1.0 - smoothstep(-0.2, 2.8, t + (midn - 0.5) * 2.0)
+                      : 1.0 - smoothstep(-0.25, 1.5, t + (blotch - 0.5) * 1.6);
+  toe = clamp(toe, 0.0, 1.0);
+  vec3 earth = mix(vec3(0.088, 0.074, 0.054), vec3(0.050, 0.058, 0.036), midn) * (0.66 + 0.72 * tuft);
+  earth *= 0.86 + 0.5 * (macro - 0.5);
+  // ---- compose layers
+  vec3 col = mix(grass, floorC, floorMix);
+  col = mix(col, rock, rm);
+  col = mix(col, earth, toe * (1.0 - rm * 0.75) * 0.78);
+  col *= mix(1.0, 0.52, clamp(vMix.y, 0.0, 1.0));
   diffuseColor.rgb = col;
+  g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm;
 }`
     ).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-  roughnessFactor = clamp(roughnessFactor * 0.92, 0.42, 1.0);`);
+{
+  float rg = roughnessFactor;
+  float rr = texture2D(uRockArm, vMapUv * 1.9 + vec2(0.13, 0.57)).g;
+  float rough = mix(rg * 0.94, 0.58 + rr * 0.40, g_roughRock);
+  rough = mix(rough, 0.92, g_floorMix * 0.5 + g_toe * 0.35);
+  roughnessFactor = clamp(rough, 0.45, 1.0);
+}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+{
+  #ifdef USE_NORMALMAP_TANGENTSPACE
+    vec2 ruvN = vMapUv * 1.9 + vec2(0.13, 0.57);
+    vec3 gy = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;
+    gy.xy *= normalScale;
+    vec3 rn = texture2D(uRockNor, ruvN).xyz * 2.0 - 1.0;
+    rn.xy *= 1.2;
+    // rock strata take their own relief; grass and soil flatten toward the surface normal
+    float gk = (1.0 - g_rm) * (1.0 - 0.55 * g_toe);
+    vec3 mapN = normalize(mix(vec3(rn.xy, max(rn.z, 0.35)), vec3(gy.xy, 1.0), gk));
+    normal = normalize(tbn * mapN);
+  #endif
+}`);
   };
-  mat.customProgramCacheKey = () => "touge-terrain-v4";
+  mat.customProgramCacheKey = () => "touge-terrain-v6";
   return mat;
+}
+function createGravelMaterial() {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const ctx = c.getContext("2d");
+  const hc = document.createElement("canvas");
+  hc.width = hc.height = S;
+  const hx = hc.getContext("2d");
+  let s = 90210;
+  const rnd = () => {
+    s = Math.imul(s, 1664525) + 1013904223 | 0;
+    return (s >>> 8 & 16777215) / 16777215;
+  };
+  const cl = (v) => Math.max(0, Math.min(255, v | 0));
+  ctx.fillStyle = "#1d1c18";
+  ctx.fillRect(0, 0, S, S);
+  hx.fillStyle = "#3c3c3c";
+  hx.fillRect(0, 0, S, S);
+  const wraps = [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]];
+  for (let i = 0; i < 1500; i++) {
+    const x = rnd() * S, y = rnd() * S;
+    const r = 1.3 + rnd() * rnd() * 6.6;
+    const tone = 40 + rnd() * 76;
+    const warm = rnd() * 12;
+    const hi = [cl(tone + 62 + warm), cl(tone + 57 + warm * 0.4), cl(tone + 48)];
+    const mid = [cl(tone + 24 + warm), cl(tone + 22 + warm * 0.4), cl(tone + 18)];
+    const lo = [cl(tone * 0.52), cl(tone * 0.5), cl(tone * 0.46)];
+    for (const [ox, oy] of wraps) {
+      const g = ctx.createRadialGradient(x + ox - r * 0.32, y + oy - r * 0.36, r * 0.08, x + ox, y + oy, r);
+      g.addColorStop(0, `rgb(${hi[0]},${hi[1]},${hi[2]})`);
+      g.addColorStop(0.62, `rgb(${mid[0]},${mid[1]},${mid[2]})`);
+      g.addColorStop(1, `rgb(${lo[0]},${lo[1]},${lo[2]})`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x + ox, y + oy, r, 0, 6.2832);
+      ctx.fill();
+      const hg = hx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      hg.addColorStop(0, "#e6e6e6");
+      hg.addColorStop(0.68, "#8e8e8e");
+      hg.addColorStop(1, "#343434");
+      hx.fillStyle = hg;
+      hx.beginPath();
+      hx.arc(x + ox, y + oy, r, 0, 6.2832);
+      hx.fill();
+    }
+  }
+  const im = ctx.getImageData(0, 0, S, S);
+  for (let i = 0; i < im.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 30;
+    im.data[i] = cl(im.data[i] + n);
+    im.data[i + 1] = cl(im.data[i + 1] + n);
+    im.data[i + 2] = cl(im.data[i + 2] + n);
+  }
+  ctx.putImageData(im, 0, 0);
+  const map = new CanvasTexture(c);
+  map.colorSpace = SRGBColorSpace;
+  map.wrapS = map.wrapT = RepeatWrapping;
+  map.anisotropy = 4;
+  const bump = new CanvasTexture(hc);
+  bump.colorSpace = NoColorSpace;
+  bump.wrapS = bump.wrapT = RepeatWrapping;
+  return new MeshStandardMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.045,
+    color: 10133660,
+    roughness: 0.82,
+    metalness: 0,
+    envMapIntensity: 0.42
+  });
 }
 function createMetalMaterial(manager) {
   const c = document.createElement("canvas");
@@ -26627,8 +26777,8 @@ function createFarConiferMaterial(manager) {
     map,
     roughness: 0.95,
     metalness: 0,
-    color: 7769212,
-    envMapIntensity: 0.32,
+    color: 5005651,
+    envMapIntensity: 0.3,
     vertexColors: true,
     side: DoubleSide
   });
@@ -26636,10 +26786,15 @@ function createFarConiferMaterial(manager) {
     shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       {
         float l = dot(diffuseColor.rgb, vec3(0.25, 0.55, 0.2));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.56, 0.86, 0.56), 0.38);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.46, 0.76, 0.50), 0.5);
       }`);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <fog_fragment>", `#ifdef USE_FOG
+      float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+      fogFactor *= 0.78;
+      gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+    #endif`);
   };
-  mat.customProgramCacheKey = () => "touge-farconifer-v4";
+  mat.customProgramCacheKey = () => "touge-farconifer-v6";
   return mat;
 }
 function createRockMaterialFromGLTF(mat) {
@@ -26895,6 +27050,67 @@ function buildConiferNear(seed = 7) {
   trunk.computeBoundingSphere();
   return { foliage, trunk };
 }
+function buildConiferMid(seed = 9) {
+  const rnd = rng32(seed);
+  const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
+  const mT = new Matrix4(), mRy = new Matrix4(), mRz = new Matrix4(), mRx = new Matrix4();
+  const m = new Matrix4();
+  const q = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+  const n = new Vector3();
+  function addBough(y, phi, len, droop, roll, region, shade) {
+    const W = len * 1.42;
+    q[0].set(0, -W * 0.5, 0);
+    q[1].set(0, W * 0.5, 0);
+    q[2].set(len, W * 0.5, 0);
+    q[3].set(len, -W * 0.5, 0);
+    mT.makeTranslation(0, y, 0);
+    mRy.makeRotationY(phi);
+    mRz.makeRotationZ(-droop);
+    mRx.makeRotationX(roll);
+    m.copy(mT).multiply(mRy).multiply(mRz).multiply(mRx);
+    n.set(0.16, 0.86, 0.28).applyMatrix4(mRx);
+    n.applyMatrix4(mRz);
+    n.applyMatrix4(mRy).normalize();
+    pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, region, shade);
+  }
+  const WHORLS = 7;
+  for (let i = 0; i < WHORLS; i++) {
+    const t = i / (WHORLS - 1);
+    const y = 0.065 + 0.905 * Math.pow(t, 0.97);
+    const R = 0.232 * Math.pow(1 - t * 0.93, 0.82) * (0.9 + 0.12 * (1 - t));
+    const nB = i < 3 ? 4 : 3;
+    const phase = i * 1.37 + rnd() * 0.7;
+    for (let k = 0; k < nB; k++) {
+      const phi = phase + k / nB * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+      const len = R * (0.98 + 0.3 * rnd());
+      const droop = 0.1 + 0.16 * rnd() + 0.25 * t + (i === 0 ? 0.1 : 0);
+      const roll = 0.66 + 0.34 * rnd();
+      const region = rnd() < 0.5 ? UV_BOUGH : UV_BOUGH_B;
+      const shade = 0.5 + 0.44 * Math.min(1, t * 1.55) + (rnd() - 0.5) * 0.16;
+      addBough(y + (rnd() - 0.5) * 0.02, phi, len, droop, roll, region, shade);
+    }
+  }
+  for (let c = 0; c < 2; c++) {
+    const phi = c * Math.PI * 0.5 + 0.3;
+    q[0].set(0, 0, -0.07);
+    q[1].set(0, 0, 0.07);
+    q[2].set(5e-3, 0.27, 0.06);
+    q[3].set(5e-3, 0.27, -0.06);
+    mT.makeTranslation(0, 0.755, 0);
+    mRy.makeRotationY(phi);
+    m.copy(mT).multiply(mRy);
+    n.set(0, 0.72, 0.69).applyMatrix4(mRy).normalize();
+    pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, UV_SPRIG, 1.05);
+  }
+  const foliage = new BufferGeometry();
+  foliage.setAttribute("position", new Float32BufferAttribute(fpos, 3));
+  foliage.setAttribute("normal", new Float32BufferAttribute(fnor, 3));
+  foliage.setAttribute("uv", new Float32BufferAttribute(fuv, 2));
+  foliage.setAttribute("aShade", new Float32BufferAttribute(fshade, 1));
+  foliage.setIndex(fidx);
+  foliage.computeBoundingSphere();
+  return { foliage };
+}
 function buildConiferFar(seed = 11) {
   const rnd = rng32(seed);
   const pos = [], nor = [], uv = [], col = [], idx = [];
@@ -26975,7 +27191,7 @@ var ROAD_HALF = 4.3;
 var BANK_EDGE = 4.5;
 var GUARD_LAT = -4.27;
 var CHUNK = 32;
-var AHEAD = 9 * CHUNK;
+var AHEAD = 8 * CHUNK;
 var TERRAIN_STEP = 2;
 var START_S = 48;
 var RIGHT_T = [0, 0.55, 1.3, 2.2, 3.3, 4.5, 5.8, 7.4, 9.4, 11.8, 14.8, 18.5, 23, 28.5, 35, 43, 53, 66, 82, 102, 128, 160, 198];
@@ -27010,7 +27226,7 @@ function rockiness(d, s, slope) {
   r += smoothstep2(0.62, 0.9, n) * 0.44;
   if (d > BANK_EDGE) {
     const t = d - BANK_EDGE;
-    r += (1 - smoothstep2(0.35, 2.8, t)) * 0.34;
+    r += (1 - smoothstep2(0.5, 3.6, t)) * 0.4;
   }
   return clamp2(r, 0, 1);
 }
@@ -27102,16 +27318,19 @@ function makeWorldKit(manager, assets) {
   const kit = {
     roadMat: createRoadMaterial(manager),
     terrainMat: createTerrainMaterial(manager),
+    gravelMat: createGravelMaterial(),
     metalMat: createMetalMaterial(manager),
     foliageMat: createFoliageMaterial(manager),
     barkMat: createBarkMaterial(manager),
     farMat: createFarConiferMaterial(manager),
     near: buildConiferNear(7),
+    mid: buildConiferMid(9),
     far: buildConiferFar(11),
     shrub: buildShrubCard()
   };
   kit.near.foliage.userData.owned = false;
   kit.near.trunk.userData.owned = false;
+  kit.mid.foliage.userData.owned = false;
   kit.far.userData.owned = false;
   kit.shrub.userData.owned = false;
   return kit;
@@ -27135,7 +27354,7 @@ var WorldStreamer = class {
     this._v = new Vector3();
     this._s = new Vector3();
     this._e = new Euler();
-    this.lodNearS = 70;
+    this.lodNearS = 50;
     this.quality = { treeChance: 1, fernChance: 1 };
     this.buildCount = 0;
     this.buildMs = 0;
@@ -27192,12 +27411,16 @@ var WorldStreamer = class {
   }
   updateLOD(playerS) {
     for (const [ci, ch] of this.chunks) {
-      const mid = ch.c0 + CHUNK * 0.5;
-      const near = Math.abs(mid - playerS) < this.lodNearS;
+      const near = ch.c1 > playerS - 22 && ch.c0 < playerS + 52;
+      const mid = ch.c1 > playerS - 60 && ch.c0 < playerS + 136;
       if (ch.treeNearFoliage) {
         ch.treeNearFoliage.visible = near;
         ch.treeNearTrunk.visible = near;
-        ch.treeFar.visible = !near;
+        ch.treeMid.visible = !near && mid;
+        ch.treeFar.visible = !near && !mid;
+        const shadowed = ch.c1 > playerS - 26 && ch.c0 < playerS + 38;
+        ch.treeNearFoliage.castShadow = shadowed;
+        ch.treeNearTrunk.castShadow = shadowed;
       }
       for (const m of ch.nearOnly) m.visible = near;
     }
@@ -27224,7 +27447,7 @@ var WorldStreamer = class {
     road.ensure(c1 + 8);
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP);
-      const lat = [-ROAD_HALF, -ROAD_HALF * 0.5, 0, ROAD_HALF * 0.5, ROAD_HALF];
+      const lat = [-ROAD_HALF, -ROAD_HALF * 0.74, -ROAD_HALF * 0.38, 0, ROAD_HALF * 0.38, ROAD_HALF * 0.74, ROAD_HALF];
       const cols = lat.length;
       const nRow = rows + 1;
       const pos = new Float32Array(nRow * cols * 3), uv = new Float32Array(nRow * cols * 2), aRoad = new Float32Array(nRow * cols * 2);
@@ -27262,6 +27485,45 @@ var WorldStreamer = class {
       group.add(mesh);
     }
     {
+      const STEP = 1.6, rows = Math.ceil(CHUNK / STEP), nR = rows + 3;
+      const f = {};
+      for (const side of [-1, 1]) {
+        const pos = [], uv = [], idx = [];
+        for (let r = 0; r < nR; r++) {
+          const s = c0 + (r - 1) * STEP;
+          road.frameAt(s, f);
+          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.42;
+          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.8;
+          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, BANK_EDGE + 0.22 + j2, BANK_EDGE + 0.6 + j3];
+          const uList = [0, 0.17, 0.42, 0.86];
+          for (let j = 0; j < 4; j++) {
+            const d = side * dList[j];
+            let y;
+            if (j === 0) y = 0.012 - Math.abs(d) * 6e-3 - 2e-3;
+            else if (j === 1) y = -0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02;
+            else if (j === 2) y = groundOffset(d, s) + 0.035;
+            else y = groundOffset(d, s) - 0.03;
+            pos.push(f.x + f.rx * d, f.y + y, f.z + f.rz * d);
+            uv.push(uList[j] * 1.25, s * 0.95);
+          }
+        }
+        for (let r = 0; r < nR - 1; r++) for (let j = 0; j < 3; j++) {
+          const a = r * 4 + j, b = a + 1, c = a + 4, d = c + 1;
+          if (side > 0) idx.push(a, c, b, b, c, d);
+          else idx.push(a, b, c, b, d, c);
+        }
+        const g = new BufferGeometry();
+        g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+        g.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        const mesh = new Mesh(g, kit.gravelMat);
+        mesh.receiveShadow = true;
+        mesh.name = "shoulder";
+        group.add(mesh);
+      }
+    }
+    {
       const rows = Math.ceil(CHUNK / TERRAIN_STEP);
       const f = {};
       const cols = [];
@@ -27284,7 +27546,7 @@ var WorldStreamer = class {
       const rowList = [];
       for (let r = -1; r <= rows + 1; r++) rowList.push(c0 + r * TERRAIN_STEP);
       const nRows = rowList.length;
-      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 2);
+      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 3);
       const idx = [];
       for (let r = 0; r < nRows; r++) {
         const s = rowList[r];
@@ -27301,8 +27563,9 @@ var WorldStreamer = class {
           const slope = Math.abs(groundOffset(c.d + 0.6, s) - groundOffset(c.d - 0.6, s)) / 1.2;
           const rock = rockiness(c.d, s, slope);
           const hollow = c.d < -BANK_EDGE ? smoothstep2(6, 36, -c.d - BANK_EDGE) * 0.42 : 0;
-          aMix[k * 2] = rock;
-          aMix[k * 2 + 1] = hollow;
+          aMix[k * 3] = rock;
+          aMix[k * 3 + 1] = hollow;
+          aMix[k * 3 + 2] = c.d;
         }
       }
       for (let r = 0; r < nRows - 1; r++) for (let j = 0; j < nCols - 1; j++) {
@@ -27312,7 +27575,7 @@ var WorldStreamer = class {
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(pos, 3));
       g.setAttribute("uv", new BufferAttribute(uv, 2));
-      g.setAttribute("aMix", new BufferAttribute(aMix, 2));
+      g.setAttribute("aMix", new BufferAttribute(aMix, 3));
       g.setIndex(idx);
       g.computeVertexNormals();
       const mesh = new Mesh(g, kit.terrainMat);
@@ -27411,16 +27674,16 @@ var WorldStreamer = class {
         if (!lists.has(set.mat)) lists.set(set.mat, []);
         lists.get(set.mat).push(g);
       };
-      const nOut = 1 + Math.floor(rng() * 2);
+      const nOut = rng() < 0.72 ? 1 : 2;
       for (let i = 0; i < nOut; i++) {
         const s = c0 + 2 + rng() * (CHUNK - 4);
         const t = 1.4 + rng() * 5.4;
         const setIdx = rng() < 0.6 ? 0 : 1;
         const setV = this.assets.rockSets[setIdx].variants;
-        const v = setV.length > 3 ? [2, 0, 1, 4, 5, 3][Math.floor(rng() * 6)] : Math.floor(rng() * setV.length);
+        const v = setIdx === 0 ? rng() < 0.62 ? 2 : 1 : rng() < 0.5 ? 1 : 3;
         place(setIdx, v, s, BANK_EDGE + t, 2 + rng() * 2.8, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55);
       }
-      if (rng() < 0.42) {
+      if (rng() < 0.3) {
         const s = c0 + 8 + rng() * (CHUNK - 16);
         const setIdx = 2;
         const set = this.assets.rockSets[setIdx];
@@ -27434,14 +27697,16 @@ var WorldStreamer = class {
         if (!lists.has(set.mat)) lists.set(set.mat, []);
         lists.get(set.mat).push(g);
       }
-      const nB = 4 + Math.floor(rng() * 3);
+      const nB = 3 + Math.floor(rng() * 2);
       for (let i = 0; i < nB; i++) {
         const s = c0 + rng() * CHUNK;
-        const right = rng() < 0.74;
+        const right = rng() < 0.76;
         const t = right ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
         const d = right ? BANK_EDGE + t : -(BANK_EDGE + t);
         const sc = 0.5 + rng() * rng() * 1.9;
-        place(rng() < 0.5 ? 0 : 1, [2, 0, 1, 3, 4, 5][Math.floor(rng() * 6)], s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
+        const setIdx = rng() < 0.55 ? 0 : 1;
+        const v = setIdx === 0 ? 2 : rng() < 0.5 ? 1 : 3;
+        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
       }
       for (const [mat, glist] of lists) {
         const merged = mergeGeos(glist);
@@ -27488,8 +27753,8 @@ var WorldStreamer = class {
         group.add(mesh);
         nearOnly.push(mesh);
       };
-      buildVeg(this.assets.fern, Math.round((13 + Math.floor(rng() * 7)) * this.quality.fernChance), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1, 1);
-      buildVeg(this.assets.grass, Math.round((24 + Math.floor(rng() * 9)) * this.quality.fernChance), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1);
+      buildVeg(this.assets.fern, Math.round((10 + Math.floor(rng() * 5)) * this.quality.fernChance), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1, 1);
+      buildVeg(this.assets.grass, Math.round((18 + Math.floor(rng() * 7)) * this.quality.fernChance), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1);
       const sList = [];
       road.frameAt(c0 + 16, f);
       for (let i = 0; i < 7; i++) {
@@ -27525,7 +27790,7 @@ var WorldStreamer = class {
         trees.push({ x, y: gy - 0.15, z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
       };
       const tc = this.quality.treeChance;
-      const nRight = Math.round(30 * tc);
+      const nRight = Math.round(25 * tc);
       for (let i = 0; i < nRight; i++) {
         const s = c0 + rng() * CHUNK;
         const t = 3.1 + Math.pow(rng(), 1.5) * 68;
@@ -27533,7 +27798,7 @@ var WorldStreamer = class {
         const height = 11.5 + rng() * 10 + smoothstep2(14, 55, t) * 2.5;
         addTree(s, d, 1, height, 1 + rng() * 0.28);
       }
-      const nLeft = Math.round(32 * tc);
+      const nLeft = Math.round(27 * tc);
       for (let i = 0; i < nLeft; i++) {
         const s = c0 + rng() * CHUNK;
         const t = 3 + Math.pow(rng(), 1.42) * 112;
@@ -27558,6 +27823,7 @@ var WorldStreamer = class {
       };
       const nearFol = makeInst(kit.near.foliage, kit.foliageMat, true);
       const nearTrunk = makeInst(kit.near.trunk, kit.barkMat, true);
+      const midFol = makeInst(kit.mid.foliage, kit.foliageMat, false);
       const far = makeInst(kit.far, kit.farMat, false);
       const m = this._m, q = this._q, e = this._e, v = this._v, sc = this._s;
       for (let i = 0; i < n; i++) {
@@ -27568,19 +27834,23 @@ var WorldStreamer = class {
         m.compose(v, q, sc);
         nearFol.setMatrixAt(i, m);
         nearTrunk.setMatrixAt(i, m);
+        midFol.setMatrixAt(i, m);
         far.setMatrixAt(i, m);
       }
-      for (const im of [nearFol, nearTrunk, far]) {
+      for (const im of [nearFol, nearTrunk, midFol, far]) {
         im.instanceMatrix.needsUpdate = true;
         im.computeBoundingSphere?.();
         group.add(im);
       }
       nearFol.visible = false;
       nearTrunk.visible = false;
+      midFol.visible = false;
+      far.visible = false;
       nearFol.name = "treeNear";
       nearTrunk.name = "treeTrunk";
+      midFol.name = "treeMid";
       far.name = "treeFar";
-      const ch = { ci, c0, c1, group, nearOnly, treeNearFoliage: nearFol, treeNearTrunk: nearTrunk, treeFar: far, trees: n };
+      const ch = { ci, c0, c1, group, nearOnly, treeNearFoliage: nearFol, treeNearTrunk: nearTrunk, treeMid: midFol, treeFar: far, trees: n };
       this.chunks.set(ci, ch);
     }
     this.group.add(group);
@@ -27671,18 +27941,18 @@ function makeBodyMat(kind, src) {
       const m = new MeshPhysicalMaterial({
         map,
         normalMap: src.normalMap || null,
-        color: map ? 15197664 : 14473941,
+        color: map ? 12829115 : 12368565,
         metalness: 0.06,
-        roughness: 0.36,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 0.62,
+        roughness: 0.38,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.07,
+        envMapIntensity: 0.5,
         normalScale: src.normalScale ? src.normalScale.clone() : new Vector2(1, 1)
       });
       return m;
     }
     case "trim":
-      return new MeshStandardMaterial({ map, color: 14276562, roughness: 0.6, metalness: 0.1, envMapIntensity: 0.6 });
+      return new MeshStandardMaterial({ map, color: 11842221, roughness: 0.62, metalness: 0.1, envMapIntensity: 0.46 });
     case "carbon":
       return new MeshStandardMaterial({ map, color: 9079434, roughness: 0.36, metalness: 0.25, envMapIntensity: 1.1 });
     case "glass":
@@ -27998,6 +28268,410 @@ function updateCarVisual(car2, dt, st) {
   for (const m of car2.headMats) if (m.name !== "frontAmber") m.visible = true;
 }
 
+// src/r34.js
+var BASE = "./assets/touge/r34/";
+var WHEEL_RADIUS = 0.3266;
+function glowSprite2(color, size, opacity) {
+  const mat = new SpriteMaterial({
+    map: getGlowTexture(),
+    color,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    opacity,
+    fog: false
+  });
+  const s = new Sprite(mat);
+  s.scale.set(size, size, 1);
+  return s;
+}
+function loadDataTex(manager, file, repeat) {
+  const t = new TextureLoader(manager).load(BASE + file);
+  t.colorSpace = NoColorSpace;
+  t.anisotropy = 4;
+  if (repeat) {
+    t.wrapS = t.wrapT = RepeatWrapping;
+  }
+  return t;
+}
+function finishR34(scene, maps) {
+  const cache = /* @__PURE__ */ new Map();
+  const tailMats = [];
+  const headMats = [];
+  const usedNames = /* @__PURE__ */ new Set();
+  const make = (name, src) => {
+    const vc = !!src.vertexColors;
+    const map = src.map || null;
+    const S = (o) => new MeshStandardMaterial(Object.assign({ name }, o));
+    const P = (o) => new MeshPhysicalMaterial(Object.assign({ name }, o));
+    switch (name) {
+      case "TV2 \u2022 Bayside blue":
+      case "TV2 \u2022 shoulder":
+        return P({
+          name: "r34_paint",
+          vertexColors: vc,
+          color: new Color(0.022, 0.105, 0.44),
+          metalness: 1,
+          roughness: 1,
+          metalnessMap: maps.metallic,
+          roughnessMap: maps.metallic,
+          clearcoat: 1,
+          clearcoatRoughness: 0.105,
+          clearcoatNormalMap: maps.lacquer,
+          clearcoatNormalScale: new Vector2(0.014, 0.014),
+          envMapIntensity: 0.86
+        });
+      case "Smoked glass":
+        return P({
+          name,
+          color: 1452092,
+          roughness: 0.055,
+          metalness: 0,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+          side: DoubleSide,
+          envMapIntensity: 2.1,
+          clearcoat: 1,
+          clearcoatRoughness: 0.03
+        });
+      case "Headlamp glass":
+        return S({
+          name,
+          color: 1778994,
+          roughness: 0.07,
+          metalness: 0.2,
+          transparent: true,
+          opacity: 0.3,
+          depthWrite: false,
+          envMapIntensity: 2.6
+        });
+      case "Reflector bowls": {
+        const m = S({
+          name,
+          color: 15002095,
+          metalness: 0.95,
+          roughness: 0.15,
+          envMapIntensity: 1.6,
+          emissive: 16773592,
+          emissiveIntensity: 0.45
+        });
+        headMats.push(m);
+        return m;
+      }
+      case "Clear optics": {
+        const m = S({
+          name,
+          map,
+          vertexColors: vc,
+          color: 16777215,
+          roughness: 0.13,
+          metalness: 0.15,
+          envMapIntensity: 1.4,
+          emissive: 16774110,
+          emissiveMap: map,
+          emissiveIntensity: 0.62
+        });
+        headMats.push(m);
+        return m;
+      }
+      case "Stop \u2022 lens": {
+        const m = S({
+          name,
+          map,
+          vertexColors: vc,
+          color: 16777215,
+          roughness: 0.17,
+          metalness: 0,
+          envMapIntensity: 1.3,
+          emissive: 16716296,
+          emissiveMap: map,
+          emissiveIntensity: 0.3
+        });
+        tailMats.push([m, 0.3]);
+        return m;
+      }
+      case "Brake optics":
+      case "Ruby optics": {
+        const m = S({
+          name,
+          map,
+          vertexColors: vc,
+          color: 16777215,
+          roughness: 0.16,
+          metalness: 0,
+          envMapIntensity: 1.3,
+          emissive: 16717320,
+          emissiveMap: map,
+          emissiveIntensity: 0.34
+        });
+        tailMats.push([m, 0.34]);
+        return m;
+      }
+      case "High stop": {
+        const m = S({
+          name,
+          color: 8127752,
+          roughness: 0.2,
+          metalness: 0,
+          envMapIntensity: 1.1,
+          emissive: 16716808,
+          emissiveIntensity: 0.22
+        });
+        tailMats.push([m, 0.22]);
+        return m;
+      }
+      case "Indicator": {
+        const m = S({
+          name,
+          map,
+          color: 16777215,
+          roughness: 0.2,
+          metalness: 0,
+          envMapIntensity: 1.2,
+          emissive: 16747034,
+          emissiveMap: map,
+          emissiveIntensity: 0.2
+        });
+        return m;
+      }
+      case "Mirror silver":
+        return S({ name, color: 14411500, metalness: 1, roughness: 0.06, envMapIntensity: 1.8 });
+      case "Badge chrome":
+        return S({ name, color: 16184818, metalness: 0.96, roughness: 0.125, envMapIntensity: 1.8 });
+      case "Machined alloy":
+        return S({
+          name,
+          color: 13027787,
+          metalness: 0.9,
+          roughness: 0.2,
+          envMapIntensity: 1.6,
+          normalMap: maps.lacquer,
+          normalScale: new Vector2(0.015, 0.015)
+        });
+      case "Gunmetal":
+        return S({ name, color: 9407879, metalness: 0.8, roughness: 0.3, envMapIntensity: 1.4 });
+      case "Stainless exhaust":
+        return S({ name, color: 12893358, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.5 });
+      case "Exhaust liner":
+        return S({ name, color: 2630430, metalness: 0.37, roughness: 0.51, envMapIntensity: 0.8 });
+      case "Brembo \u2022 gold":
+        return S({
+          name,
+          color: 15111973,
+          emissive: 3283456,
+          emissiveIntensity: 0.6,
+          metalness: 0.52,
+          roughness: 0.3,
+          envMapIntensity: 1.2
+        });
+      case "Brake disc":
+        return S({ name, color: 9276294, metalness: 0.8, roughness: 0.42, envMapIntensity: 1.3 });
+      case "Carbon twill":
+        return P({
+          name,
+          vertexColors: vc,
+          color: 3488066,
+          metalness: 0.5,
+          roughness: 0.34,
+          normalMap: maps.twill,
+          normalScale: new Vector2(0.3, 0.3),
+          clearcoat: 0.76,
+          clearcoatRoughness: 0.17,
+          envMapIntensity: 1
+        });
+      case "Sidewalls":
+        return S({
+          name,
+          map,
+          vertexColors: vc,
+          bumpMap: map,
+          bumpScale: 16e-4,
+          roughness: 0.72,
+          metalness: 0,
+          color: 10263708,
+          envMapIntensity: 0.42
+        });
+      case "Rubber \u2022 tread":
+        return S({
+          name,
+          color: 2763049,
+          roughness: 0.82,
+          metalness: 0,
+          vertexColors: vc,
+          normalMap: maps.tread,
+          normalScale: new Vector2(0.85, 0.85),
+          envMapIntensity: 0.36
+        });
+      case "Graphite \u2022 aero":
+        return S({ name, color: 2631722, roughness: 0.36, metalness: 0.15, vertexColors: vc, envMapIntensity: 0.95 });
+      case "Rubber \u2022 seals":
+        return S({ name, color: 1052948, roughness: 0.68, metalness: 0, envMapIntensity: 0.5 });
+      case "Window frames":
+        return S({ name, color: 1119516, roughness: 0.2, metalness: 0.2, envMapIntensity: 1.25 });
+      case "Intake \u2022 shadow":
+        return S({ name, color: 329223, roughness: 0.9, metalness: 0, envMapIntensity: 0.3 });
+      case "Seat cloth":
+        return S({ name, color: 1842465, roughness: 0.9, metalness: 0, envMapIntensity: 0.35 });
+      case "Plate \u2022 porcelain":
+      case "Plate \u2022 enamel":
+        return S({ name, map, color: 16777215, roughness: 0.45, metalness: 0, emissive: 16777215, emissiveMap: map, emissiveIntensity: 0.08, envMapIntensity: 0.7 });
+      default:
+        if ("envMapIntensity" in src) src.envMapIntensity = 1;
+        return src;
+    }
+  };
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const src = o.material;
+    if (!src) return;
+    const name = src.name || "";
+    usedNames.add(name);
+    let m = cache.get(name);
+    if (!m) {
+      m = make(name, src);
+      cache.set(name, m);
+    }
+    o.material = m;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    if (name === "Smoked glass" || name === "Headlamp glass") {
+      o.castShadow = false;
+      o.receiveShadow = false;
+      o.renderOrder = 4;
+    }
+  });
+  return { tailMats, headMats, usedNames };
+}
+async function loadR34(manager) {
+  const loader = new GLTFLoader(manager);
+  const gltf = await loader.loadAsync(BASE + "r34.glb");
+  const maps = {
+    lacquer: loadDataTex(manager, "lacquer.webp", true),
+    metallic: loadDataTex(manager, "metallic.webp", true),
+    twill: loadDataTex(manager, "twill.webp", true),
+    tread: loadDataTex(manager, "tread.webp", true)
+  };
+  const root = new Group();
+  root.name = "r34";
+  const flip = new Group();
+  flip.name = "r34Flip";
+  flip.rotation.y = Math.PI;
+  root.add(flip);
+  const model = new Group();
+  model.name = "r34Model";
+  flip.add(model);
+  gltf.scene.updateMatrixWorld(true);
+  model.add(gltf.scene);
+  const { tailMats, headMats } = finishR34(gltf.scene, maps);
+  const byName = (n) => gltf.scene.getObjectByName(n) || gltf.scene.getObjectByName(n.replace(/\./g, ""));
+  const wheels = {};
+  for (const k of ["FL", "FR", "RL", "RR"]) {
+    const steer = byName("Upright." + k);
+    const spin = byName("Wheel." + k);
+    if (!steer || !spin) console.warn("r34 rig: missing node", k);
+    wheels[k] = { steer, spin, isFront: k[0] === "F" };
+  }
+  let triCount = 0;
+  gltf.scene.traverse((o) => {
+    if (o.isMesh && o.geometry.index) triCount += o.geometry.index.count / 3;
+  });
+  const headPos = [new Vector3(0.6, 0.7, 2.19), new Vector3(-0.6, 0.7, 2.19)];
+  const tailPos = [new Vector3(0.63, 0.82, -2.26), new Vector3(-0.63, 0.82, -2.26)];
+  const sprites = { head: [], tail: [] };
+  const addGlow = (list, pos, color, size, opacity) => {
+    const s = glowSprite2(color, size, opacity);
+    s.position.copy(pos);
+    root.add(s);
+    list.push(s);
+    return s;
+  };
+  for (const p of headPos) {
+    addGlow(sprites.head, p, 16773850, 0.54, 0.72);
+    addGlow(sprites.head, p, 16775920, 0.22, 0.92);
+  }
+  for (const p of tailPos) addGlow(sprites.tail, p, 16720912, 0.34, 0.42);
+  const headlights = [];
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    const sl = new SpotLight(16773334, 26, 42, 0.52, 0.85, 1.4);
+    sl.position.set(side * 0.6, 0.7, 2.16);
+    sl.target.position.set(side * 0.63, 0.05, 22);
+    root.add(sl);
+    root.add(sl.target);
+    const beam = makeHeadlightBeam(16771528);
+    beam.position.set(side * 0.6, 0.7, 2.16);
+    beam.rotation.x = 0.05;
+    beam.rotation.y = side * -0.02;
+    root.add(beam);
+    headlights.push({ spot: sl, beam });
+  }
+  const sc = document.createElement("canvas");
+  sc.width = sc.height = 128;
+  const sctx = sc.getContext("2d");
+  const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+  sg.addColorStop(0, "rgba(0,0,0,0.85)");
+  sg.addColorStop(0.55, "rgba(0,0,0,0.55)");
+  sg.addColorStop(1, "rgba(0,0,0,0)");
+  sctx.fillStyle = sg;
+  sctx.fillRect(0, 0, 128, 128);
+  const blob = new Mesh(
+    new PlaneGeometry(3.4, 6),
+    new MeshBasicMaterial({ map: new CanvasTexture(sc), transparent: true, depthWrite: false, opacity: 0.62, fog: false })
+  );
+  blob.rotation.x = -Math.PI / 2;
+  blob.position.y = 0.028;
+  blob.renderOrder = 1;
+  root.add(blob);
+  return {
+    kind: "r34",
+    root,
+    model,
+    wheels,
+    headlights,
+    blob,
+    triCount,
+    tailMats,
+    headMats,
+    sprites,
+    steerVis: 0,
+    wheelSpin: 0,
+    rearSpin: 0,
+    rollS: 0,
+    pitchS: 0
+  };
+}
+function updateR34Visual(car2, dt, st) {
+  car2.steerVis += ((st.steer || 0) - car2.steerVis) * Math.min(1, dt * 20);
+  car2.wheelSpin += (st.vLong || 0) / WHEEL_RADIUS * dt;
+  for (const k of ["FL", "FR", "RL", "RR"]) {
+    const w = car2.wheels[k];
+    if (!w || !w.steer || !w.spin) continue;
+    if (w.isFront) w.steer.rotation.y = -car2.steerVis;
+    w.spin.rotation.x = -(car2.wheelSpin + (k === "RL" || k === "RR" ? car2.rearSpin || 0 : 0));
+  }
+  const brake = Math.max(st.brake || 0, (st.hand || 0) * 0.85);
+  for (const [m, base] of car2.tailMats) {
+    m.emissiveIntensity = base * (0.9 + brake * 4.6);
+  }
+  for (const s of car2.sprites.tail) {
+    if (s.userData.baseOp === void 0) s.userData.baseOp = s.material.opacity;
+    s.material.opacity = s.userData.baseOp * (0.8 + brake * 1.5);
+    const k = 0.8 + brake * 0.4;
+    s.scale.set(k, k, 1);
+  }
+  const on = st.headlights !== false;
+  for (const h of car2.headlights) {
+    h.spot.visible = on;
+    h.beam.visible = on;
+  }
+  for (const s of car2.sprites.head) s.visible = on;
+  for (const m of car2.headMats) {
+    if (m.userData.baseEm === void 0) m.userData.baseEm = m.emissiveIntensity;
+    m.emissiveIntensity = m.userData.baseEm * (on ? 1 : 0.12);
+  }
+}
+
 // src/physics.js
 var G = 9.81;
 var MASS = 980;
@@ -28200,6 +28874,7 @@ var CarPhysics = class {
     omegaDot -= this.omega * clamp2(0.55 + sliding * 1.1, 0, 2.2);
     const canAssist = this.assist > 0 && !this.reverse && thr > 0.08 && Math.abs(vLong) > 5 && speed > 6;
     let omega = this.omega + omegaDot * dt;
+    let dbgOmegaCmd = null, dbgBT = 0, dbgInto = 0;
     if (canAssist && sliding > 1e-3 && Math.abs(beta) > 0.05) {
       const dir = Math.sign(beta);
       const into = -clamp2(input.steer, -1, 1) * dir;
@@ -28209,12 +28884,16 @@ var CarPhysics = class {
       const omegaCmd = clamp2(-(Fy / MASS) / Math.max(vLong, 4) - err * 5.2, -2.6, 2.6);
       const resp = 1 - Math.exp(-dt * (5.5 + 4 * sliding) * this.assist);
       omega += (omegaCmd - omega) * resp;
+      dbgOmegaCmd = omegaCmd;
+      dbgBT = bT;
+      dbgInto = into;
     }
     if (thr > 0.2 && sliding > 0.05 && vLong > 3) {
       const push = thr * 760 * sliding;
       axW += fx * push / MASS;
       azW += fz * push / MASS;
     }
+    this._dbg = { omegaCmd: dbgOmegaCmd, bT: dbgBT, into: dbgInto, Fy, FyF, FyR, Dr, Df, sliding };
     this.omega = clamp2(omega, -4.5, 4.5);
     this.yaw += this.omega * dt;
     this.vx += axW * dt;
@@ -28292,13 +28971,19 @@ var CarPhysics = class {
       rearSlipSpeed: relSpd,
       wheelSpin: this.wheelSpin,
       drifting: this.speed > 6.5 && Math.abs(this.beta) > 0.16 && !this.reverse,
-      sliding: relSpd > 2.2 || Math.abs(this.beta) > 0.14
+      sliding: relSpd > 2.2 || Math.abs(this.beta) > 0.14,
+      omegaCmd: this._dbg.omegaCmd,
+      bT: this._dbg.bT,
+      into: this._dbg.into,
+      Fy: this._dbg.Fy,
+      Dr: this._dbg.Dr,
+      Df: this._dbg.Df
     };
   }
 };
 
 // src/weather.js
-function makeRain(count = 2400) {
+function makeRain(count = 2800) {
   const rng = rng32(4242);
   const base = new PlaneGeometry(1, 1);
   const geo = new InstancedBufferGeometry();
@@ -28311,7 +28996,7 @@ function makeRain(count = 2400) {
     off[i * 3 + 1] = rng() * 20;
     off[i * 3 + 2] = rng() * 40;
     sp[i] = rng();
-    ln[i] = 0.35 + rng() * 0.75;
+    ln[i] = 0.2 + rng() * rng() * 0.72;
   }
   geo.setAttribute("aOffset", new InstancedBufferAttribute(off, 3));
   geo.setAttribute("aSpeed", new InstancedBufferAttribute(sp, 1));
@@ -28328,8 +29013,8 @@ function makeRain(count = 2400) {
       uTime: { value: 0 },
       uCam: { value: new Vector3() },
       uWind: { value: new Vector3(2.6, 0, 1.1) },
-      uOpacity: { value: 0.34 },
-      uColor: { value: new Color(13096156) }
+      uOpacity: { value: 0.26 },
+      uColor: { value: new Color(12372690) }
     },
     vertexShader: (
       /* glsl */
@@ -28349,11 +29034,12 @@ function makeRain(count = 2400) {
         vec4 vc = viewMatrix * vec4(world, 1.0);
         vec3 vdir = normalize((viewMatrix * vec4(vel, 0.0)).xyz);
         vec3 side = normalize(cross(vdir, vec3(0.0, 0.0, 1.0)) + vec3(1e-5, 0.0, 0.0));
-        float len = aLen * (0.55 + aSpeed * 0.6);
-        float wid = 0.011 + aLen * 0.009;
+        float len = aLen * (0.6 + aSpeed * 0.62);
+        float wid = 0.008 + aLen * 0.0085;
         vec3 vp = vc.xyz + side * position.x * wid + vdir * (position.y - 0.5) * len;
         float d = length(vc.xyz);
-        vFade = smoothstep(0.6, 2.2, d) * (1.0 - smoothstep(22.0, 34.0, d) * 0.5);
+        // fade at the lens, soften into the mist far ahead
+        vFade = smoothstep(0.7, 2.4, d) * (1.0 - smoothstep(24.0, 36.0, d) * 0.55);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
       }
     `
@@ -28364,9 +29050,12 @@ function makeRain(count = 2400) {
       uniform float uOpacity; uniform vec3 uColor;
       varying vec2 vUv; varying float vFade;
       void main() {
-        float a = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
-        a *= 1.0 - abs(vUv.x - 0.5) * 1.6;
-        gl_FragColor = vec4(uColor, a * uOpacity * vFade);
+        // tapered streak: bright head, thin tail
+        float a = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
+        float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        a *= across * across;
+        vec3 col = uColor * (0.82 + 0.34 * vUv.y);
+        gl_FragColor = vec4(col, a * uOpacity * vFade);
       }
     `
     )
@@ -28377,6 +29066,116 @@ function makeRain(count = 2400) {
   mesh.name = "rain";
   return mesh;
 }
+var SplashField = class {
+  constructor(scene, count = 90) {
+    this.N = count;
+    this.rng = rng32(771);
+    const base = new PlaneGeometry(1, 1);
+    const geo = this.geo = new InstancedBufferGeometry();
+    geo.index = base.index;
+    geo.setAttribute("position", base.attributes.position);
+    geo.setAttribute("uv", base.attributes.uv);
+    this.aPos = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aData = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aPos.setUsage(DynamicDrawUsage);
+    this.aData.setUsage(DynamicDrawUsage);
+    geo.setAttribute("iPos", this.aPos);
+    geo.setAttribute("iData", this.aData);
+    geo.instanceCount = 0;
+    geo.boundingSphere = new Sphere(new Vector3(), 1e6);
+    const mat = new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+      blending: AdditiveBlending,
+      side: DoubleSide,
+      uniforms: {},
+      vertexShader: (
+        /* glsl */
+        `
+        attribute vec3 iPos; attribute vec3 iData;
+        varying vec2 vUv; varying float vAge; varying float vAlpha;
+        void main() {
+          vUv = uv; vAge = iData.y; vAlpha = iData.z;
+          // flat ring lying on the road surface (plane x -> x, plane y -> z)
+          vec3 wp = iPos + vec3(position.x, 0.0, position.y) * iData.x;
+          gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+        }
+      `
+      ),
+      fragmentShader: (
+        /* glsl */
+        `
+        varying vec2 vUv; varying float vAge; varying float vAlpha;
+        void main() {
+          float d = length(vUv - 0.5) * 2.0;
+          float k = vAge;
+          float rad = mix(0.10, 0.84, sqrt(k));
+          // expanding ring + quick central crown that dies early
+          float ring = smoothstep(0.24, 0.0, abs(d - rad)) * (1.0 - smoothstep(0.78, 1.0, rad));
+          float core = (1.0 - smoothstep(0.0, rad + 0.02, d)) * (1.0 - smoothstep(0.0, 0.42, k));
+          float fade = (1.0 - k) * (1.0 - k);
+          float a = (ring * 0.9 + core * 0.55) * fade * vAlpha;
+          gl_FragColor = vec4(vec3(0.70, 0.80, 0.86), a);
+        }
+      `
+      )
+    });
+    this.mesh = new Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 6;
+    this.mesh.name = "rainSplash";
+    scene.add(this.mesh);
+    this.list = [];
+    for (let i = 0; i < count; i++) this.list.push({ alive: false, x: 0, y: 0, z: 0, age: 0, life: 0.4, size: 0.2, alpha: 0.7 });
+    this.cursor = 0;
+  }
+  spawn(x, y, z) {
+    const r = this.rng;
+    let p = null;
+    for (let k = 0; k < this.N; k++) {
+      const q = this.list[this.cursor];
+      this.cursor = (this.cursor + 1) % this.N;
+      if (!q.alive) {
+        p = q;
+        break;
+      }
+    }
+    if (!p) return;
+    p.alive = true;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.age = 0;
+    p.life = 0.24 + r() * 0.24;
+    p.size = 0.11 + r() * 0.15;
+    p.alpha = 0.34 + r() * 0.28;
+  }
+  update(dt) {
+    let n = 0;
+    const ap = this.aPos.array, ad = this.aData.array;
+    for (let i = 0; i < this.N; i++) {
+      const p = this.list[i];
+      if (!p.alive) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.alive = false;
+        continue;
+      }
+      ap[n * 3] = p.x;
+      ap[n * 3 + 1] = p.y;
+      ap[n * 3 + 2] = p.z;
+      ad[n * 3] = p.size;
+      ad[n * 3 + 1] = p.age / p.life;
+      ad[n * 3 + 2] = p.alpha;
+      n++;
+    }
+    this.geo.instanceCount = n;
+    this.aPos.needsUpdate = true;
+    this.aData.needsUpdate = true;
+  }
+};
 var mistTex = null;
 function getMistTexture() {
   if (mistTex) return mistTex;
@@ -28405,9 +29204,12 @@ var Weather = class {
     this.group = new Group();
     this.group.name = "weather";
     scene.add(this.group);
-    this.rain = makeRain(2400);
+    this.rain = makeRain(2800);
     this.group.add(this.rain);
+    this.splashes = new SplashField(scene, 90);
     this.time = 0;
+    this.spawnAcc = 0;
+    this._f = {};
     const rng = rng32(909);
     this.mists = [];
     const tex = getMistTexture();
@@ -28441,9 +29243,9 @@ var Weather = class {
     }
   }
   setRainAmount(v) {
-    this.rain.material.uniforms.uOpacity.value = 0.34 * v;
+    this.rain.material.uniforms.uOpacity.value = 0.26 * v;
   }
-  update(dt, camera) {
+  update(dt, camera, road, playerS) {
     this.time += dt;
     const ru = this.rain.material.uniforms;
     ru.uTime.value = this.time;
@@ -28458,23 +29260,39 @@ var Weather = class {
       s.position.set(cx + m.x, cy + m.y + Math.sin(this.time * 0.21 + m.ph) * 0.6, cz + m.z);
       s.material.opacity = m.base * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
     }
+    if (road && playerS !== void 0) {
+      this.spawnAcc += dt * 78;
+      let guard = 0;
+      const r = this.splashes.rng, f = this._f;
+      while (this.spawnAcc >= 1 && guard++ < 5) {
+        this.spawnAcc -= 1;
+        const s = playerS - 3 + r() * r() * 34;
+        const lat = -4.15 + r() * 8.3;
+        road.frameAt(s, f);
+        const d = lat;
+        const y = f.y + 0.012 - Math.abs(d) * 6e-3 + (1 - Math.abs(d) / 4.3) * 0.035 + 0.012;
+        this.splashes.spawn(f.x + f.rx * d, y, f.z + f.rz * d);
+      }
+    }
+    this.splashes.update(dt);
   }
 };
 
 // src/smoke.js
-var MAX = 190;
+var MAX = 340;
 function makePuffTexture() {
+  const S = 256;
   const c = document.createElement("canvas");
-  c.width = c.height = 128;
+  c.width = c.height = S;
   const ctx = c.getContext("2d");
   const rng = rng32(1337);
   ctx.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 46; i++) {
-    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * 30;
-    const x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r;
-    const rad = 12 + rng() * 20;
+  for (let i = 0; i < 96; i++) {
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * S * 0.235;
+    const x = S * 0.5 + Math.cos(a) * r, y = S * 0.5 + Math.sin(a) * r * 0.94;
+    const rad = S * (0.09 + rng() * 0.16);
     const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-    const al = 0.1 + rng() * 0.16;
+    const al = 0.05 + rng() * 0.085;
     g.addColorStop(0, `rgba(255,255,255,${al})`);
     g.addColorStop(0.55, `rgba(255,255,255,${al * 0.55})`);
     g.addColorStop(1, "rgba(255,255,255,0)");
@@ -28483,15 +29301,52 @@ function makePuffTexture() {
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.globalCompositeOperation = "destination-in";
-  const m = ctx.createRadialGradient(64, 64, 6, 64, 64, 63);
-  m.addColorStop(0, "rgba(255,255,255,1)");
-  m.addColorStop(0.62, "rgba(255,255,255,0.82)");
-  m.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = m;
-  ctx.fillRect(0, 0, 128, 128);
-  const t = new CanvasTexture(c);
-  return t;
+  {
+    const mc = document.createElement("canvas");
+    mc.width = mc.height = S;
+    const mx = mc.getContext("2d");
+    mx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 46; i++) {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * S * 0.2;
+      const x = S * 0.5 + Math.cos(a) * r, y = S * 0.5 + Math.sin(a) * r * 0.92;
+      const rad = S * (0.17 + rng() * 0.15);
+      const m = mx.createRadialGradient(x, y, rad * 0.2, x, y, rad);
+      m.addColorStop(0, "rgba(255,255,255,0.95)");
+      m.addColorStop(0.62, "rgba(255,255,255,0.72)");
+      m.addColorStop(1, "rgba(255,255,255,0)");
+      mx.fillStyle = m;
+      mx.beginPath();
+      mx.arc(x, y, rad, 0, Math.PI * 2);
+      mx.fill();
+    }
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(mc, 0, 0);
+    const edge = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.27, S * 0.5, S * 0.5, S * 0.495);
+    edge.addColorStop(0, "rgba(255,255,255,1)");
+    edge.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, S, S);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  {
+    const im = ctx.getImageData(0, 0, S, S);
+    for (let i = 0; i < im.data.length; i += 4) im.data[i + 3] = Math.min(255, Math.round(255 * Math.pow(im.data[i + 3] / 255, 0.7) * 1.3));
+    ctx.putImageData(im, 0, 0);
+  }
+  return new CanvasTexture(c);
+}
+function makeSparkTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.18, "rgba(255,244,210,0.95)");
+  g.addColorStop(0.42, "rgba(255,170,70,0.42)");
+  g.addColorStop(1, "rgba(255,110,20,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return new CanvasTexture(c);
 }
 var SmokeSystem = class {
   constructor(scene, fogColor, fogDensity) {
@@ -28522,18 +29377,18 @@ var SmokeSystem = class {
       uniforms: {
         uMap: { value: makePuffTexture() },
         uFogColor: { value: new Color(fogColor) },
-        uFogDensity: { value: fogDensity },
-        uAmbient: { value: new Color(11120816) },
-        uSun: { value: new Color(15922416) }
+        uFogDensity: { value: fogDensity }
       },
       vertexShader: (
         /* glsl */
         `
         attribute vec3 iPos; attribute vec4 iData; attribute vec3 iTint;
         uniform float uFogDensity;
-        varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog;
+        varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog; varying float vNear;
         void main() {
-          vUv = uv; vAlpha = iData.z; vTint = iTint;
+          // iData.w picks a random mirror/flip so repeated puffs never look stamped
+          vUv = vec2(mix(uv.x, 1.0 - uv.x, step(0.5, iData.w)), mix(uv.y, 1.0 - uv.y, step(0.5, fract(iData.w * 7.31))));
+          vAlpha = iData.z; vTint = iTint;
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
           float c = cos(iData.y), s = sin(iData.y);
           vec2 q = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
@@ -28541,24 +29396,26 @@ var SmokeSystem = class {
           gl_Position = projectionMatrix * mv;
           float d = length(mv.xyz);
           vFog = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
+          vNear = smoothstep(0.45, 2.2, d);   // never let a card swallow the lens
         }
       `
       ),
       fragmentShader: (
         /* glsl */
         `
-        uniform sampler2D uMap; uniform vec3 uFogColor; uniform vec3 uAmbient; uniform vec3 uSun;
-        varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog;
+        uniform sampler2D uMap; uniform vec3 uFogColor;
+        varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog; varying float vNear;
         void main() {
           float shape = texture2D(uMap, vUv).a;
           if (shape < 0.004) discard;
-          // soft top-lit volume shading
-          float lit = 0.70 + 0.30 * smoothstep(0.15, 0.9, vUv.y);
-          vec3 albedo = vTint * lit;
-          // fade thin edges into the mist
-          vec3 col = mix(uFogColor, albedo, 0.86);
-          col = mix(col, uFogColor, vFog * 0.82);
-          float a = shape * vAlpha * (1.0 - vFog * 0.55);
+          // fake volume: the cloud is brighter on top where it faces the sky, cooler underneath
+          float up = smoothstep(0.06, 0.94, vUv.y);
+          float shade = texture2D(uMap, vUv + vec2(0.0, 0.055)).a;
+          float lit = clamp(0.42 + 0.46 * up + 0.30 * (shade - shape), 0.22, 1.15);
+          vec3 albedo = vTint * mix(vec3(0.72, 0.80, 0.88), vec3(1.10, 1.09, 1.06), lit);
+          // thin edges pick up more of the mist
+          vec3 col = mix(uFogColor, albedo, clamp(0.86 - vFog * 0.35, 0.0, 1.0));
+          float a = shape * vAlpha * vNear * (1.0 - vFog * 0.5);
           gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
         }
       `
@@ -28571,20 +29428,24 @@ var SmokeSystem = class {
     scene.add(this.mesh);
     this.P = [];
     for (let i = 0; i < MAX; i++) {
-      this.P.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 1, s0: 0.5, s1: 2, a0: 0.4, rot: 0, rotV: 0, drag: 1.8, rise: 0.4, r: 1, g: 1, b: 1, grow: 0.7, fadeIn: 0.12 });
+      this.P.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 1, s0: 0.5, s1: 2, a0: 0.4, rot: 0, rotV: 0, drag: 1.8, rise: 0.4, r: 1, g: 1, b: 1, grow: 0.7, fadeIn: 0.12, seed: 0 });
     }
     this.cursor = 0;
-    const N_SP = 140;
+    const N_SP = 150;
     this.sparks = { N: N_SP, list: [], cursor: 0 };
     const sg = new BufferGeometry();
     this.spPos = new Float32Array(N_SP * 3).fill(-9999);
+    this.spCol = new Float32Array(N_SP * 3);
     sg.setAttribute("position", new BufferAttribute(this.spPos, 3));
+    sg.setAttribute("color", new BufferAttribute(this.spCol, 3));
     this.sparkPoints = new Points(sg, new PointsMaterial({
-      color: 16756810,
-      size: 0.075,
+      map: makeSparkTexture(),
+      color: 16777215,
+      vertexColors: true,
+      size: 0.13,
       sizeAttenuation: true,
       transparent: true,
-      opacity: 0.95,
+      opacity: 1,
       blending: AdditiveBlending,
       depthWrite: false,
       fog: false
@@ -28592,7 +29453,7 @@ var SmokeSystem = class {
     this.sparkPoints.frustumCulled = false;
     this.sparkPoints.renderOrder = 8;
     scene.add(this.sparkPoints);
-    for (let i = 0; i < N_SP; i++) this.sparks.list.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.5 });
+    for (let i = 0; i < N_SP; i++) this.sparks.list.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, heat: 1 });
   }
   clear() {
     for (const p of this.P) p.alive = false;
@@ -28602,7 +29463,9 @@ var SmokeSystem = class {
     }
     const arr = this.spPos;
     for (let i = 0; i < arr.length; i++) arr[i] = -9999;
+    this.spCol.fill(0);
     this.sparkPoints.geometry.attributes.position.needsUpdate = true;
+    this.sparkPoints.geometry.attributes.color.needsUpdate = true;
   }
   _emit(x, y, z, vx, vy, vz, o) {
     let p = null;
@@ -28636,6 +29499,7 @@ var SmokeSystem = class {
     p.rise = o.rise ?? 0.55;
     p.grow = o.grow ?? 0.72;
     p.fadeIn = o.fadeIn ?? 0.1;
+    p.seed = this.rng();
     const t = o.tint || [1, 1, 1];
     p.r = t[0];
     p.g = t[1];
@@ -28645,30 +29509,55 @@ var SmokeSystem = class {
   // thick white tyre smoke from a wheel contact patch
   tyreSmoke(x, y, z, carVx, carVz, sidex, sidez, strength = 1) {
     const r = this.rng;
-    const n = strength > 0.7 ? 2 : 1;
+    const n = strength > 0.9 ? 2 : 1;
     for (let i = 0; i < n; i++) {
-      const spread = 0.55 + r() * 1.25;
+      const spread = 0.55 + r() * 1.4;
       this._emit(
-        x + (r() - 0.5) * 0.34,
-        y + 0.1 + r() * 0.12,
-        z + (r() - 0.5) * 0.4,
-        carVx * 0.22 + sidex * spread + (r() - 0.5) * 0.9,
-        0.35 + r() * 0.75,
-        carVz * 0.22 + sidez * spread + (r() - 0.5) * 0.9,
+        x + (r() - 0.5) * 0.42,
+        y + 0.08 + r() * 0.14,
+        z + (r() - 0.5) * 0.48,
+        // carry most of the car's velocity so the plume hangs in frame behind the car
+        carVx * 0.52 + sidex * spread * 0.8 + (r() - 0.5) * 0.8,
+        0.34 + r() * 0.74,
+        carVz * 0.52 + sidez * spread * 0.8 + (r() - 0.5) * 0.8,
         {
-          life: 1.25 + r() * 1.35,
-          s0: 0.42 + r() * 0.25,
-          s1: 2.5 + r() * 2.3,
-          a0: (0.3 + r() * 0.22) * (0.55 + 0.45 * strength),
-          tint: [0.94 + r() * 0.05, 0.95 + r() * 0.04, 0.97 + r() * 0.03],
-          drag: 1.75 + r() * 0.5,
-          rise: 0.42 + r() * 0.4,
-          grow: 0.66,
-          fadeIn: 0.07,
-          rotV: (r() - 0.5) * 0.9
+          life: 1.15 + r() * 1.1,
+          s0: 0.34 + r() * 0.22,
+          s1: 1.9 + r() * 1.55,
+          a0: (0.44 + r() * 0.18) * (0.6 + 0.4 * strength),
+          tint: [0.95 + r() * 0.04, 0.96 + r() * 0.03, 0.98 + r() * 0.02],
+          drag: 1.85 + r() * 0.5,
+          rise: 0.4 + r() * 0.36,
+          grow: 0.68,
+          fadeIn: 0.04,
+          rotV: (r() - 0.5) * 1
         }
       );
     }
+  }
+  // low, wide wisp that rolls along the tarmac and hangs behind the car
+  tyreMist(x, y, z, carVx, carVz, sidex, sidez, strength = 1) {
+    const r = this.rng;
+    this._emit(
+      x + (r() - 0.5) * 0.6,
+      y + 0.05 + r() * 0.08,
+      z + (r() - 0.5) * 0.6,
+      carVx * 0.46 + sidex * (0.5 + r() * 1),
+      0.08 + r() * 0.24,
+      carVz * 0.46 + sidez * (0.5 + r() * 1),
+      {
+        life: 1.5 + r() * 1.15,
+        s0: 0.3 + r() * 0.2,
+        s1: 2.5 + r() * 1.8,
+        a0: (0.17 + r() * 0.12) * (0.5 + 0.5 * strength),
+        tint: [0.9 + r() * 0.04, 0.92 + r() * 0.03, 0.95 + r() * 0.02],
+        drag: 1.5 + r() * 0.4,
+        rise: 0.08 + r() * 0.14,
+        grow: 0.86,
+        fadeIn: 0.12,
+        rotV: (r() - 0.5) * 0.5
+      }
+    );
   }
   // fine rain spray thrown up behind the tyres at speed (rooster tails)
   spray(x, y, z, carVx, carVz, strength = 1) {
@@ -28677,14 +29566,14 @@ var SmokeSystem = class {
       x + (r() - 0.5) * 0.3,
       y + 0.06,
       z + (r() - 0.5) * 0.3,
-      carVx * 0.32 + (r() - 0.5) * 0.8,
-      0.55 + r() * 0.8 * strength,
-      carVz * 0.32 + (r() - 0.5) * 0.8,
+      carVx * 0.36 + (r() - 0.5) * 0.9,
+      0.6 + r() * 0.9 * strength,
+      carVz * 0.36 + (r() - 0.5) * 0.9,
       {
-        life: 0.55 + r() * 0.6,
+        life: 0.55 + r() * 0.62,
         s0: 0.22 + r() * 0.18,
-        s1: 1.15 + r() * 1,
-        a0: 0.11 + r() * 0.07,
+        s1: 1.25 + r() * 1.05,
+        a0: 0.13 + r() * 0.09,
         tint: [0.86, 0.9, 0.95],
         drag: 2.3,
         rise: 0.25,
@@ -28708,10 +29597,10 @@ var SmokeSystem = class {
         0.6 + r() * 1.8,
         nz * sp + (r() - 0.5) * 2.2,
         {
-          life: 0.7 + r() * 0.7,
+          life: 0.75 + r() * 0.75,
           s0: 0.3 + r() * 0.25,
-          s1: 1.4 + r() * 1.3,
-          a0: 0.2 + r() * 0.14,
+          s1: 1.5 + r() * 1.35,
+          a0: 0.22 + r() * 0.15,
           tint: [0.88, 0.88, 0.86],
           drag: 2.4,
           rise: 0.15,
@@ -28724,20 +29613,21 @@ var SmokeSystem = class {
   }
   sparkBurst(x, y, z, nx, nz, strength = 1) {
     const r = this.rng, S = this.sparks;
-    const n = Math.min(26, 6 + Math.floor(strength * 8));
+    const n = Math.min(28, 7 + Math.floor(strength * 8));
     for (let i = 0; i < n; i++) {
       const s = S.list[S.cursor];
       S.cursor = (S.cursor + 1) % S.N;
       s.alive = true;
       s.age = 0;
-      s.life = 0.28 + r() * 0.5;
+      s.life = 0.28 + r() * 0.55;
       s.x = x;
       s.y = y + r() * 0.15;
       s.z = z;
-      const sp = 1.2 + r() * 4.5 * Math.min(2.4, 0.6 + strength);
+      const sp = 1.2 + r() * 4.8 * Math.min(2.4, 0.6 + strength);
       s.vx = (nx + (r() - 0.5) * 1.3) * sp;
-      s.vy = 0.8 + r() * 2.8;
+      s.vy = 0.8 + r() * 2.9;
       s.vz = (nz + (r() - 0.5) * 1.3) * sp;
+      s.heat = 0.75 + r() * 0.35;
     }
   }
   update(dt) {
@@ -28772,7 +29662,7 @@ var SmokeSystem = class {
       ad[n * 4] = size;
       ad[n * 4 + 1] = p.rot;
       ad[n * 4 + 2] = alpha;
-      ad[n * 4 + 3] = 0;
+      ad[n * 4 + 3] = p.seed;
       at[n * 3] = p.r;
       at[n * 3 + 1] = p.g;
       at[n * 3 + 2] = p.b;
@@ -28783,7 +29673,7 @@ var SmokeSystem = class {
     this.aData.needsUpdate = true;
     this.aTint.needsUpdate = true;
     this.aPos.addUpdateRange?.(0, n * 3);
-    const S = this.sparks, arr = this.spPos;
+    const S = this.sparks, arr = this.spPos, col = this.spCol;
     for (let i = 0; i < S.N; i++) {
       const s = S.list[i];
       if (!s.alive) {
@@ -28794,6 +29684,7 @@ var SmokeSystem = class {
       if (s.age >= s.life) {
         s.alive = false;
         arr[i * 3 + 1] = -9999;
+        col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 0;
         continue;
       }
       s.vy -= 12.5 * dt;
@@ -28811,8 +29702,14 @@ var SmokeSystem = class {
       arr[i * 3] = s.x;
       arr[i * 3 + 1] = s.y;
       arr[i * 3 + 2] = s.z;
+      const k = 1 - s.age / s.life;
+      const heat = k * k * s.heat;
+      col[i * 3] = Math.min(1.6, 1.55 * heat + 0.08 * k);
+      col[i * 3 + 1] = Math.min(1.2, 0.95 * heat * k + 0.16 * heat);
+      col[i * 3 + 2] = Math.min(1, 0.5 * heat * heat * k);
     }
     this.sparkPoints.geometry.attributes.position.needsUpdate = true;
+    this.sparkPoints.geometry.attributes.color.needsUpdate = true;
   }
 };
 
@@ -29132,12 +30029,12 @@ var UI = class {
     }
     const bars = this.el.rpmBars;
     this.bars = [];
-    const N = 20;
+    const N = 14;
     if (bars) {
       bars.innerHTML = "";
       for (let i = 0; i < N; i++) {
         const b = document.createElement("i");
-        if (i >= 13) b.classList.add("red");
+        if (i >= 9) b.classList.add("red");
         bars.appendChild(b);
         this.bars.push(b);
       }
@@ -29170,7 +30067,7 @@ var UI = class {
     if (el) el.classList.toggle("is-hidden", !on);
   }
   _setRpm(rpm, throttle) {
-    const lit = Math.round(Math.min(1, Math.max(0, (rpm - 800) / 7600)) * this.N);
+    const lit = Math.ceil(Math.min(1, Math.max(0, (rpm - 800) / 7300)) * this.N);
     const litN = Math.max(0, Math.min(this.N, lit));
     if (litN === this._last.rpmLit) return;
     const prev = this._last.rpmLit;
@@ -29275,6 +30172,8 @@ var world;
 var weather;
 var smoke;
 var car;
+var cars;
+var activeCar;
 var audio;
 var phys;
 var debugInput = null;
@@ -29322,10 +30221,11 @@ async function boot() {
     if (pct > 0) ui.setLoading(`LOADING THE PASS  \xB7  ${Math.min(99, pct)}%`);
   };
   manager.onError = (url) => console.warn("asset failed:", url);
-  const [env, assets, carAsset] = await Promise.all([
+  const [env, assets, carAsset, r34Asset] = await Promise.all([
     stage.loadEnvironment(SKY_URL, manager),
     loadPropAssets(manager),
-    loadCar(manager)
+    loadCar(manager),
+    loadR34(manager)
   ]);
   ui.setLoading("PLANTING THE PINES");
   const kit = makeWorldKit(manager, assets);
@@ -29334,10 +30234,16 @@ async function boot() {
   world = new WorldStreamer(scene, kit, assets);
   weather = new Weather(scene);
   smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
-  car = carAsset;
-  scene.add(car.root);
+  cars = { ae86: carAsset, r34: r34Asset };
+  scene.add(carAsset.root, r34Asset.root);
   audio = new GameAudio();
   phys = new CarPhysics();
+  let savedCar = "ae86";
+  try {
+    savedCar = localStorage.getItem("tougeCar") || "ae86";
+  } catch (e) {
+  }
+  setCar(cars[savedCar] ? savedCar : "ae86");
   const qs = new URLSearchParams(location.search);
   const seedParam = qs.get("seed");
   const initialSeed = seedParam !== null && seedParam !== "" ? parseInt(seedParam, 10) >>> 0 : Math.random() * 4294967295 >>> 0;
@@ -29353,7 +30259,6 @@ async function boot() {
   ui.setTitleMode(true);
   ui.showScreen("startScreen", true);
   ui.showHud(false);
-  document.getElementById("garageCarStatus").innerHTML = `1985 <b>Toyota Sprinter Trueno AE86</b> \xB7 panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round(car.triCount).toLocaleString()}</b> triangles loaded.`;
   document.getElementById("garageAudioStatus").textContent = "No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.";
   ready = true;
   api.ready = true;
@@ -29389,7 +30294,7 @@ function newRun(seed) {
   run.drifts = 0;
   world.setSeed(run.seed, START_S);
   const f = world.road.frameAt(START_S, {});
-  phys.resetOnRoad(f, 0);
+  phys.resetOnRoad(f, 1.55);
   camState.camYaw = phys.yaw;
   camState.snap = true;
   camState.shake = 0;
@@ -29509,6 +30414,42 @@ window.addEventListener("keyup", (e) => {
 window.addEventListener("blur", () => {
   for (const k in keys) keys[k] = false;
 });
+var CAR_BLURB = {
+  ae86: () => {
+    const c = cars ? cars.ae86 : null;
+    return `1985 <b>Toyota Sprinter Trueno AE86</b> \xB7 panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round(c && c.triCount || 0).toLocaleString()}</b> triangles loaded.`;
+  },
+  r34: () => {
+    const c = cars ? cars.r34 : null;
+    return `2001 <b>Nissan Skyline GT-R R34 V\xB7spec II</b> \xB7 Bayside Blue pearl, RB26DETT twin-turbo, Brembo gold calipers, carbon aero. <b>${Math.round(c && c.triCount || 0).toLocaleString()}</b> triangles loaded. <span style="opacity:.72">Model &amp; maps: Diffusion Studio \u201CFuji Drift\u201D (MIT).</span>`;
+  }
+};
+function setCar(id) {
+  if (!cars || !cars[id]) return;
+  activeCar = id;
+  car = cars[id];
+  for (const k in cars) {
+    const on = k === id;
+    cars[k].root.visible = on;
+    if (on) {
+      cars[k].steerVis = 0;
+      cars[k].wheelSpin = 0;
+      cars[k].rearSpin = 0;
+      cars[k].rollS = 0;
+      cars[k].pitchS = 0;
+    }
+  }
+  const ae = document.getElementById("carAe86Btn"), r34 = document.getElementById("carR34Btn");
+  if (ae) ae.classList.toggle("on", id === "ae86");
+  if (r34) r34.classList.toggle("on", id === "r34");
+  const st = document.getElementById("garageCarStatus");
+  if (st) st.innerHTML = CAR_BLURB[id]();
+  camState.snap = true;
+  try {
+    localStorage.setItem("tougeCar", id);
+  } catch (e) {
+  }
+}
 var muted = false;
 function toggleMute() {
   muted = !muted;
@@ -29540,8 +30481,17 @@ function wireUi() {
   on("garageClose", "click", () => toggleGarage(false));
   on("garageShade", "click", () => toggleGarage(false));
   on("garageMuteBtn", "click", () => toggleMute());
+  on("carAe86Btn", "click", () => {
+    setCar("ae86");
+    ui.toast("AE86 PANDA SELECTED", true, 1.1);
+  });
+  on("carR34Btn", "click", () => {
+    setCar("r34");
+    ui.toast("SKYLINE GT-R R34 SELECTED", true, 1.1);
+  });
   on("carResetBtn", "click", () => {
-    ui.toast("AE86 ALREADY INSTALLED", true);
+    setCar("ae86");
+    ui.toast("AE86 PANDA SELECTED", true, 1.1);
   });
   on("carFileBtn", "click", () => document.getElementById("carFileInput")?.click());
   on("carFileInput", "change", (e) => {
@@ -29708,7 +30658,7 @@ function emitEffects(dt) {
   const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
   if (driftSmoke) {
     const strength = clamp2(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
-    const rate = 9 + 22 * strength * (t.hand > 0.1 ? 1.25 : 1);
+    const rate = 14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1);
     run.smokeAcc += rate * dt;
     let guard = 0;
     while (run.smokeAcc >= 1 && guard++ < 6) {
@@ -29719,6 +30669,7 @@ function emitEffects(dt) {
       const out = (t.vLat >= 0 ? 1 : -1) * (0.35 + 0.55 * strength) * (side * 0.35 + 0.65);
       const sx = rx * out - fx * 0.25 * side, sz = rz * out - fz * 0.25 * side;
       smoke.tyreSmoke(wx, y, wz, phys.vx, phys.vz, sx, sz, strength);
+      if (Math.random() < 0.34) smoke.tyreMist(wx, y, wz, phys.vx, phys.vz, sx * 0.6, sz * 0.6, strength);
     }
   } else {
     run.smokeAcc = Math.min(run.smokeAcc, 0.5);
@@ -29751,13 +30702,8 @@ function updateCar(dt, input) {
   car.model.rotation.x = car.pitchS;
   car.model.position.y = Math.sin(run.time * 10.7) * 35e-4 + Math.sin(run.time * 17.3) * 15e-4;
   car.rearSpin = (car.rearSpin || 0) + clamp2(phys.wheelSpin, 0, 2.2) * 22 * dt;
-  updateCarVisual(car, dt, {
-    steer: phys.steer,
-    vLong: phys.vLong,
-    brake: t.brake,
-    hand: t.hand,
-    headlights: true
-  });
+  if (car.kind === "r34") updateR34Visual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
+  else updateCarVisual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
 }
 function updateCamera(dt) {
   const cam = stage.camera, cs = camState;
@@ -29824,6 +30770,10 @@ function updateCamera(dt) {
   const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh;
   cam.position.set(cs.pos.x + ox + rx * ox * 0.4, cs.pos.y + oy, cs.pos.z + oy * 0.7 + rz * ox * 0.4);
   cam.lookAt(cs.look.x + ox * 0.7, cs.look.y + oy * 0.8, cs.look.z);
+  if (cs.freeCam) {
+    cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz);
+    cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz);
+  }
   if (Math.abs(cam.fov - cs.fov) > 8e-3) {
     cam.fov = cs.fov;
     cam.updateProjectionMatrix();
@@ -29869,7 +30819,7 @@ function frame(nowMs) {
   updateCamera(paused ? 1e-4 : dt * 1);
   if (paused) {
   }
-  weather.update(dt, stage.camera);
+  weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   shared.uTime.value = performance.now() * 1e-3;
@@ -29881,7 +30831,7 @@ function frame(nowMs) {
   ui.updateHud({
     rpm: phys.rpm,
     gear: phys.gear,
-    kmh: Math.max(0, t.vLong) * 3.6,
+    kmh: Math.max(0, phys.reverse ? 0 : phys.vLong) * 3.6,
     time: run.time,
     score: run.score + run.chain * mult,
     runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
@@ -29911,13 +30861,13 @@ function frame(nowMs) {
 function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
   if (qLevel === 0) {
-    stage.setPixelRatio(Math.min(dpr, 1.25));
+    stage.setPixelRatio(Math.min(dpr, 1));
     stage.setQuality(2);
   } else if (qLevel === 1) {
-    stage.setPixelRatio(Math.min(dpr, 1));
+    stage.setPixelRatio(Math.min(dpr, 1) * 0.84);
     stage.setQuality(1);
   } else {
-    stage.setPixelRatio(0.75);
+    stage.setPixelRatio(0.72);
     stage.setQuality(0);
   }
   if (window.__touge) window.__touge.quality = qLevel;
@@ -29946,6 +30896,13 @@ var api = {
   get car() {
     return car;
   },
+  get cars() {
+    return cars;
+  },
+  get activeCar() {
+    return activeCar;
+  },
+  setCar,
   get audio() {
     return audio;
   },
@@ -29993,6 +30950,12 @@ var api = {
     camera(m) {
       camState.mode = clamp2(m, 0, 2);
       camState.snap = true;
+    },
+    setCar(id) {
+      setCar(id);
+    },
+    freeCam(o) {
+      camState.freeCam = o || null;
     },
     get run() {
       return run;

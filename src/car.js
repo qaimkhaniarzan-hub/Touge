@@ -77,16 +77,16 @@ function makeBodyMat(kind, src) {
     case 'paint': {
       const m = new THREE.MeshPhysicalMaterial({
         map, normalMap: src.normalMap || null,
-        color: map ? 0xe7e5e0 : 0xdcdad5,
-        metalness: 0.06, roughness: 0.36,
-        clearcoat: 0.9, clearcoatRoughness: 0.06, envMapIntensity: 0.62,
+        color: map ? 0xc3c1bb : 0xbcbab5,
+        metalness: 0.06, roughness: 0.38,
+        clearcoat: 0.85, clearcoatRoughness: 0.07, envMapIntensity: 0.5,
         normalScale: src.normalScale ? src.normalScale.clone() : new THREE.Vector2(1, 1),
       });
       // the panda livery lives in the base colour map; keep it crisp and slightly bright
       return m;
     }
     case 'trim':
-      return new THREE.MeshStandardMaterial({ map, color: 0xd9d7d2, roughness: 0.6, metalness: 0.1, envMapIntensity: 0.6 });
+      return new THREE.MeshStandardMaterial({ map, color: 0xb4b2ad, roughness: 0.62, metalness: 0.1, envMapIntensity: 0.46 });
     case 'carbon':
       return new THREE.MeshStandardMaterial({ map, color: 0x8a8a8a, roughness: 0.36, metalness: 0.25, envMapIntensity: 1.1 });
     case 'glass':

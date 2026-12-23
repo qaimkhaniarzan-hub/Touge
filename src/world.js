@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoadPath } from './road.js';
-import { MODELS, createMetalMaterial, createFoliageMaterial, createBarkMaterial, createFarConiferMaterial, createRockMaterialFromGLTF, createRoadMaterial, createTerrainMaterial } from './materials.js';
-import { buildConiferNear, buildConiferFar, buildShrubCard } from './trees.js';
+import { MODELS, createMetalMaterial, createFoliageMaterial, createBarkMaterial, createFarConiferMaterial, createRockMaterialFromGLTF, createRoadMaterial, createTerrainMaterial, createGravelMaterial } from './materials.js';
+import { buildConiferNear, buildConiferMid, buildConiferFar, buildShrubCard } from './trees.js';
 import { bakeScene, mergeGeos, normalizeToUnit, rng32, hash2, hash3, smoothstep, clamp } from './glb.js';
 
 export const ROAD_HALF = 4.3;       // asphalt half width
 export const BANK_EDGE = 4.5;       // where the cut bank / drop begins
 export const GUARD_LAT = -4.27;     // guardrail centre line
 export const CHUNK = 32;
-export const AHEAD = 9 * CHUNK;     // 288 m of road kept streamed ahead (vanishes into the mist)
+export const AHEAD = 8 * CHUNK;     // 256 m of road kept streamed ahead (vanishes into the mist)
 export const TERRAIN_STEP = 2.0;
 export const START_S = 48;
 
@@ -55,7 +55,7 @@ function rockiness(d, s, slope) {
   if (d > BANK_EDGE) {
     // exposed cut-bank rock near the road shoulder, grassing over higher up
     const t = d - BANK_EDGE;
-    r += (1 - smoothstep(0.35, 2.8, t)) * 0.34;
+    r += (1 - smoothstep(0.5, 3.6, t)) * 0.40;
   }
   return clamp(r, 0, 1);
 }
@@ -163,16 +163,19 @@ export function makeWorldKit(manager, assets) {
   const kit = {
     roadMat: createRoadMaterial(manager),
     terrainMat: createTerrainMaterial(manager),
+    gravelMat: createGravelMaterial(),
     metalMat: createMetalMaterial(manager),
     foliageMat: createFoliageMaterial(manager),
     barkMat: createBarkMaterial(manager),
     farMat: createFarConiferMaterial(manager),
     near: buildConiferNear(7),
+    mid: buildConiferMid(9),
     far: buildConiferFar(11),
     shrub: buildShrubCard(),
   };
   kit.near.foliage.userData.owned = false;
   kit.near.trunk.userData.owned = false;
+  kit.mid.foliage.userData.owned = false;
   kit.far.userData.owned = false;
   kit.shrub.userData.owned = false;
   return kit;
@@ -193,7 +196,7 @@ export class WorldStreamer {
     this._v = new THREE.Vector3();
     this._s = new THREE.Vector3();
     this._e = new THREE.Euler();
-    this.lodNearS = 70;
+    this.lodNearS = 50;
     this.quality = { treeChance: 1, fernChance: 1 };
     this.buildCount = 0; this.buildMs = 0;
 
@@ -254,11 +257,16 @@ export class WorldStreamer {
 
   updateLOD(playerS) {
     for (const [ci, ch] of this.chunks) {
-      const mid = ch.c0 + CHUNK * 0.5;
-      const near = Math.abs(mid - playerS) < this.lodNearS;
+      // three-tier conifer LOD: near (dense boughs + trunk), mid (fewer bough cards), far (cheap fir cones in the mist)
+      const near = ch.c1 > playerS - 22 && ch.c0 < playerS + 52;
+      const mid = ch.c1 > playerS - 60 && ch.c0 < playerS + 136;
       if (ch.treeNearFoliage) {
         ch.treeNearFoliage.visible = near; ch.treeNearTrunk.visible = near;
-        ch.treeFar.visible = !near;
+        ch.treeMid.visible = !near && mid;
+        ch.treeFar.visible = !near && !mid;
+        // only conifers right beside the player need to feed the small shadow frustum
+        const shadowed = ch.c1 > playerS - 26 && ch.c0 < playerS + 38;
+        ch.treeNearFoliage.castShadow = shadowed; ch.treeNearTrunk.castShadow = shadowed;
       }
       for (const m of ch.nearOnly) m.visible = near;
     }
@@ -287,7 +295,7 @@ export class WorldStreamer {
     // ---------------- road ribbon
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP);
-      const lat = [-ROAD_HALF, -ROAD_HALF * 0.5, 0, ROAD_HALF * 0.5, ROAD_HALF];
+      const lat = [-ROAD_HALF, -ROAD_HALF * 0.74, -ROAD_HALF * 0.38, 0, ROAD_HALF * 0.38, ROAD_HALF * 0.74, ROAD_HALF];
       const cols = lat.length;
       const nRow = rows + 1;
       const pos = new Float32Array(nRow * cols * 3), uv = new Float32Array(nRow * cols * 2), aRoad = new Float32Array(nRow * cols * 2);
@@ -321,6 +329,47 @@ export class WorldStreamer {
       group.add(mesh);
     }
 
+    // ---------------- gravel / dirt shoulders (both sides: road edge -> bank toe / valley lip)
+    {
+      const STEP = 1.6, rows = Math.ceil(CHUNK / STEP), nR = rows + 3;
+      const f = {};
+      for (const side of [-1, 1]) {
+        const pos = [], uv = [], idx = [];
+        for (let r = 0; r < nR; r++) {
+          const s = c0 + (r - 1) * STEP;
+          road.frameAt(s, f);
+          // ragged outer edge so the shoulder does not read as a ruler line
+          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.42;
+          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.8;
+          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, BANK_EDGE + 0.22 + j2, BANK_EDGE + 0.6 + j3];
+          const uList = [0.0, 0.17, 0.42, 0.86];
+          for (let j = 0; j < 4; j++) {
+            const d = side * dList[j];
+            let y;
+            if (j === 0) y = 0.012 - Math.abs(d) * 0.006 - 0.002;              // tucked just under the road edge
+            else if (j === 1) y = -0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02;
+            else if (j === 2) y = groundOffset(d, s) + 0.035;
+            else y = groundOffset(d, s) - 0.03;                                 // dips into the hillside
+            pos.push(f.x + f.rx * d, f.y + y, f.z + f.rz * d);
+            uv.push(uList[j] * 1.25, s * 0.95);
+          }
+        }
+        for (let r = 0; r < nR - 1; r++) for (let j = 0; j < 3; j++) {
+          const a = r * 4 + j, b = a + 1, c = a + 4, d = c + 1;
+          // winding: columns progress toward -X on the valley side (like the road), +X on the bank side
+          if (side > 0) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        const mesh = new THREE.Mesh(g, kit.gravelMat);
+        mesh.receiveShadow = true; mesh.name = 'shoulder';
+        group.add(mesh);
+      }
+    }
+
     // ---------------- terrain (banks + valley)
     {
       const rows = Math.ceil(CHUNK / TERRAIN_STEP);
@@ -345,7 +394,7 @@ export class WorldStreamer {
       const rowList = [];
       for (let r = -1; r <= rows + 1; r++) rowList.push(c0 + r * TERRAIN_STEP);
       const nRows = rowList.length;
-      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 2);
+      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 3);
       const idx = [];
       for (let r = 0; r < nRows; r++) {
         const s = rowList[r];
@@ -360,7 +409,7 @@ export class WorldStreamer {
           const slope = Math.abs(groundOffset(c.d + 0.6, s) - groundOffset(c.d - 0.6, s)) / 1.2;
           const rock = rockiness(c.d, s, slope);
           const hollow = c.d < -BANK_EDGE ? smoothstep(6, 36, -c.d - BANK_EDGE) * 0.42 : 0.0;
-          aMix[k * 2] = rock; aMix[k * 2 + 1] = hollow;
+          aMix[k * 3] = rock; aMix[k * 3 + 1] = hollow; aMix[k * 3 + 2] = c.d;
         }
       }
       for (let r = 0; r < nRows - 1; r++) for (let j = 0; j < nCols - 1; j++) {
@@ -370,7 +419,7 @@ export class WorldStreamer {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 2));
+      g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 3));
       g.setIndex(idx);
       g.computeVertexNormals();
       const mesh = new THREE.Mesh(g, kit.terrainMat);
@@ -469,18 +518,18 @@ export class WorldStreamer {
         lists.get(set.mat).push(g);
       };
       // big cut-bank outcrops
-      const nOut = 1 + Math.floor(rng() * 2);
+      const nOut = rng() < 0.72 ? 1 : 2;
       for (let i = 0; i < nOut; i++) {
         const s = c0 + 2 + rng() * (CHUNK - 4);
         const t = 1.4 + rng() * 5.4;
         const setIdx = rng() < 0.6 ? 0 : 1;
         // pick the lighter meshes from each Poly Haven set for real-time budget
         const setV = this.assets.rockSets[setIdx].variants;
-        const v = setV.length > 3 ? [2, 0, 1, 4, 5, 3][Math.floor(rng() * 6)] : Math.floor(rng() * setV.length);
+        const v = setIdx === 0 ? (rng() < 0.62 ? 2 : 1) : (rng() < 0.5 ? 1 : 3);
         place(setIdx, v, s, BANK_EDGE + t, 2.0 + rng() * 2.8, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55);
       }
       // rock face slab occasionally
-      if (rng() < 0.42) {
+      if (rng() < 0.3) {
         const s = c0 + 8 + rng() * (CHUNK - 16);
         const setIdx = 2;
         const set = this.assets.rockSets[setIdx];
@@ -496,14 +545,16 @@ export class WorldStreamer {
         lists.get(set.mat).push(g);
       }
       // scattered boulders: bank and valley shoulder
-      const nB = 4 + Math.floor(rng() * 3);
+      const nB = 3 + Math.floor(rng() * 2);
       for (let i = 0; i < nB; i++) {
         const s = c0 + rng() * CHUNK;
-        const right = rng() < 0.74;
+        const right = rng() < 0.76;
         const t = right ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
         const d = right ? BANK_EDGE + t : -(BANK_EDGE + t);
         const sc = 0.5 + rng() * rng() * 1.9;
-        place(rng() < 0.5 ? 0 : 1, [2, 0, 1, 3, 4, 5][Math.floor(rng() * 6)], s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
+        const setIdx = rng() < 0.55 ? 0 : 1;
+        const v = setIdx === 0 ? 2 : (rng() < 0.5 ? 1 : 3);
+        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
       }
       for (const [mat, glist] of lists) {
         const merged = mergeGeos(glist);
@@ -549,8 +600,8 @@ export class WorldStreamer {
         mesh.visible = false;
         group.add(mesh); nearOnly.push(mesh);
       };
-      buildVeg(this.assets.fern, Math.round((13 + Math.floor(rng() * 7)) * this.quality.fernChance), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1.0, 1.0);
-      buildVeg(this.assets.grass, Math.round((24 + Math.floor(rng() * 9)) * this.quality.fernChance), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1.0);
+      buildVeg(this.assets.fern, Math.round((10 + Math.floor(rng() * 5)) * this.quality.fernChance), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1.0, 1.0);
+      buildVeg(this.assets.grass, Math.round((18 + Math.floor(rng() * 7)) * this.quality.fernChance), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1.0);
       // low twiggy shrubs on the verge (also near-only)
       const sList = [];
       road.frameAt(c0 + 16, f);
@@ -588,7 +639,7 @@ export class WorldStreamer {
       };
       const tc = this.quality.treeChance;
       // ---- right bank: dense spruce forest climbing the cut slope
-      const nRight = Math.round(30 * tc);
+      const nRight = Math.round(25 * tc);
       for (let i = 0; i < nRight; i++) {
         const s = c0 + rng() * CHUNK;
         const t = 3.1 + Math.pow(rng(), 1.5) * 68;
@@ -597,7 +648,7 @@ export class WorldStreamer {
         addTree(s, d, 1, height, 1.0 + rng() * 0.28);
       }
       // ---- left valley: taller firs dropping below the guardrail
-      const nLeft = Math.round(32 * tc);
+      const nLeft = Math.round(27 * tc);
       for (let i = 0; i < nLeft; i++) {
         const s = c0 + rng() * CHUNK;
         const t = 3.0 + Math.pow(rng(), 1.42) * 112;
@@ -623,6 +674,7 @@ export class WorldStreamer {
       };
       const nearFol = makeInst(kit.near.foliage, kit.foliageMat, true);
       const nearTrunk = makeInst(kit.near.trunk, kit.barkMat, true);
+      const midFol = makeInst(kit.mid.foliage, kit.foliageMat, false);
       const far = makeInst(kit.far, kit.farMat, false);
       const m = this._m, q = this._q, e = this._e, v = this._v, sc = this._s;
       for (let i = 0; i < n; i++) {
@@ -631,16 +683,16 @@ export class WorldStreamer {
         v.set(t.x, t.y, t.z);
         sc.set(t.h * t.w, t.h, t.h * t.w);
         m.compose(v, q, sc);
-        nearFol.setMatrixAt(i, m); nearTrunk.setMatrixAt(i, m); far.setMatrixAt(i, m);
+        nearFol.setMatrixAt(i, m); nearTrunk.setMatrixAt(i, m); midFol.setMatrixAt(i, m); far.setMatrixAt(i, m);
       }
-      for (const im of [nearFol, nearTrunk, far]) {
+      for (const im of [nearFol, nearTrunk, midFol, far]) {
         im.instanceMatrix.needsUpdate = true;
         im.computeBoundingSphere?.();
         group.add(im);
       }
-      nearFol.visible = false; nearTrunk.visible = false; // updateLOD turns them on
-      nearFol.name = 'treeNear'; nearTrunk.name = 'treeTrunk'; far.name = 'treeFar';
-      const ch = { ci, c0, c1, group, nearOnly, treeNearFoliage: nearFol, treeNearTrunk: nearTrunk, treeFar: far, trees: n };
+      nearFol.visible = false; nearTrunk.visible = false; midFol.visible = false; far.visible = false; // updateLOD turns them on
+      nearFol.name = 'treeNear'; nearTrunk.name = 'treeTrunk'; midFol.name = 'treeMid'; far.name = 'treeFar';
+      const ch = { ci, c0, c1, group, nearOnly, treeNearFoliage: nearFol, treeNearTrunk: nearTrunk, treeMid: midFol, treeFar: far, trees: n };
       this.chunks.set(ci, ch);
     }
 
