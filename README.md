@@ -1,45 +1,42 @@
 # Touge - Endless Descent
 
-A cinematic drift descent game built with Three.js. Drive the old Fuji coupe on an endless downhill pass through Sekiyado.
+A cinematic drift game built with Three.js. Drive a panda Toyota Sprinter Trueno AE86 down an endless wet mountain pass through Sekiyado, under a low grey overcast and a hillside of dark pines.
+
+## Run
+
+Double-click `run.bat`, or serve the folder with any static HTTP server and open `index.html` (the game needs HTTP for the ES modules and assets).
 
 ## Controls
 
 - **W / ↑** - Throttle
+- **S / ↓** - Brake / reverse
 - **A / ←** - Steer left
 - **D / →** - Steer right
 - **SPACE** - Handbrake
 - **R** - Reset to last checkpoint
 - **M** - Mute/audio toggle
-- **C** - Cycle camera mode
+- **C** - Cycle camera (chase / cockpit)
+- **G** - Garage, **ESC** - close garage
 
 ## Features
 
-- Endless descent on Sekiyado Pass
-- Physics-based drift model
-- Score, drift combo, and speed HUD
-- Procedural sky with dynamic fog
-- Rain effects during night drives
-- Fully red taillight simulation
-- No AI-generated filler commits or meta-commentary
+- Endless descending pass: switchback hairpins on an infinite streaming road (no two chunks alike)
+- Rapier physics drift model with 6-speed drivetrain, auto shift and handbrake slides
+- Panda AE86 with black bumpers and trim, amber fog lamps and red tail lamps
+- Wet asphalt with double-yellow centre line, white guardrail-side line and yellow wall-side line
+- W-beam guardrail on the valley side, stone retaining wall on the hill side
+- Dense instanced pine forest, grass tufts, rock outcrops and misty distance fog
+- Billowing tyre smoke and skid marks on drift and handbrake slides
+- HUD: gear number with RPM bar ladder, speed, rpm, starred run clock and points with progress bar, reset button, active drift readout
+- Drift scoring with combo multiplier, banked on a clean exit and lost on impact
+- Optional custom car import (`.glb`/`.gltf`) and custom soundtrack from the garage
+- No nitro/boost system, no minimap, no auto-playing music (engine synth only)
 
-## Development
+## Notes
 
-This project was rebuilt from the Touge game with the following deliberate changes:
-
-- Track grade made monotonic downhill (no sine swell)
-- Pixel ratio increased from 0.75 to 2 (removes pixelation filter)
-- Taillight texture rewritten as fully red lamp
-- Wall-hit spin clamped to prevent 180° flips
-- Grade shader made symmetric (right turn no longer darker than left)
-- HUD reduced to score panel, drift panel, and speed readout only
-- Nitrous/boost system fully removed
-- Music/soundtrack auto-play disabled
-- Minimap removed (ghost system preserved)
-- Git history cleaned of faked commits
-
-## Controls
-
-Standard keyboard controls for driving and game actions.
+- Built as a single self-contained `index.html` (Three.js + Rapier loaded through the import map).
+- The sky and lighting are overcast by design: the old sunset HDRI grade, rain streaks, night colour grade, scanlines and cinematic bars are gone.
+- Ghost system is kept; ambient traffic is loaded for the pass.
 
 ## License
 
