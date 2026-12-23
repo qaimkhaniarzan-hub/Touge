@@ -1,0 +1,637 @@
+import * as THREE from 'three';
+import { StageRenderer, FOG_COLOR, FOG_DENSITY } from './render.js';
+import { WorldStreamer, loadPropAssets, makeWorldKit, START_S, AHEAD, CHUNK } from './world.js';
+import { loadCar, updateCarVisual } from './car.js';
+import { CarPhysics } from './physics.js';
+import { Weather } from './weather.js';
+import { SmokeSystem } from './smoke.js';
+import { GameAudio } from './audio.js';
+import { UI } from './ui.js';
+import { SKY_URL, shared } from './materials.js';
+import { clamp, lerp } from './glb.js';
+
+const ui = new UI();
+const stageEl = document.getElementById('stage');
+const stage = new StageRenderer(stageEl);
+stage.resize(window.innerWidth, window.innerHeight);
+window.addEventListener('resize', () => stage.resize(window.innerWidth, window.innerHeight));
+
+let ready = false;
+let state = 'title';
+let garageOpen = false;
+let debugPaused = false;
+let world, weather, smoke, car, audio, phys;
+let debugInput = null;
+
+const keys = Object.create(null);
+
+const CAMS = [
+  { back: 5.45, height: 1.98, look: 5.0, lookUp: 0.86, fov: 59, side: 1.15, fovAdd: 9 },
+  { back: 4.85, height: 1.52, look: 4.0, lookUp: 0.78, fov: 62, side: 0.8, fovAdd: 9 },
+  { bumper: true, fov: 64, fovAdd: 8 },
+];
+const camState = { mode: 0, pos: new THREE.Vector3(0, 3, -8), look: new THREE.Vector3(0, 1, 0), camYaw: 0, fov: 57, shake: 0, snap: true };
+
+function angDiff(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
+
+const run = {
+  seed: 1, time: 0, score: 0, chain: 0, chainTimer: 0, chainMax: 1.45, combo: 0, comboTimer: 0,
+  wasDrifting: false, topSpeed: 0, banked: 0, smokeAcc: 0, drifts: 0, seedLabel: '',
+};
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  ui.showScreen('loadingScreen', true);
+  ui.setLoading('LOADING THE PASS');
+  const manager = new THREE.LoadingManager();
+  let loadedResolve = null;
+  let loadedFired = false;
+  const allLoaded = new Promise((res) => { loadedResolve = res; });
+  manager.onLoad = () => { loadedFired = true; if (loadedResolve) loadedResolve(); };
+  manager.onProgress = (url, loaded, total) => {
+    const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
+    if (pct > 0) ui.setLoading(`LOADING THE PASS  ·  ${Math.min(99, pct)}%`);
+  };
+  manager.onError = (url) => console.warn('asset failed:', url);
+
+  const [env, assets, carAsset] = await Promise.all([
+    stage.loadEnvironment(SKY_URL, manager),
+    loadPropAssets(manager),
+    loadCar(manager),
+  ]);
+  ui.setLoading('PLANTING THE PINES');
+  const kit = makeWorldKit(manager, assets);
+  if (!loadedFired) await Promise.race([allLoaded, new Promise((r) => setTimeout(r, 9000))]);
+
+  const scene = stage.scene;
+  world = new WorldStreamer(scene, kit, assets);
+  weather = new Weather(scene);
+  smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
+  car = carAsset;
+  scene.add(car.root);
+  audio = new GameAudio();
+  phys = new CarPhysics();
+
+  const qs = new URLSearchParams(location.search);
+  const seedParam = qs.get('seed');
+  const initialSeed = seedParam !== null && seedParam !== '' ? (parseInt(seedParam, 10) >>> 0) : ((Math.random() * 0xffffffff) >>> 0);
+  // prepare the first run so START DESCENT is instantaneous
+  newRun(initialSeed);
+  updateCamera(0.016);
+  wireUi();
+  rendererWarmup();
+
+  window.Touge = api;
+  window.__touge = api.debug;
+  stage.resize(window.innerWidth, window.innerHeight);
+  ui.setLoading('READY');
+  ui.showScreen('loadingScreen', false);
+  ui.setTitleMode(true);
+  ui.showScreen('startScreen', true);
+  ui.showHud(false);
+  document.getElementById('garageCarStatus').innerHTML =
+    `1985 <b>Toyota Sprinter Trueno AE86</b> · panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round(car.triCount).toLocaleString()}</b> triangles loaded.`;
+  document.getElementById('garageAudioStatus').textContent = 'No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.';
+  ready = true;
+  api.ready = true;
+  window.TOUGE_READY = true;
+  state = 'title';
+  requestAnimationFrame(frame);
+}
+
+function rendererWarmup() {
+  // compile shaders & upload textures while the dark loading screen is still up
+  try {
+    stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
+    stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
+    stage.scene.updateMatrixWorld(true);
+    stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    weather.update(0.016, stage.camera);
+    stage.renderer.compile(stage.scene, stage.camera);
+  } catch (e) { console.warn('warmup', e); }
+}
+
+// ------------------------------------------------------------------ run control
+function newRun(seed) {
+  run.seed = (seed >>> 0) || 1;
+  run.seedLabel = run.seed.toString(16).toUpperCase().padStart(8, '0');
+  run.time = 0; run.score = 0; run.chain = 0; run.chainTimer = 0; run.combo = 0; run.comboTimer = 0;
+  run.wasDrifting = false; run.topSpeed = 0; run.banked = 0; run.smokeAcc = 0; run.drifts = 0;
+  world.setSeed(run.seed, START_S);
+  const f = world.road.frameAt(START_S, {});
+  phys.resetOnRoad(f, 0);
+  camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0; camState.fov = CAMS[camState.mode].fov;
+  if (smoke) smoke.clear();
+  if (ui) {
+    ui._last.score = ''; ui._last.time = ''; ui._last.runFill = -1; ui._last.rpm = ''; ui._last.speed = ''; ui._last.gear = '';
+    ui.updateHud({ rpm: phys.rpm, gear: phys.gear, kmh: 0, time: 0, score: 0, runFill: 0, reverse: false, throttle: 0 });
+  }
+}
+
+function startRun() {
+  if (state === 'playing') return;
+  audio.start();
+  ui.setTitleMode(false);
+  ui.showScreen('startScreen', false);
+  ui.showScreen('resultsScreen', false);
+  ui.showHud(true);
+  state = 'playing';
+  acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
+  ui.showMessage('SEKIYADO PASS', `DESCENT ${run.seedLabel}  ·  WET ASPHALT / LOW CLOUD`, '', 2.3);
+}
+
+function restartRun() {
+  audio.start();
+  newRun((Math.random() * 0xffffffff) >>> 0);
+  ui.showScreen('resultsScreen', false);
+  ui.showHud(true);
+  state = 'playing';
+  acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
+  ui.showMessage('NEW DESCENT', `DESCENT ${run.seedLabel}  ·  RANDOM ROUTE`, '', 2.0);
+}
+
+function resetToCheckpoint() {
+  if (state !== 'playing' || !ready) return;
+  const s = clamp(phys.s, START_S - 16, phys.s + 0.01);
+  const f = world.road.frameAt(s, {});
+  phys.resetOnRoad(f, 0);
+  camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0;
+  if (run.chain > 20) run.banked = run.banked, run.chain = 0;
+  run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
+  acc = 0;
+  ui.toast('RETURNED TO THE ROAD', true, 1.5);
+}
+
+// ------------------------------------------------------------------ input
+function getInput() {
+  if (debugInput) {
+    return {
+      throttle: clamp(debugInput.throttle || 0, 0, 1), brake: clamp(debugInput.brake || 0, 0, 1),
+      hand: clamp(debugInput.hand || 0, 0, 1), steer: clamp(debugInput.steer || 0, -1, 1),
+    };
+  }
+  const up = keys.KeyW || keys.ArrowUp, down = keys.KeyS || keys.ArrowDown;
+  const left = keys.KeyA || keys.ArrowLeft, right = keys.KeyD || keys.ArrowRight;
+  return { throttle: up ? 1 : 0, brake: down ? 1 : 0, hand: keys.Space ? 1 : 0, steer: (right ? 1 : 0) - (left ? 1 : 0) };
+}
+
+function isTypingTarget(t) {
+  if (!t) return false;
+  const tag = t.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (isTypingTarget(e.target)) return;
+  keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (state !== 'title' || e.code === 'Space') e.preventDefault();
+  }
+  if (e.repeat) return;
+  if (e.code === 'Enter' && state === 'title') { startRun(); return; }
+  if (e.code === 'KeyR') { if (garageOpen) return; resetToCheckpoint(); return; }
+  if (e.code === 'KeyC') {
+    if (state !== 'playing') return;
+    camState.mode = (camState.mode + 1) % CAMS.length;
+    camState.snap = true;
+    ui.toast(['CHASE CAM', 'LOW CHASE CAM', 'BUMPER CAM'][camState.mode], false, 1.1);
+    return;
+  }
+  if (e.code === 'KeyM') { toggleMute(); return; }
+  if (e.code === 'KeyG') { toggleGarage(); return; }
+  if (e.code === 'Escape') { if (garageOpen) toggleGarage(false); return; }
+});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// ------------------------------------------------------------------ garage / audio wiring
+let muted = false;
+function toggleMute() {
+  muted = !muted;
+  audio.setMuted(muted);
+  const b = document.getElementById('garageMuteBtn');
+  if (b) b.textContent = muted ? 'UNMUTE AUDIO' : 'MUTE AUDIO';
+  ui.toast(muted ? 'AUDIO MUTED' : 'AUDIO ON', false, 1.1);
+}
+function toggleGarage(force) {
+  if (!ready) return;
+  const on = force === undefined ? !garageOpen : !!force;
+  garageOpen = on;
+  ui.openGarage(on);
+  if (on) audio.setMuted(true); else audio.setMuted(muted);
+}
+
+function wireUi() {
+  const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+  on('startBtn', 'click', () => startRun());
+  on('restartBtn', 'click', () => restartRun());
+  on('resetBtn', 'click', () => resetToCheckpoint());
+  on('garageResetBtn', 'click', () => { toggleGarage(false); resetToCheckpoint(); });
+  on('garageClose', 'click', () => toggleGarage(false));
+  on('garageShade', 'click', () => toggleGarage(false));
+  on('garageMuteBtn', 'click', () => toggleMute());
+  on('carResetBtn', 'click', () => { ui.toast('AE86 ALREADY INSTALLED', true); });
+  on('carFileBtn', 'click', () => document.getElementById('carFileInput')?.click());
+  on('carFileInput', 'change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) ui.toast('CUSTOM RIG IMPORT IS DISABLED IN THIS BUILD', false, 2.2);
+    e.target.value = '';
+  });
+
+  // ---- audio
+  on('audioFileBtn', 'click', () => document.getElementById('audioFileInput')?.click());
+  on('audioFileInput', 'change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    audio.start(); audio.loadMusicFile(f);
+    document.getElementById('garageAudioStatus').textContent = `Now playing: ${f.name} (looped, through the master bus).`;
+    ui.toast('SOUNDTRACK LOADED', true);
+    e.target.value = '';
+  });
+  on('audioUrlBtn', 'click', () => {
+    const inp = document.getElementById('audioUrlInput');
+    const url = inp && inp.value.trim();
+    if (!url) { ui.toast('PASTE AN AUDIO URL FIRST'); return; }
+    audio.start();
+    audio.onMusicError = (m) => ui.toast(m.toUpperCase());
+    audio.loadMusicUrl(url);
+    document.getElementById('garageAudioStatus').textContent = `Streaming: ${url}`;
+    ui.toast('STREAMING SOUNDTRACK', true);
+  });
+  on('audioSynthBtn', 'click', () => {
+    audio.start();
+    audio.stopMusic();
+    ui.toast('SYNTH ENGINE ONLY', true);
+    document.getElementById('garageAudioStatus').textContent = 'Synth only. The 4A-GE, tyres, wind and rain are synthesised live.';
+  });
+  on('musicPlayBtn', 'click', () => { audio.start(); audio.playMusic(); });
+  on('musicPauseBtn', 'click', () => audio.pauseMusic());
+  on('volumeSlider', 'input', (e) => {
+    const v = parseFloat(e.target.value) || 0;
+    audio.setVolume(v);
+    document.getElementById('volumeValue').textContent = Math.round(v * 100) + '%';
+  });
+  on('synthToggle', 'change', (e) => audio.setSynth(e.target.checked));
+  on('resultsGarageBtn', 'click', () => { ui.showScreen('resultsScreen', false); toggleGarage(true); });
+
+  // drag & drop audio files
+  const drop = document.getElementById('dropOverlay');
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; if (drop) drop.classList.add('active'); });
+  window.addEventListener('dragover', (e) => { e.preventDefault(); });
+  window.addEventListener('dragleave', (e) => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0 && drop) drop.classList.remove('active'); });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault(); dragDepth = 0; if (drop) drop.classList.remove('active');
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    if (/^audio\//.test(file.type) || /\.(mp3|ogg|wav|m4a|flac)$/i.test(file.name)) {
+      audio.start(); audio.loadMusicFile(file);
+      document.getElementById('garageAudioStatus').textContent = `Now playing: ${file.name} (looped, through the master bus).`;
+      ui.toast('SOUNDTRACK LOADED', true);
+    } else {
+      ui.toast('DROP AN AUDIO FILE (.MP3 / .OGG / .WAV)', false, 2.2);
+    }
+  });
+  // keep keyboard focus on the game after button clicks
+  document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { if (b.id !== 'carFileBtn' && b.id !== 'audioFileBtn') b.blur(); }));
+}
+
+// ------------------------------------------------------------------ per-frame logic
+let lastTime = performance.now() / 1000;
+let acc = 0;
+let fpsEMA = 16.7;
+let qualityTimer = 0;
+let qLevel = 0;       // 0 = full, 1 = reduced, 2 = low
+let autoQuality = true;
+let activeSeconds = 0;
+let frameCounter = 0;
+
+function handleImpactEvents() {
+  for (const ev of phys.events) {
+    if (ev.type !== 'impact') continue;
+    const s = ev.strength;
+    camState.shake = Math.min(1.4, Math.max(camState.shake, 0.18 + s * 0.075));
+    ui.flash(clamp(s / 8, 0.12, 1));
+    const yaw = phys.yaw;
+    const rx = -Math.cos(yaw), rz = Math.sin(yaw);
+    const nx = ev.side < 0 ? rx : -rx, nz = ev.side < 0 ? rz : -rz;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    smoke.sparkBurst(ev.x, phys.roadY + 0.55, ev.z, nx * 0.7 + fx * 0.3, nz * 0.7 + fz * 0.3, s);
+    smoke.burst(ev.x, phys.roadY + 0.3, ev.z, nx, nz, s);
+    if (s > 3.2) {
+      if (run.chain > 25) ui.showMessage('CHAIN BROKEN', 'IMPACT ON THE BARRIER', 'crash', 1.5);
+      run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
+    } else if (s > 1.5 && run.chain > 30) {
+      run.chain *= 0.6;
+    }
+  }
+}
+
+function bankChain() {
+  if (run.chain < 1) { run.chain = 0; run.chainTimer = 0; run.wasDrifting = false; return; }
+  const mult = 1 + Math.min(5, run.combo) * 0.12;
+  const pts = Math.round(run.chain * mult);
+  run.score += pts; run.banked += pts; run.drifts++;
+  ui.showMessage('DRIFT BANKED', `+${pts} PTS${run.combo > 0 ? `  ·  x${mult.toFixed(2)} CHAIN` : ''}`, 'gold', 1.55);
+  run.chain = 0; run.chainTimer = 0; run.comboTimer = 3.4; run.wasDrifting = false;
+}
+
+function scoreUpdate(dt) {
+  const t = phys.telemetry;
+  const drifting = !!t.drifting && t.vLong > 3 && !t.reverse;
+  if (drifting && !run.wasDrifting) {
+    run.combo = run.comboTimer > 0 ? run.combo + 1 : 0;
+  }
+  run.wasDrifting = drifting;
+  if (drifting) {
+    const angle = Math.min(1.05, Math.abs(t.beta));
+    const spd = clamp(t.speed, 0, 46);
+    run.chain += spd * angle * 36 * dt;
+    run.chainTimer = run.chainMax;
+    run.comboTimer = 0;
+  } else if (run.chain > 0.5) {
+    run.chainTimer -= dt;
+    if (run.chainTimer <= 0) bankChain();
+  } else {
+    run.chain = 0; run.chainTimer = 0;
+  }
+  if (run.comboTimer > 0) run.comboTimer -= dt;
+  run.topSpeed = Math.max(run.topSpeed, t.speed * 3.6);
+}
+
+function emitEffects(dt) {
+  const t = phys.telemetry, yaw = phys.yaw;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
+  const y = phys.roadY + 0.03;
+  const slipAmt = Math.abs(t.beta);
+  const burnout = t.throttle > 0.6 && t.wheelSpin > 0.22 && t.vLong > 0.4;
+  const lockSlide = t.hand > 0.1 && t.speed > 3.2;
+  const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
+  if (driftSmoke) {
+    const strength = clamp(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
+    const rate = 9 + 22 * strength * (t.hand > 0.1 ? 1.25 : 1);
+    run.smokeAcc += rate * dt;
+    let guard = 0;
+    while (run.smokeAcc >= 1 && guard++ < 6) {
+      run.smokeAcc -= 1;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const wx = phys.x + fx * -1.16 + rx * (side * 0.70);
+      const wz = phys.z + fz * -1.16 + rz * (side * 0.70);
+      const out = (t.vLat >= 0 ? 1 : -1) * (0.35 + 0.55 * strength) * (side * 0.35 + 0.65);
+      const sx = rx * out - fx * 0.25 * (side), sz = rz * out - fz * 0.25 * (side);
+      smoke.tyreSmoke(wx, y, wz, phys.vx, phys.vz, sx, sz, strength);
+    }
+  } else {
+    run.smokeAcc = Math.min(run.smokeAcc, 0.5);
+  }
+  // fine rain spray thrown off the tyres at speed (rooster tails on the wet road)
+  if (t.speed > 7.5 && t.vLong > 4) {
+    const sprayRate = clamp((t.speed - 6) * 0.11, 0, 1.05) * 34;
+    run.sprayAcc = (run.sprayAcc || 0) + sprayRate * dt;
+    while (run.sprayAcc >= 1) {
+      run.sprayAcc -= 1;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const front = Math.random() < 0.3;
+      const lz = front ? 1.27 : -1.16;
+      const wx = phys.x + fx * lz + rx * (side * 0.70);
+      const wz = phys.z + fz * lz + rz * (side * 0.70);
+      smoke.spray(wx, y, wz, phys.vx, phys.vz, clamp(t.speed / 26, 0.3, 1.15) * (front ? 0.72 : 1));
+    }
+  }
+}
+
+function updateCar(dt, input) {
+  const t = phys.telemetry;
+  const y = phys.roadY + 0.028;
+  car.root.position.set(phys.x, y, phys.z);
+  car.root.rotation.y = phys.yaw;
+  // body attitude: squat under power, dive on the brakes, lean out of the bend
+  const latA = clamp(phys.ay, -11, 11);
+  const pitchT = clamp(-phys.ax * 0.0055, -0.032, 0.03);
+  const rollT = clamp(-latA * 0.0062, -0.05, 0.05);
+  car.rollS = lerp(car.rollS ?? 0, rollT, 1 - Math.exp(-dt * 6.5));
+  car.pitchS = lerp(car.pitchS ?? 0, pitchT, 1 - Math.exp(-dt * 7));
+  car.model.rotation.z = car.rollS;
+  car.model.rotation.x = car.pitchS;
+  car.model.position.y = Math.sin(run.time * 10.7) * 0.0035 + Math.sin(run.time * 17.3) * 0.0015;
+  // rear wheel overspin while the tail is lit
+  car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
+  updateCarVisual(car, dt, {
+    steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true,
+  });
+}
+
+function updateCamera(dt) {
+  const cam = stage.camera, cs = camState;
+  const mode = CAMS[cs.mode];
+  const yaw = phys.yaw;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
+  const speed = phys.speed;
+  const sn = clamp(speed / 40, 0, 1);
+  const baseY = phys.roadY;
+  if (mode.bumper) {
+    const px = phys.x + fx * 1.75 + rx * 0.0, pz = phys.z + fz * 1.75;
+    const py = baseY + 0.86;
+    const lx = phys.x + fx * 16, lz = phys.z + fz * 16, ly = baseY + 0.5;
+    if (cs.snap) { cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz); cs.camYaw = yaw; cs.snap = false; cs.fov = mode.fov; }
+    else {
+      const kp = 1 - Math.exp(-dt * 24), kl = 1 - Math.exp(-dt * 22);
+      cs.pos.x += (px - cs.pos.x) * kp; cs.pos.y += (py - cs.pos.y) * kp; cs.pos.z += (pz - cs.pos.z) * kp;
+      cs.look.x += (lx - cs.look.x) * kl; cs.look.y += (ly - cs.look.y) * kl; cs.look.z += (lz - cs.look.z) * kl;
+    }
+  } else {
+    // lagged chase heading: the camera swings behind the car's heading, so a drift
+    // shows the flank of the AE86 sliding across the frame
+    if (cs.snap) cs.camYaw = yaw;
+    const d = angDiff(yaw, cs.camYaw);
+    cs.camYaw += d * (1 - Math.exp(-dt * (cs.mode === 0 ? 3.1 : 4.4)));
+    const cfx = Math.sin(cs.camYaw), cfz = Math.cos(cs.camYaw);
+    const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
+    const sideLag = clamp(phys.beta * 1.15, -0.55, 0.55);
+    const distBack = mode.back + sn * 0.75;
+    const px = phys.x - cfx * distBack + crx * sideLag * mode.side;
+    const pz = phys.z - cfz * distBack + crz * sideLag * mode.side;
+    const py = baseY + mode.height + sn * 0.1 + (run.time * 0) // keep camera steady on slope
+      + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
+    const lx = phys.x + fx * mode.look + rx * sideLag * 0.7;
+    const lz = phys.z + fz * mode.look + rz * sideLag * 0.7;
+    const ly = baseY + mode.lookUp;
+    if (cs.snap) { cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz); cs.snap = false; cs.fov = mode.fov; }
+    else {
+      const kp = 1 - Math.exp(-dt * (cs.mode === 0 ? 7.0 : 9.5));
+      const kl = 1 - Math.exp(-dt * 9.5);
+      cs.pos.x += (px - cs.pos.x) * kp; cs.pos.y += (py - cs.pos.y) * kp; cs.pos.z += (pz - cs.pos.z) * kp;
+      cs.look.x += (lx - cs.look.x) * kl; cs.look.y += (ly - cs.look.y) * kl; cs.look.z += (lz - cs.look.z) * kl;
+    }
+    cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd, 1 - Math.exp(-dt * 2.8));
+  }
+  // collision shake
+  cs.shake = Math.max(0, cs.shake - dt * 2.4);
+  const sh = cs.shake * cs.shake;
+  const tt = performance.now() * 0.001;
+  const ox = (Math.sin(tt * 61.3) + Math.sin(tt * 37.1)) * 0.045 * sh;
+  const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh;
+  cam.position.set(cs.pos.x + ox + rx * ox * 0.4, cs.pos.y + oy, cs.pos.z + oy * 0.7 + rz * ox * 0.4);
+  cam.lookAt(cs.look.x + ox * 0.7, cs.look.y + oy * 0.8, cs.look.z);
+  if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
+  // post-process drives
+  const gu = stage.grade.uniforms;
+  gu.uSpeed.value = clamp((speed - 12) / 42, 0, 1) * 0.8;
+  gu.uTime.value = tt;
+}
+
+function frame(nowMs) {
+  requestAnimationFrame(frame);
+  if (!ready) return;
+  const now = nowMs / 1000;
+  let rawDt = now - lastTime; lastTime = now;
+  if (!(rawDt > 0)) rawDt = 0.016;
+  if (rawDt > 0.1) rawDt = 0.1;
+  if (state === 'title') return;
+
+  const dt = Math.min(rawDt, 0.05);
+  const paused = garageOpen || debugPaused;
+  const input = paused ? { throttle: 0, brake: 0, hand: 0, steer: 0 } : getInput();
+
+  if (!paused) {
+    acc += dt;
+    const FIXED = 1 / 60;
+    let steps = 0;
+    while (acc >= FIXED && steps < 4) {
+      phys.step(FIXED, input, world.road, phys.s);
+      handleImpactEvents();
+      acc -= FIXED; steps++;
+    }
+    if (acc > FIXED * 4) acc = 0;
+    run.time += dt;
+    scoreUpdate(dt);
+    emitEffects(dt);
+  }
+
+  // world streaming, visuals
+  world.update(phys.s);
+  updateCar(dt, input);
+  smoke.update(paused ? dt * 0.4 : dt);
+  const cameraUpdateDt = Math.max(dt, 0.0001);
+  if (!camState._init) { camState._init = true; }
+  updateCamera(paused ? 0.0001 : dt * 1.0);
+  if (paused) {
+    // keep camera fixed while in the garage (no dt drift)
+  }
+  weather.update(dt, stage.camera);
+  world.updateBackdrop(stage.camera);
+  stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+  shared.uTime.value = performance.now() * 0.001;
+  shared.uRain.value = 1;
+  const blur = stage.grade.uniforms.uFlash;
+  blur.value = Math.max(0, blur.value - dt * 2.6);
+
+  const t = phys.telemetry;
+  const mult = 1 + Math.min(5, run.combo) * 0.12;
+  ui.updateHud({
+    rpm: phys.rpm, gear: phys.gear, kmh: Math.max(0, t.vLong) * 3.6, time: run.time,
+    score: run.score + run.chain * mult, runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
+    reverse: phys.reverse, throttle: input.throttle,
+  });
+  audio.update({
+    rpm: phys.rpm, throttle: input.throttle, speed: phys.speed,
+    slip: Math.abs(t.beta) * 2.4 + Math.max(0, t.wheelSpin) * 0.5 + (t.hand > 0.1 && phys.speed > 2 ? 0.45 : 0),
+    reverse: phys.reverse,
+  }, dt);
+
+  stage.render(dt);
+
+  // ---------------- adaptive quality (only ever steps down, and only after warm-up)
+  fpsEMA = lerp(fpsEMA, rawDt * 1000, 0.04);
+  activeSeconds += rawDt;
+  qualityTimer += rawDt;
+  if (autoQuality && qualityTimer > 2.6 && activeSeconds > 2.6) {
+    qualityTimer = 0;
+    if (fpsEMA > 18.6 && qLevel < 2) {
+      qLevel++;
+      applyQualityLevel();
+    }
+  }
+  frameCounter++;
+}
+
+function applyQualityLevel() {
+  const dpr = window.devicePixelRatio || 1;
+  if (qLevel === 0) { stage.setPixelRatio(Math.min(dpr, 1.25)); stage.setQuality(2); }
+  else if (qLevel === 1) { stage.setPixelRatio(Math.min(dpr, 1.0)); stage.setQuality(1); }
+  else { stage.setPixelRatio(0.75); stage.setQuality(0); }
+  if (window.__touge) window.__touge.quality = qLevel;
+}
+
+// ------------------------------------------------------------------ public API / debug
+const api = {
+  ready: false,
+  version: '2.0',
+  get state() { return state; },
+  get seed() { return run.seed; },
+  get physics() { return phys; },
+  get world() { return world; },
+  get camera() { return stage.camera; },
+  get renderer() { return stage.renderer; },
+  get car() { return car; },
+  get audio() { return audio; },
+  get scene() { return stage.scene; },
+  get ui() { return ui; },
+  start: startRun,
+  restart: restartRun,
+  reset: resetToCheckpoint,
+  newRun: (seed) => newRun(seed),
+  teleport(s, d = 0, headingOffset = 0, speed = 0) {
+    if (!ready) return;
+    const f = world.road.frameAt(s, {});
+    phys.resetOnRoad(f, d);
+    phys.yaw = f.h + headingOffset;
+    phys.vx = Math.sin(phys.yaw) * speed; phys.vz = Math.cos(phys.yaw) * speed;
+    phys.s = s; phys.d = d;
+    camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0;
+    // make sure the surrounding world is streamed
+    world.update(s);
+    acc = 0;
+  },
+  setQuality(q) { autoQuality = false; qLevel = clamp(q, 0, 2); applyQualityLevel(); },
+  debug: {
+    keys,
+    drive(inp) { debugInput = inp; },
+    release() { debugInput = null; },
+    pause(v) { debugPaused = !!v; },
+    camera(m) { camState.mode = clamp(m, 0, 2); camState.snap = true; },
+    get run() { return run; },
+    get stage() { return stage; },
+    get camState() { return camState; },
+    get audioObj() { return audio; },
+    get smoke() { return smoke; },
+    get weatherObj() { return weather; },
+    get input() { return debugInput; },
+    setAutoQuality(v) { autoQuality = !!v; },
+    stats() {
+      return {
+        fps: +(1000 / Math.max(0.01, fpsEMA)).toFixed(1), ms: +fpsEMA.toFixed(1),
+        calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles,
+        chunks: world.chunks.size, queue: world.queue.length, qLevel, pixelRatio: stage.pixelRatio,
+        buildMs: Math.round(world.buildMs), builds: world.buildCount, state, paused: garageOpen,
+      };
+    },
+    snapshot() {
+      const t = phys.telemetry;
+      return {
+        s: phys.s, d: phys.d, x: phys.x, y: phys.roadY, z: phys.z, yaw: phys.yaw, speed: phys.speed,
+        vLong: phys.vLong, vLat: phys.vLat, beta: t.beta, rpm: phys.rpm, gear: phys.gear,
+        drifting: t.drifting, sliding: t.sliding, wheelSpin: t.wheelSpin, steer: phys.steer,
+        score: run.score, chain: run.chain, time: run.time, chainTimer: run.chainTimer, seed: run.seed,
+      };
+    },
+  },
+};
+window.Touge = api;
+window.__touge = api.debug;
+
+boot().catch((e) => {
+  console.error('BOOT FAILED', e);
+  const s = document.getElementById('loadStatus');
+  if (s) s.textContent = 'BOOT FAILED: ' + (e && e.message ? e.message : e);
+});

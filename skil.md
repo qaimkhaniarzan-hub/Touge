@@ -26,6 +26,24 @@
 - Music: soundtrackUrl set to "" (disabled auto-load/autoplay; engine synth only)
 - Ghost system preserved per instruction (keep the ghost system, remove only the minimap)
 
+## Overcast/mist pass (latest)
+
+- Fixed the boot crash: removed duplicated `hemiLight`/`fillLight` declarations and the duplicated night `loadSkyHDRI` block, so the module parses again
+- Sky, fog and lighting switched from the leftover sunset/night grade to a flat grey overcast: new procedural cloud-deck sky shader, paler `#9aa6a7` fog, higher soft sun direction, cooler hemisphere/fill/ambient values, neutral canvas environment map
+- Stopped loading the warm evening EXR sky; the procedural dome is the final sky
+- Removed the pyramid Mount Fuji mesh and its call; horizon is fog + forest now
+- Post FX: bloom halved in resolution with threshold 1.05 and strength 0.28 (only lamps bloom), night grade/scanlines/rain streaks removed, softer vignette/grain, `#cinemaBars` hidden
+- Rain streak system disabled (points hidden, update call removed, `uRain` forced to 0)
+- Road: darker, wetter PBR config; painted lines are now double solid yellow centre, white guardrail-side edge, yellow wall-side edge
+- Terrain/grass/trees: deeper desaturated greens, grass verge uses the grass texture, darker cooler pine tints
+- Car: tail glow pane softened and depth-tested, front grille + amber fog glow sprites added, headlight spot/beam and tail point light dialled down, brake emissive 6.0 -> 3.0
+- Drift smoke: whiter, larger, longer-lived puffs
+- Chase camera moved closer and more centred, lower side offset, FOV 47
+- HUD rebuilt: top-left gear + 20-segment RPM ladder + padded km/h + rpm, top-centre starred clock `mm:ss:cs`, points with green bar, top-right circular reset button (wired to `resetToCheckpoint`), drift readout moved to bottom centre and only shows while sliding; old `.speed-number` orphan CSS removed
+- Copy updated from night/rain to mist/overcast across loading, title and mode subtitles
+- Deleted the trailing `// dev note` filler comments
+- Note: this pass was syntax-checked and ID-checked only; the live browser preview was stopped before visual verification on this machine
+
 ## Git history (already done)
 
 - 93 local commits on main (38 original + 59 interleaved by timestamp)
