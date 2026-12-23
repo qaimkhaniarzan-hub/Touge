@@ -8,6 +8,7 @@ import { Weather } from './weather.js';
 import { SmokeSystem } from './smoke.js';
 import { GameAudio } from './audio.js';
 import { UI } from './ui.js';
+import { MODES, MODE_ORDER } from './modes.js';
 import { SKY_URL, shared } from './materials.js';
 import { clamp, lerp } from './glb.js';
 
@@ -23,6 +24,8 @@ let garageOpen = false;
 let debugPaused = false;
 let world, weather, smoke, car, cars, activeCar, audio, phys;
 let debugInput = null;
+let activeMode = 'pine';
+const camLoc = {};
 
 const keys = Object.create(null);
 
@@ -31,7 +34,11 @@ const CAMS = [
   { back: 4.85, height: 1.52, look: 4.0, lookUp: 0.78, fov: 62, side: 0.8, fovAdd: 9 },
   { bumper: true, fov: 64, fovAdd: 8 },
 ];
-const camState = { mode: 0, pos: new THREE.Vector3(0, 3, -8), look: new THREE.Vector3(0, 1, 0), camYaw: 0, fov: 57, shake: 0, snap: true };
+const camState = {
+  mode: 0, pos: new THREE.Vector3(0, 3, -8), look: new THREE.Vector3(0, 1, 0),
+  camYaw: 0, fov: 57, shake: 0, snap: true, fovKick: 0, pitchKick: 0, rollCam: 0, buzz: 0,
+};
+const camSpring = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0 };
 
 function angDiff(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
 
@@ -80,8 +87,16 @@ async function boot() {
   const qs = new URLSearchParams(location.search);
   const seedParam = qs.get('seed');
   const initialSeed = seedParam !== null && seedParam !== '' ? (parseInt(seedParam, 10) >>> 0) : ((Math.random() * 0xffffffff) >>> 0);
+  // scenery mode: ?mode=first, then the last choice saved in this browser, else the rainy pines
+  let savedMode = 'pine';
+  try { savedMode = localStorage.getItem('tougeMode') || 'pine'; } catch (e) {}
+  const modeParam = (qs.get('mode') || '').toLowerCase();
+  const initialMode = MODES[modeParam] ? modeParam : (MODES[savedMode] ? savedMode : 'pine');
+  buildModeButtons();
+  world.setMode(initialMode);             // picks the tree species & backdrop before the first chunks build
   // prepare the first run so START DESCENT is instantaneous
   newRun(initialSeed);
+  applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
   rendererWarmup();
@@ -114,6 +129,61 @@ function rendererWarmup() {
   } catch (e) { console.warn('warmup', e); }
 }
 
+// ------------------------------------------------------------------ scenery modes
+function buildModeButtons() {
+  const box = document.getElementById('modeSelect');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const id of MODE_ORDER) {
+    const m = MODES[id];
+    const b = document.createElement('button');
+    b.className = 'mode-btn' + (id === activeMode ? ' is-active' : '');
+    b.dataset.mode = id;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', id === activeMode ? 'true' : 'false');
+    b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.desc}</span>`;
+    b.addEventListener('click', () => { applyMode(id); b.blur(); });
+    box.appendChild(b);
+  }
+}
+
+function syncModeUi() {
+  const m = MODES[activeMode];
+  const box = document.getElementById('modeSelect');
+  if (box) for (const b of box.querySelectorAll('.mode-btn')) {
+    const on = b.dataset.mode === activeMode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+  const kick = document.querySelector('#startScreen .kicker');
+  if (kick) kick.innerHTML = `<i></i> ${m.kicker}`;
+  const sub = document.getElementById('startSub');
+  if (sub) sub.textContent = m.sub;
+  const foot = document.querySelector('#startScreen .start-footer .meta');
+  if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
+}
+
+function applyMode(id, opts = {}) {
+  if (!MODES[id]) return;
+  const changed = activeMode !== id;
+  activeMode = id;
+  const m = MODES[id];
+  if (stage) stage.setMode(m);
+  if (world) world.setMode(id, phys ? phys.s : undefined, { rebuild: opts.rebuild !== false });
+  if (weather) weather.setMode(m);
+  if (smoke) smoke.setFog(m.fog, m.fogDensity);
+  if (shared) {
+    shared.uRain.value = m.rain;
+    shared.uWet.value = m.wet;
+    shared.uPetal.value = m.petalFloor ?? 0;
+    shared.uGrassTint.value.setRGB(m.terrainTint[0], m.terrainTint[1], m.terrainTint[2]);
+    shared.uBright.value = m.bright ?? 0;
+  }
+  syncModeUi();
+  try { localStorage.setItem('tougeMode', id); } catch (e) {}
+  if (changed && !opts.silent && ui) ui.toast(`${m.name} · ${m.short}`, true, 1.6);
+}
+
 // ------------------------------------------------------------------ run control
 function newRun(seed) {
   run.seed = (seed >>> 0) || 1;
@@ -124,6 +194,7 @@ function newRun(seed) {
   const f = world.road.frameAt(START_S, {});
   phys.resetOnRoad(f, 1.55);
   camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0; camState.fov = CAMS[camState.mode].fov;
+  camState.fovKick = 0; camState.rollCam = 0; camState._wasShifting = false;
   if (smoke) smoke.clear();
   if (ui) {
     ui._last.score = ''; ui._last.time = ''; ui._last.runFill = -1; ui._last.rpm = ''; ui._last.speed = ''; ui._last.gear = '';
@@ -140,7 +211,8 @@ function startRun() {
   ui.showHud(true);
   state = 'playing';
   acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
-  ui.showMessage('SEKIYADO PASS', `DESCENT ${run.seedLabel}  ·  WET ASPHALT / LOW CLOUD`, '', 2.3);
+  const mm = MODES[activeMode].message;
+  ui.showMessage(mm[0], `DESCENT ${run.seedLabel}  ·  ${mm[1]}`, '', 2.3);
 }
 
 function restartRun() {
@@ -150,7 +222,7 @@ function restartRun() {
   ui.showHud(true);
   state = 'playing';
   acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
-  ui.showMessage('NEW DESCENT', `DESCENT ${run.seedLabel}  ·  RANDOM ROUTE`, '', 2.0);
+  ui.showMessage('NEW DESCENT', `DESCENT ${run.seedLabel}  ·  ${MODES[activeMode].short}`, '', 2.0);
 }
 
 function resetToCheckpoint() {
@@ -222,6 +294,7 @@ function setCar(id) {
   if (!cars || !cars[id]) return;
   activeCar = id;
   car = cars[id];
+  if (phys) phys.setProfile(id);
   for (const k in cars) {
     const on = k === id;
     cars[k].root.visible = on;
@@ -442,73 +515,119 @@ function updateCar(dt, input) {
   const y = phys.roadY + 0.028;
   car.root.position.set(phys.x, y, phys.z);
   car.root.rotation.y = phys.yaw;
-  // body attitude: squat under power, dive on the brakes, lean out of the bend
-  const latA = clamp(phys.ay, -11, 11);
-  const pitchT = clamp(-phys.ax * 0.0055, -0.032, 0.03);
-  const rollT = clamp(-latA * 0.0062, -0.05, 0.05);
-  car.rollS = lerp(car.rollS ?? 0, rollT, 1 - Math.exp(-dt * 6.5));
-  car.pitchS = lerp(car.pitchS ?? 0, pitchT, 1 - Math.exp(-dt * 7));
+  // body attitude straight from the spring-damper ride model: squat on power, dive on the brakes,
+  // roll out of the bend and chatter over the tarmac's micro-relief (four contact patches)
+  const heave = clamp(phys.heave || 0, -0.05, 0.05);
+  car.rollS = phys.roll || 0;
+  car.pitchS = phys.pitch || 0;
   car.model.rotation.z = car.rollS;
   car.model.rotation.x = car.pitchS;
-  car.model.position.y = Math.sin(run.time * 10.7) * 0.0035 + Math.sin(run.time * 17.3) * 0.0015;
+  car.model.position.y = heave + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
   // rear wheel overspin while the tail is lit
   car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
-  if (car.kind === 'r34') updateR34Visual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
-  else updateCarVisual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
+  // front wheels follow the physical road-wheel angle (already rate-limited in the tyre model)
+  const vis = { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true };
+  if (car.kind === 'r34') updateR34Visual(car, dt, vis);
+  else updateCarVisual(car, dt, vis);
 }
 
 function updateCamera(dt) {
   const cam = stage.camera, cs = camState;
   const mode = CAMS[cs.mode];
+  const t = phys.telemetry || {};
   const yaw = phys.yaw;
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
   const speed = phys.speed;
   const sn = clamp(speed / 40, 0, 1);
   const baseY = phys.roadY;
+  const tt = performance.now() * 0.001;
+  const beta = clamp(t.beta || 0, -1.05, 1.05);
+  const slide = clamp(Math.abs(beta) / 0.45, 0, 1);
+  // travel heading: when the car is sliding the nose points inside the bend, the velocity vector
+  // points where the car is actually going. The camera sits between the two, so the drift angle
+  // reads as the flank of the car sweeping across the frame while the road stays centred.
+  let courseYaw = yaw;
+  if (t.vLong > 2.2 && !phys.reverse) courseYaw = Math.atan2(phys.vx, phys.vz);
+  const slideBlend = clamp(slide * 1.15, 0, 1);
+  const targetYaw = yaw + angDiff(courseYaw, yaw) * (0.16 + 0.42 * slideBlend);
+  if (cs.snap) cs.camYaw = targetYaw;
+  const yawRate = cs.mode === 0 ? 4.6 : 6.2;
+  cs.camYaw += angDiff(targetYaw, cs.camYaw) * (1 - Math.exp(-dt * yawRate));
+
+  // subtle lens kick on up/down shifts
+  if (t.shifting && !cs._wasShifting) { cs.fovKick = -1.7; cs.pitchKick = 0.0022; }
+  cs._wasShifting = !!t.shifting;
+  cs.fovKick *= Math.exp(-dt * 9);
+  cs.pitchKick *= Math.exp(-dt * 7);
+
+  const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
   if (mode.bumper) {
-    const px = phys.x + fx * 1.75 + rx * 0.0, pz = phys.z + fz * 1.75;
-    const py = baseY + 0.86;
-    const lx = phys.x + fx * 16, lz = phys.z + fz * 16, ly = baseY + 0.5;
-    if (cs.snap) { cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz); cs.camYaw = yaw; cs.snap = false; cs.fov = mode.fov; }
+    // bonnet cam: rigidly mounted just ahead of the windscreen, leaning with the body and the G-load
+    const px = phys.x + fx * 1.62, pz = phys.z + fz * 1.62;
+    const py = baseY + 0.92 + heaveClamped() * 0.8 + (phys.heave || 0) * 0.0;
+    const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.35;
+    const lx = phys.x + Math.sin(lyaw) * 18, lz = phys.z + Math.cos(lyaw) * 18, ly = baseY + 0.62 + (phys.pitch || 0) * 4.0;
+    if (cs.snap) { cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz); cs.snap = false; cs.fov = mode.fov; cs.rollCam = 0; }
     else {
-      const kp = 1 - Math.exp(-dt * 24), kl = 1 - Math.exp(-dt * 22);
+      const kp = 1 - Math.exp(-dt * 30), kl = 1 - Math.exp(-dt * 22);
       cs.pos.x += (px - cs.pos.x) * kp; cs.pos.y += (py - cs.pos.y) * kp; cs.pos.z += (pz - cs.pos.z) * kp;
       cs.look.x += (lx - cs.look.x) * kl; cs.look.y += (ly - cs.look.y) * kl; cs.look.z += (lz - cs.look.z) * kl;
     }
+    cs.rollCam = lerp(cs.rollCam, clamp((phys.roll || 0) * 1.35, -0.075, 0.075), 1 - Math.exp(-dt * 8));
+    cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd * 0.85 + slideBlend * 3.2 + cs.fovKick, 1 - Math.exp(-dt * 3.4));
   } else {
-    // lagged chase heading: the camera swings behind the car's heading, so a drift
-    // shows the flank of the AE86 sliding across the frame
-    if (cs.snap) cs.camYaw = yaw;
-    const d = angDiff(yaw, cs.camYaw);
-    cs.camYaw += d * (1 - Math.exp(-dt * (cs.mode === 0 ? 3.1 : 4.4)));
-    const cfx = Math.sin(cs.camYaw), cfz = Math.cos(cs.camYaw);
-    const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
-    const sideLag = clamp(phys.beta * 1.15, -0.55, 0.55);
-    const distBack = mode.back + sn * 0.75;
-    const px = phys.x - cfx * distBack + crx * sideLag * mode.side;
-    const pz = phys.z - cfz * distBack + crz * sideLag * mode.side;
-    const py = baseY + mode.height + sn * 0.1 + (run.time * 0) // keep camera steady on slope
-      + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
-    const lx = phys.x + fx * mode.look + rx * sideLag * 0.7;
-    const lz = phys.z + fz * mode.look + rz * sideLag * 0.7;
-    const ly = baseY + mode.lookUp;
-    if (cs.snap) { cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz); cs.snap = false; cs.fov = mode.fov; }
-    else {
-      const kp = 1 - Math.exp(-dt * (cs.mode === 0 ? 7.0 : 9.5));
-      const kl = 1 - Math.exp(-dt * 9.5);
-      cs.pos.x += (px - cs.pos.x) * kp; cs.pos.y += (py - cs.pos.y) * kp; cs.pos.z += (pz - cs.pos.z) * kp;
-      cs.look.x += (lx - cs.look.x) * kl; cs.look.y += (ly - cs.look.y) * kl; cs.look.z += (lz - cs.look.z) * kl;
+    // ---------------- chase camera
+    const sideLag = clamp(beta * 1.25, -0.62, 0.62);
+    const distBack = mode.back + sn * 0.95 + slideBlend * 0.42;
+    const px = phys.x - Math.sin(cs.camYaw) * distBack + crx * sideLag * mode.side * 0.72;
+    const pz = phys.z - Math.cos(cs.camYaw) * distBack + crz * sideLag * mode.side * 0.72;
+    // ride height follows the actual road surface under the camera (so slopes never clip or float)
+    let camBase = baseY;
+    if (world && world.road) {
+      const loc = world.road.locate(px, pz, phys.s, camLoc);
+      if (loc && loc.frame) camBase = loc.frame.y;
     }
-    cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd, 1 - Math.exp(-dt * 2.8));
+    const groundLift = clamp(camBase - baseY, -2.2, 2.2);
+    const py = camBase + mode.height + sn * 0.1 - groundLift * 0.22 + (phys.heave || 0) * 0.35
+      + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
+    // look target: slightly inside the car's nose so the apex opens up ahead of the bonnet
+    const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.55;
+    const lookDist = mode.look + sn * 2.6;
+    const lx = phys.x + Math.sin(lyaw) * lookDist + rx * sideLag * 0.55 * mode.side;
+    const lz = phys.z + Math.cos(lyaw) * lookDist + rz * sideLag * 0.55 * mode.side;
+    const ly = baseY + mode.lookUp + sn * 0.08 + cs.pitchKick;
+    if (cs.snap) {
+      cs.pos.set(px, py, pz); cs.look.set(lx, ly, lz);
+      camSpring.x = px; camSpring.z = pz; camSpring.y = py; camSpring.vx = camSpring.vz = camSpring.vy = 0;
+      cs.snap = false; cs.fov = mode.fov; cs.rollCam = 0;
+    } else {
+      // critically-damped springs: planted in the corners, soft enough to soak up kerbs and gradient changes
+      const om = cs.mode === 0 ? 10.5 : 12.5;       // natural frequency
+      const zeta = 0.92;
+      const k = om * om, c = 2 * zeta * om;
+      camSpring.vx += (k * (px - camSpring.x) - c * camSpring.vx) * dt;
+      camSpring.vz += (k * (pz - camSpring.z) - c * camSpring.vz) * dt;
+      camSpring.vy += (k * 0.72 * (py - camSpring.y) - c * 0.85 * camSpring.vy) * dt;
+      camSpring.x += camSpring.vx * dt; camSpring.z += camSpring.vz * dt; camSpring.y += camSpring.vy * dt;
+      cs.pos.set(camSpring.x, camSpring.y, camSpring.z);
+      const kl = 1 - Math.exp(-dt * 11.5), kly = 1 - Math.exp(-dt * 9.0);
+      cs.look.x += (lx - cs.look.x) * kl; cs.look.z += (lz - cs.look.z) * kl;
+      cs.look.y += (ly - cs.look.y) * kly;
+    }
+    // camera rolls a hair into the slide so the horizon banks with the corner
+    cs.rollCam = lerp(cs.rollCam, clamp((phys.roll || 0) * 0.42 + beta * 0.035, -0.05, 0.05), 1 - Math.exp(-dt * 6));
+    cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd + slideBlend * 4.4 + cs.fovKick, 1 - Math.exp(-dt * 3.0));
   }
-  // collision shake
+
+  // collision shake + faint high-speed road buzz (keeps the frame alive without ever feeling loose)
   cs.shake = Math.max(0, cs.shake - dt * 2.4);
   const sh = cs.shake * cs.shake;
-  const tt = performance.now() * 0.001;
-  const ox = (Math.sin(tt * 61.3) + Math.sin(tt * 37.1)) * 0.045 * sh;
-  const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh;
-  cam.position.set(cs.pos.x + ox + rx * ox * 0.4, cs.pos.y + oy, cs.pos.z + oy * 0.7 + rz * ox * 0.4);
-  cam.lookAt(cs.look.x + ox * 0.7, cs.look.y + oy * 0.8, cs.look.z);
+  const buzz = (0.0016 + 0.0052 * sn * sn) * (cs.mode === 2 ? 1.5 : 1.0);
+  const ox = (Math.sin(tt * 61.3) + Math.sin(tt * 37.1)) * 0.045 * sh + Math.sin(tt * 74.0) * buzz;
+  const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh + Math.sin(tt * 91.0) * buzz * 1.15;
+  cam.position.set(cs.pos.x + crx * ox * 0.55, cs.pos.y + oy, cs.pos.z + crz * ox * 0.55);
+  cam.lookAt(cs.look.x + ox * 0.55, cs.look.y + oy * 0.8, cs.look.z);
+  if (Math.abs(cs.rollCam) > 1e-4) cam.rotateZ(cs.rollCam);
   if (cs.freeCam) { cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz); cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz); }
   if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
   // post-process drives
@@ -516,6 +635,7 @@ function updateCamera(dt) {
   gu.uSpeed.value = clamp((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
 }
+function heaveClamped() { return clamp(phys.heave || 0, -0.05, 0.05); }
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
@@ -559,7 +679,6 @@ function frame(nowMs) {
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   shared.uTime.value = performance.now() * 0.001;
-  shared.uRain.value = 1;
   const blur = stage.grade.uniforms.uFlash;
   blur.value = Math.max(0, blur.value - dt * 2.6);
 
@@ -613,6 +732,8 @@ const api = {
   get car() { return car; },
   get cars() { return cars; },
   get activeCar() { return activeCar; },
+  get mode() { return activeMode; },
+  setMode: (id) => applyMode(id),
   setCar,
   get audio() { return audio; },
   get scene() { return stage.scene; },
@@ -641,6 +762,7 @@ const api = {
     pause(v) { debugPaused = !!v; },
     camera(m) { camState.mode = clamp(m, 0, 2); camState.snap = true; },
     setCar(id) { setCar(id); },
+    setMode(id) { applyMode(id); },
     freeCam(o) { camState.freeCam = o || null; },
     get run() { return run; },
     get stage() { return stage; },

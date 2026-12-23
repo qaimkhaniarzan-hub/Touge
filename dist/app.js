@@ -19230,6 +19230,279 @@ var CylinderGeometry = class _CylinderGeometry extends BufferGeometry {
     return new _CylinderGeometry(data.radiusTop, data.radiusBottom, data.height, data.radialSegments, data.heightSegments, data.openEnded, data.thetaStart, data.thetaLength);
   }
 };
+var PolyhedronGeometry = class _PolyhedronGeometry extends BufferGeometry {
+  constructor(vertices = [], indices = [], radius = 1, detail = 0) {
+    super();
+    this.type = "PolyhedronGeometry";
+    this.parameters = {
+      vertices,
+      indices,
+      radius,
+      detail
+    };
+    const vertexBuffer = [];
+    const uvBuffer = [];
+    subdivide(detail);
+    applyRadius(radius);
+    generateUVs();
+    this.setAttribute("position", new Float32BufferAttribute(vertexBuffer, 3));
+    this.setAttribute("normal", new Float32BufferAttribute(vertexBuffer.slice(), 3));
+    this.setAttribute("uv", new Float32BufferAttribute(uvBuffer, 2));
+    if (detail === 0) {
+      this.computeVertexNormals();
+    } else {
+      this.normalizeNormals();
+    }
+    function subdivide(detail2) {
+      const a = new Vector3();
+      const b = new Vector3();
+      const c = new Vector3();
+      for (let i = 0; i < indices.length; i += 3) {
+        getVertexByIndex(indices[i + 0], a);
+        getVertexByIndex(indices[i + 1], b);
+        getVertexByIndex(indices[i + 2], c);
+        subdivideFace(a, b, c, detail2);
+      }
+    }
+    function subdivideFace(a, b, c, detail2) {
+      const cols = detail2 + 1;
+      const v = [];
+      for (let i = 0; i <= cols; i++) {
+        v[i] = [];
+        const aj = a.clone().lerp(c, i / cols);
+        const bj = b.clone().lerp(c, i / cols);
+        const rows = cols - i;
+        for (let j = 0; j <= rows; j++) {
+          if (j === 0 && i === cols) {
+            v[i][j] = aj;
+          } else {
+            v[i][j] = aj.clone().lerp(bj, j / rows);
+          }
+        }
+      }
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < 2 * (cols - i) - 1; j++) {
+          const k = Math.floor(j / 2);
+          if (j % 2 === 0) {
+            pushVertex(v[i][k + 1]);
+            pushVertex(v[i + 1][k]);
+            pushVertex(v[i][k]);
+          } else {
+            pushVertex(v[i][k + 1]);
+            pushVertex(v[i + 1][k + 1]);
+            pushVertex(v[i + 1][k]);
+          }
+        }
+      }
+    }
+    function applyRadius(radius2) {
+      const vertex2 = new Vector3();
+      for (let i = 0; i < vertexBuffer.length; i += 3) {
+        vertex2.x = vertexBuffer[i + 0];
+        vertex2.y = vertexBuffer[i + 1];
+        vertex2.z = vertexBuffer[i + 2];
+        vertex2.normalize().multiplyScalar(radius2);
+        vertexBuffer[i + 0] = vertex2.x;
+        vertexBuffer[i + 1] = vertex2.y;
+        vertexBuffer[i + 2] = vertex2.z;
+      }
+    }
+    function generateUVs() {
+      const vertex2 = new Vector3();
+      for (let i = 0; i < vertexBuffer.length; i += 3) {
+        vertex2.x = vertexBuffer[i + 0];
+        vertex2.y = vertexBuffer[i + 1];
+        vertex2.z = vertexBuffer[i + 2];
+        const u = azimuth(vertex2) / 2 / Math.PI + 0.5;
+        const v = inclination(vertex2) / Math.PI + 0.5;
+        uvBuffer.push(u, 1 - v);
+      }
+      correctUVs();
+      correctSeam();
+    }
+    function correctSeam() {
+      for (let i = 0; i < uvBuffer.length; i += 6) {
+        const x0 = uvBuffer[i + 0];
+        const x1 = uvBuffer[i + 2];
+        const x2 = uvBuffer[i + 4];
+        const max = Math.max(x0, x1, x2);
+        const min = Math.min(x0, x1, x2);
+        if (max > 0.9 && min < 0.1) {
+          if (x0 < 0.2) uvBuffer[i + 0] += 1;
+          if (x1 < 0.2) uvBuffer[i + 2] += 1;
+          if (x2 < 0.2) uvBuffer[i + 4] += 1;
+        }
+      }
+    }
+    function pushVertex(vertex2) {
+      vertexBuffer.push(vertex2.x, vertex2.y, vertex2.z);
+    }
+    function getVertexByIndex(index, vertex2) {
+      const stride = index * 3;
+      vertex2.x = vertices[stride + 0];
+      vertex2.y = vertices[stride + 1];
+      vertex2.z = vertices[stride + 2];
+    }
+    function correctUVs() {
+      const a = new Vector3();
+      const b = new Vector3();
+      const c = new Vector3();
+      const centroid = new Vector3();
+      const uvA = new Vector2();
+      const uvB = new Vector2();
+      const uvC = new Vector2();
+      for (let i = 0, j = 0; i < vertexBuffer.length; i += 9, j += 6) {
+        a.set(vertexBuffer[i + 0], vertexBuffer[i + 1], vertexBuffer[i + 2]);
+        b.set(vertexBuffer[i + 3], vertexBuffer[i + 4], vertexBuffer[i + 5]);
+        c.set(vertexBuffer[i + 6], vertexBuffer[i + 7], vertexBuffer[i + 8]);
+        uvA.set(uvBuffer[j + 0], uvBuffer[j + 1]);
+        uvB.set(uvBuffer[j + 2], uvBuffer[j + 3]);
+        uvC.set(uvBuffer[j + 4], uvBuffer[j + 5]);
+        centroid.copy(a).add(b).add(c).divideScalar(3);
+        const azi = azimuth(centroid);
+        correctUV(uvA, j + 0, a, azi);
+        correctUV(uvB, j + 2, b, azi);
+        correctUV(uvC, j + 4, c, azi);
+      }
+    }
+    function correctUV(uv, stride, vector, azimuth2) {
+      if (azimuth2 < 0 && uv.x === 1) {
+        uvBuffer[stride] = uv.x - 1;
+      }
+      if (vector.x === 0 && vector.z === 0) {
+        uvBuffer[stride] = azimuth2 / 2 / Math.PI + 0.5;
+      }
+    }
+    function azimuth(vector) {
+      return Math.atan2(vector.z, -vector.x);
+    }
+    function inclination(vector) {
+      return Math.atan2(-vector.y, Math.sqrt(vector.x * vector.x + vector.z * vector.z));
+    }
+  }
+  copy(source) {
+    super.copy(source);
+    this.parameters = Object.assign({}, source.parameters);
+    return this;
+  }
+  static fromJSON(data) {
+    return new _PolyhedronGeometry(data.vertices, data.indices, data.radius, data.details);
+  }
+};
+var IcosahedronGeometry = class _IcosahedronGeometry extends PolyhedronGeometry {
+  constructor(radius = 1, detail = 0) {
+    const t = (1 + Math.sqrt(5)) / 2;
+    const vertices = [
+      -1,
+      t,
+      0,
+      1,
+      t,
+      0,
+      -1,
+      -t,
+      0,
+      1,
+      -t,
+      0,
+      0,
+      -1,
+      t,
+      0,
+      1,
+      t,
+      0,
+      -1,
+      -t,
+      0,
+      1,
+      -t,
+      t,
+      0,
+      -1,
+      t,
+      0,
+      1,
+      -t,
+      0,
+      -1,
+      -t,
+      0,
+      1
+    ];
+    const indices = [
+      0,
+      11,
+      5,
+      0,
+      5,
+      1,
+      0,
+      1,
+      7,
+      0,
+      7,
+      10,
+      0,
+      10,
+      11,
+      1,
+      5,
+      9,
+      5,
+      11,
+      4,
+      11,
+      10,
+      2,
+      10,
+      7,
+      6,
+      7,
+      1,
+      8,
+      3,
+      9,
+      4,
+      3,
+      4,
+      2,
+      3,
+      2,
+      6,
+      3,
+      6,
+      8,
+      3,
+      8,
+      9,
+      4,
+      9,
+      5,
+      2,
+      4,
+      11,
+      6,
+      2,
+      10,
+      8,
+      6,
+      7,
+      9,
+      8,
+      1
+    ];
+    super(vertices, indices, radius, detail);
+    this.type = "IcosahedronGeometry";
+    this.parameters = {
+      radius,
+      detail
+    };
+  }
+  static fromJSON(data) {
+    return new _IcosahedronGeometry(data.radius, data.detail);
+  }
+};
 var SphereGeometry = class _SphereGeometry extends BufferGeometry {
   constructor(radius = 1, widthSegments = 32, heightSegments = 16, phiStart = 0, phiLength = Math.PI * 2, thetaStart = 0, thetaLength = Math.PI) {
     super();
@@ -23161,7 +23434,10 @@ var SkyShader = {
     uTop: { value: new Color(3359309) },
     uMid: { value: new Color(6583421) },
     uHorizon: { value: new Color(10464686) },
-    uSunDir: { value: new Vector3(-0.42, 0.52, 0.74).normalize() }
+    uSunDir: { value: new Vector3(-0.42, 0.52, 0.74).normalize() },
+    uClear: { value: 0 },
+    uGlow: { value: 1 },
+    uGlowTint: { value: new Color(0.95, 0.88, 0.76) }
   },
   vertexShader: (
     /* glsl */
@@ -23178,7 +23454,7 @@ var SkyShader = {
   fragmentShader: (
     /* glsl */
     `
-    uniform float uTime; uniform vec3 uTop, uMid, uHorizon, uSunDir;
+    uniform float uTime, uClear, uGlow; uniform vec3 uTop, uMid, uHorizon, uSunDir, uGlowTint;
     varying vec3 vDir;
     float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float vnoise(vec2 p){
@@ -23193,7 +23469,8 @@ var SkyShader = {
       // vertical gradient: horizon pale mist, zenith brooding slate
       vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
       col = mix(col, uTop, smoothstep(0.16, 0.82, h));
-      // layered overcast cloud deck projected onto the dome
+      // layered cloud deck projected onto the dome (fades out as the mode turns clear)
+      float cov = 1.0 - smoothstep(0.10, 0.95, uClear);
       vec2 cuv = d.xz / (max(d.y, 0.02) + 0.24);
       float c1 = fbm(cuv * 1.35 + vec2(uTime * 0.006, uTime * 0.003));
       float c2 = fbm(cuv * 2.9 - vec2(uTime * 0.009, 1.7));
@@ -23201,15 +23478,21 @@ var SkyShader = {
       vec3 cloudDark = uTop * 0.82;
       vec3 cloudLit = mix(uHorizon, vec3(0.92, 0.94, 0.93), 0.55);
       vec3 cloudCol = mix(cloudDark, cloudLit, smoothstep(0.3, 0.85, c2 * 0.55 + c1 * 0.45));
-      float cloudAmt = cloud * smoothstep(0.0, 0.18, h) * 0.82;
+      float cloudAmt = cloud * smoothstep(0.0, 0.18, h) * 0.82 * cov;
       col = mix(col, cloudCol, cloudAmt);
-      // veiled sun glow through the cloud deck
+      // fair-weather wisps & a thin veil drifting high across the clear blue
+      float wisp = smoothstep(0.54, 0.86, fbm(cuv * 1.15 + vec2(uTime * 0.004 + 3.2, 1.1)));
+      wisp *= smoothstep(0.03, 0.24, h) * (1.0 - 0.55 * smoothstep(0.45, 0.9, h));
+      col = mix(col, mix(uHorizon, vec3(1.0), 0.5), wisp * 0.34 * uClear);
+      // sun glow (veiled by cloud when overcast) and a clean disc on clear mornings
       float sd = max(dot(d, uSunDir), 0.0);
-      col += vec3(0.95, 0.88, 0.76) * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.20) * (0.55 + 0.45 * (1.0 - cloud));
+      col += uGlowTint * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.20) * uGlow * (0.55 + 0.45 * (1.0 - cloud * cov));
+      col += uGlowTint * pow(sd, 220.0) * 0.45 * uClear;
+      col += vec3(1.0, 0.97, 0.90) * pow(sd, 1400.0) * 2.2 * uClear;
       // heavy horizon haze
-      col = mix(col, uHorizon, smoothstep(0.10, -0.06, d.y));
+      col = mix(col, uHorizon, smoothstep(0.10, -0.06, d.y) * mix(0.9, 0.78, uClear));
       // below the horizon, fade to deep misty valley tone
-      col = mix(col, uHorizon * 0.72, smoothstep(0.0, -0.08, d.y));
+      col = mix(col, uHorizon * mix(0.72, 0.90, uClear), smoothstep(0.0, -0.08, d.y));
       gl_FragColor = vec4(col, 1.0);
     }
   `
@@ -23223,7 +23506,13 @@ var GradeShader = {
     uFlash: { value: 0 },
     uGrain: { value: 0.022 },
     uVignette: { value: 1 },
-    uAspect: { value: 16 / 9 }
+    uAspect: { value: 16 / 9 },
+    uSat: { value: 1.1 },
+    uShadowTint: { value: new Vector3(0.9, 0.985, 1.075) },
+    uHighTint: { value: new Vector3(1.045, 1.012, 0.955) },
+    uLift: { value: new Vector3(4e-3, 8e-3, 0.01) },
+    uContrast: { value: 1.045 },
+    uVig: { value: 0.76 }
   },
   vertexShader: (
     /* glsl */
@@ -23236,7 +23525,8 @@ var GradeShader = {
     /* glsl */
     `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect;
+    uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
+    uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -23264,24 +23554,22 @@ var GradeShader = {
       }
       // ---- filmic cinema grade: inky cool shadows, soft warm highlights, controlled contrast
       float l = lum(col);
-      // split tone
-      vec3 shadowTint = vec3(0.90, 0.985, 1.075);
-      vec3 highTint = vec3(1.045, 1.012, 0.955);
-      col *= mix(shadowTint, highTint, smoothstep(0.08, 0.72, l));
+      // split tone (per-mode palette)
+      col *= mix(uShadowTint, uHighTint, smoothstep(0.08, 0.72, l));
       // saturation lift (modest, cinematic)
       float l2 = lum(col);
-      col = mix(vec3(l2), col, 1.10);
+      col = mix(vec3(l2), col, uSat);
       // S-curve for rich blacks + punchy mids, never crushed to pure black
       col = clamp(col, 0.0, 1.0);
       vec3 sc = col * col * (3.0 - 2.0 * col);
       col = mix(col, sc, 0.22);
-      col = (col - 0.5) * 1.045 + 0.5;
+      col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.006));
-      col += vec3(0.004, 0.008, 0.010); // misty lifted toes
+      col += uLift; // misty lifted toes
       // ---- vignette: soft lens falloff
       float vd = length(c * vec2(1.04, 1.0));
       float vig = smoothstep(0.86, 0.24, vd);
-      col *= mix(1.0, 0.76, (1.0 - vig) * uVignette);
+      col *= mix(1.0, uVig, (1.0 - vig) * uVignette);
       // ---- fine film grain
       float g = hash12(uv * vec2(1920.0, 1080.0) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
@@ -23404,7 +23692,7 @@ var StageRenderer = class {
   _applyQuality() {
     const q = this.quality;
     if (this.bloomPass) {
-      this.bloomPass.strength = q === 2 ? 0.18 : q === 1 ? 0.13 : 0.08;
+      this.bloomPass.strength = (q === 2 ? 0.18 : q === 1 ? 0.13 : 0.08) * (this.bloomBase ?? 1);
       this.bloomPass.enabled = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
@@ -23421,6 +23709,41 @@ var StageRenderer = class {
   }
   setQuality(q) {
     this.quality = Math.max(0, Math.min(2, q));
+    this._applyQuality();
+  }
+  // Apply a complete look (sky, fog, exposure, lights, lens grade) from a MODES entry.
+  setMode(m) {
+    if (!m) return;
+    this.mode = m;
+    const su = this.sky.material.uniforms;
+    su.uTop.value.set(m.sky.top);
+    su.uMid.value.set(m.sky.mid);
+    su.uHorizon.value.set(m.sky.horizon);
+    su.uClear.value = m.sky.clear;
+    su.uGlow.value = m.sky.glow;
+    su.uGlowTint.value.setRGB(m.sky.glowTint[0], m.sky.glowTint[1], m.sky.glowTint[2]);
+    su.uSunDir.value.set(m.sky.sunDir[0], m.sky.sunDir[1], m.sky.sunDir[2]).normalize();
+    this.scene.fog.color.set(m.fog);
+    this.scene.fog.density = m.fogDensity;
+    this.renderer.toneMappingExposure = m.exposure;
+    this.hemi.color.set(m.hemi.sky);
+    this.hemi.groundColor.set(m.hemi.ground);
+    this.hemi.intensity = m.hemi.intensity;
+    this.sun.color.set(m.sun.color);
+    this.sun.intensity = m.sun.intensity;
+    this.sunOffset.set(m.sun.offset[0], m.sun.offset[1], m.sun.offset[2]);
+    this.rim.color.set(m.rim.color);
+    this.rim.intensity = m.rim.intensity;
+    this.rim.position.set(-m.sun.offset[0] * 0.9, 12, -24);
+    const gu = this.grade.uniforms;
+    gu.uSat.value = m.grade.sat;
+    gu.uShadowTint.value.set(m.grade.shadow[0], m.grade.shadow[1], m.grade.shadow[2]);
+    gu.uHighTint.value.set(m.grade.high[0], m.grade.high[1], m.grade.high[2]);
+    const lift = m.grade.lift || [4e-3, 8e-3, 0.01];
+    gu.uLift.value.set(lift[0], lift[1], lift[2]);
+    gu.uContrast.value = m.grade.contrast ?? 1.045;
+    gu.uVig.value = m.grade.vig ?? 0.76;
+    this.bloomBase = m.bloom ?? 1;
     this._applyQuality();
   }
   resize(w, h) {
@@ -23785,8 +24108,8 @@ var GLTFLoader = class extends Loader {
     if (typeof data === "string") {
       json = JSON.parse(data);
     } else if (data instanceof ArrayBuffer) {
-      const magic = textDecoder.decode(new Uint8Array(data, 0, 4));
-      if (magic === BINARY_EXTENSION_HEADER_MAGIC) {
+      const magic2 = textDecoder.decode(new Uint8Array(data, 0, 4));
+      if (magic2 === BINARY_EXTENSION_HEADER_MAGIC) {
         try {
           extensions[EXTENSIONS.KHR_BINARY_GLTF] = new GLTFBinaryExtension(data);
         } catch (error) {
@@ -26344,8 +26667,117 @@ var RoadPath = class {
   }
 };
 
+// src/modes.js
+var MODES = {
+  pine: {
+    id: "pine",
+    idx: 0,
+    num: "01",
+    name: "RAINY PINE FOREST",
+    short: "MIST RUN",
+    desc: "Low cloud, wet asphalt, dense fir plantation",
+    kicker: "SEKIYADO PASS / MIST DESCENT",
+    sub: "Low cloud on the ridge. Wet asphalt under the pines. An empty mountain pass and a long way down.",
+    message: ["SEKIYADO PASS", "WET ASPHALT / LOW CLOUD"],
+    fog: 8885914,
+    fogDensity: 58e-4,
+    exposure: 0.8,
+    sky: { top: 3359309, mid: 6583421, horizon: 10464686, clear: 0, glow: 1, glowTint: [0.95, 0.88, 0.76], sunDir: [-0.42, 0.52, 0.74] },
+    hemi: { sky: 13031648, ground: 2897447, intensity: 1.22 },
+    sun: { color: 15134448, intensity: 0.58, offset: [-17, 52, 15] },
+    rim: { color: 9678268, intensity: 0.3 },
+    rain: 1,
+    // falling rain / splashes
+    wet: 1,
+    // road wetness & standing water
+    petals: 0,
+    // airborne petals
+    petalFloor: 0,
+    // petal drifts on tarmac, banks and verges
+    sakura: 0,
+    fuji: false,
+    mist: 14673380,
+    mistScale: 1,
+    floor: 6453114,
+    ridgeTint: [1, 1, 1],
+    ridgeScale: 1,
+    terrainTint: [1, 1, 1],
+    bright: 0,
+    bloom: 1,
+    grade: { sat: 1.1, shadow: [0.9, 0.985, 1.075], high: [1.045, 1.012, 0.955], lift: [4e-3, 8e-3, 0.01], contrast: 1.045, vig: 0.76 }
+  },
+  sakura: {
+    id: "sakura",
+    idx: 1,
+    num: "02",
+    name: "CHERRY BLOSSOM PASS",
+    short: "SPRING DRIZZLE",
+    desc: "Pale blossom canopy, soft drizzle, petal drifts",
+    kicker: "SEKIYADO PASS / BLOSSOM DESCENT",
+    sub: "Spring drizzle over petals on the tarmac. Cherry boughs lean over the guardrail and the pass glows faintly pink.",
+    message: ["SEKIYADO PASS", "BLOSSOM DRIZZLE / PETAL DRIFT"],
+    fog: 11773099,
+    fogDensity: 51e-4,
+    exposure: 0.85,
+    sky: { top: 4674415, mid: 9079204, horizon: 14994384, clear: 0.22, glow: 0.82, glowTint: [1, 0.86, 0.8], sunDir: [-0.3, 0.46, 0.83] },
+    hemi: { sky: 14932196, ground: 3813432, intensity: 1.3 },
+    sun: { color: 16770274, intensity: 0.78, offset: [-20, 48, 18] },
+    rim: { color: 13216710, intensity: 0.34 },
+    rain: 0.3,
+    wet: 0.86,
+    petals: 1,
+    petalFloor: 1,
+    sakura: 1,
+    fuji: false,
+    mist: 15785956,
+    mistScale: 0.72,
+    floor: 9142153,
+    ridgeTint: [1.06, 0.94, 1.02],
+    ridgeScale: 0.94,
+    terrainTint: [1, 0.95, 0.97],
+    bright: 0.14,
+    bloom: 1.25,
+    grade: { sat: 1.08, shadow: [0.95, 0.965, 1.055], high: [1.06, 1, 0.965], lift: [8e-3, 7e-3, 0.01], contrast: 1.02, vig: 0.72 }
+  },
+  fuji: {
+    id: "fuji",
+    idx: 2,
+    num: "03",
+    name: "FUJI VISTA",
+    short: "CLEAR MORNING",
+    desc: "Clear spring morning, snow-capped Fuji on the horizon",
+    kicker: "SEKIYADO PASS / FUJI VIEWPOINT",
+    sub: "The cloud lifts. Mount Fuji stands clear beyond the treeline, snow still on its shoulders, the tarmac washed clean.",
+    message: ["SEKIYADO PASS", "CLEAR SKIES / FUJI IN VIEW"],
+    fog: 10336719,
+    fogDensity: 29e-4,
+    exposure: 0.9,
+    sky: { top: 1728446, mid: 5609693, horizon: 13821684, clear: 1, glow: 0.72, glowTint: [1, 0.95, 0.84], sunDir: [0.34, 0.52, 0.78] },
+    hemi: { sky: 14084351, ground: 4016694, intensity: 1.34 },
+    sun: { color: 16773596, intensity: 1.04, offset: [22, 58, 14] },
+    rim: { color: 10471167, intensity: 0.26 },
+    rain: 0,
+    wet: 0.62,
+    petals: 0.24,
+    petalFloor: 0.3,
+    sakura: 0,
+    fuji: true,
+    mist: 15397624,
+    mistScale: 0.42,
+    floor: 10468048,
+    ridgeTint: [2.15, 2.42, 2.85],
+    ridgeScale: 0.78,
+    terrainTint: [1.04, 1.03, 0.94],
+    bright: 0.42,
+    bloom: 0.9,
+    grade: { sat: 1.12, shadow: [0.94, 0.985, 1.07], high: [1.03, 1.015, 0.97], lift: [6e-3, 0.01, 0.014], contrast: 1.035, vig: 0.66 }
+  }
+};
+var MODE_ORDER = ["pine", "sakura", "fuji"];
+
 // src/materials.js
 var TEX = "assets/touge/textures/";
+var FUJI = "assets/touge/fuji/";
 var MODELS = "assets/touge/models_opt/";
 var CAR_URL = "assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb";
 var SKY_URL = "assets/touge/sky/kloofendal_misty_morning_puresky_4k.hdr";
@@ -26370,7 +26802,15 @@ float fbm(vec2 p){
 var shared = {
   uTime: { value: 0 },
   uRain: { value: 1 },
-  // 0..1 rain wetness
+  // 0..1 falling-rain intensity (rings, shimmer)
+  uWet: { value: 1 },
+  // 0..1 road wetness & standing water (rainy pine = 1, sakura = 0.86, fuji = 0.62)
+  uPetal: { value: 0 },
+  // 0..1 blossom petal cover: drifts on tarmac, banks and verges
+  uGrassTint: { value: new Color(1, 1, 1) },
+  // per-mode terrain albedo multiplier
+  uBright: { value: 0 },
+  // per-mode albedo lift (sunlit fuji morning vs brooding rain)
   uHeadlights: { value: 1 }
 };
 function loadTex(manager, url, srgb = false, repeat = true, aniso = 8) {
@@ -26386,6 +26826,8 @@ function createRoadMaterial(manager) {
   const map = loadTex(manager, TEX + "asphalt_03_Diffuse_2k.jpg", true);
   const nor = loadTex(manager, TEX + "asphalt_03_nor_gl_2k.jpg", false);
   const arm = loadTex(manager, TEX + "asphalt_03_arm_2k.jpg", false);
+  const patches = loadTex(manager, FUJI + "patches.webp", true);
+  patches.anisotropy = 4;
   const mat = new MeshStandardMaterial({
     map,
     normalMap: nor,
@@ -26393,18 +26835,24 @@ function createRoadMaterial(manager) {
     color: 7832207,
     roughness: 1,
     metalness: 0,
-    envMapIntensity: 0.8,
+    envMapIntensity: 1,
     normalScale: new Vector2(1.3, 1.3)
   });
-  const uniforms = { uTime: shared.uTime, uRain: shared.uRain };
+  const uniforms = {
+    uTime: shared.uTime,
+    uRain: shared.uRain,
+    uWet: shared.uWet,
+    uPetal: shared.uPetal,
+    uBright: shared.uBright,
+    uPatches: { value: patches }
+  };
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = uniforms.uTime;
-    shader.uniforms.uRain = uniforms.uRain;
+    for (const k of Object.keys(uniforms)) shader.uniforms[k] = uniforms[k];
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRoad = aRoad;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
-uniform float uTime; uniform float uRain; varying vec2 vRoad;
-float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo;
+uniform float uTime, uRain, uWet, uPetal, uBright; uniform sampler2D uPatches; varying vec2 vRoad;
+float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo, g_petal, g_tar;
 ${NOISE_GLSL}`).replace(
       "#include <map_fragment>",
       /* glsl */
@@ -26412,6 +26860,7 @@ ${NOISE_GLSL}`).replace(
 {
   float lat = vRoad.x, sd = vRoad.y;
   float al = abs(lat);
+  float wetAmt = clamp(uWet, 0.0, 1.0);
   // ---- wetness: rain-soaked asphalt everywhere, shallow standing water in the hollows & ruts
   float wn1 = fbm(vec2(lat * 0.38 + 4.0, sd * 0.046));
   float wn2 = fbm(vec2(lat * 1.7 + 1.3, sd * 0.23) + 31.7);
@@ -26420,10 +26869,12 @@ ${NOISE_GLSL}`).replace(
   // puddles: elongated water films hugging the ruts & low crown edges (stretched along the road)
   float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
   float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
-  float puddle = smoothstep(0.605, 0.665, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
-  float halo = smoothstep(0.555, 0.605, pool) * (1.0 - smoothstep(0.605, 0.665, pool));
-  puddle = clamp(puddle * uRain, 0.0, 1.0);
-  float wet = clamp(uRain * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
+  // the road dries from the crown outwards: thresholds climb as uWet drops below 1
+  float pThr = mix(0.775, 0.605, smoothstep(0.50, 1.0, wetAmt));
+  float puddle = smoothstep(pThr, pThr + 0.06, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
+  puddle *= smoothstep(0.40, 0.95, wetAmt);
+  float halo = smoothstep(pThr - 0.05, pThr, pool) * (1.0 - smoothstep(pThr, pThr + 0.06, pool));
+  float wet = clamp(wetAmt * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
   // ---- road paint: double yellow centre + yellow edge lines, procedural & crisp
   float aa = fwidth(lat) * 1.15 + 0.004;
   float mC = 1.0 - smoothstep(0.048, 0.048 + aa, abs(abs(lat) - 0.15));
@@ -26437,17 +26888,30 @@ ${NOISE_GLSL}`).replace(
   float lum = dot(asph, vec3(0.30, 0.52, 0.18));
   asph = mix(asph, vec3(lum), 0.62) * vec3(0.59, 0.67, 0.78);
   asph *= 0.87 + 0.26 * grain;
+  // ---- Fuji Drift tar-patch & crack sheet: mirrored tiling in road space so it never seams
+  vec2 puv = abs(fract(vec2(lat * 0.078 + 0.21, sd * 0.047 + 0.37)) - 0.5) * 2.0;
+  vec3 pt = texture2D(uPatches, puv).rgb;
+  float ptL = dot(pt, vec3(0.30, 0.52, 0.18));
+  // the sheet's very dark bands read as bitumen-sealed repair strips; lighter areas as worn resurfacing
+  float tarZone = smoothstep(0.46, 0.64, fbm(vec2(lat * 0.36 + 1.0, sd * 0.055) + 2.0));
+  float tar = smoothstep(0.055, 0.018, ptL) * tarZone;
+  float rep = smoothstep(0.16, 0.34, ptL) * smoothstep(0.50, 0.72, fbm(vec2(lat * 0.29 + 4.0, sd * 0.041) + 9.0));
+  asph *= 0.76 + 0.42 * smoothstep(0.02, 0.30, ptL);
+  asph = mix(asph, asph * 0.42 + vec3(0.004, 0.005, 0.006), tar * 0.82);
+  asph = mix(asph, asph * 1.15 + vec3(0.006, 0.007, 0.008), rep * 0.46);
   // polished wheel paths (darker, hold less water)
   float trk = exp(-pow((al - 1.55) / 0.42, 2.0));
   asph *= mix(1.0, 0.86, trk * (0.45 + 0.55 * wn2));
-  asph *= mix(1.0, 0.55, wet);
-  asph *= mix(1.0, 0.42, puddle);
+  // dry mornings lift the tarmac toward a paler, dusty grey
+  asph *= mix(1.0, 1.14, (1.0 - wet) * 0.62);
+  asph *= mix(1.0, 0.44, wet);
+  asph *= mix(1.0, 0.40, puddle);
   asph *= mix(1.0, 0.87, halo * 0.75);
   // tar-sealed cracks & patch seams (ridgelines of low-frequency noise)
   float cn = fbm(vec2(lat * 1.05 + 9.0, sd * 0.12));
   float crack = 1.0 - smoothstep(0.0, 0.02, abs(cn - 0.5));
   crack *= smoothstep(0.44, 0.62, fbm(vec2(lat * 0.3 + 2.0, sd * 0.028) + 4.0));
-  asph *= 1.0 - crack * 0.52;
+  asph *= 1.0 - crack * 0.46;
   // damp grit, moss & broken tarmac creeping in from the very edges
   float edge = smoothstep(3.52, 4.26, al);
   float en = fbm(vec2(lat * 2.4, sd * 0.55) + 3.0);
@@ -26455,11 +26919,24 @@ ${NOISE_GLSL}`).replace(
   vec3 grit = mix(vec3(0.050, 0.048, 0.041), vec3(0.105, 0.098, 0.082), grain);
   grit = mix(grit, grit * vec3(0.74, 0.88, 0.62), smoothstep(0.5, 0.8, en) * 0.5);
   float edgeMix = edge * clamp(eg * 0.85 + 0.25, 0.0, 1.0);
-  asph = mix(asph, grit, edgeMix);
+  asph = mix(asph, grit * mix(1.0, 1.7, uBright * 0.6), edgeMix);
   vec3 paintCol = vec3(0.86, 0.50, 0.02) * (0.66 + 0.34 * wear) * mix(1.0, 0.72, edge * 0.6);
   asph = mix(asph, paintCol, paint * 0.96);
+  // ---- fallen blossom petals: soft drifts gather in the gutters and along the crown edges,
+  //      with only a few wind-blown flecks reaching the middle of the lane
+  float driftN = fbm(vec2(lat * 0.40 + 3.0, sd * 0.085) + 17.0);
+  float gutter = smoothstep(2.50, 4.20, al) * (0.40 + 0.60 * fbm(vec2(lat * 0.85, sd * 0.21) + 2.0));
+  float drift = smoothstep(0.54, 0.80, driftN + gutter * 0.34 + puddle * 0.07) * uPetal;
+  float fleck = smoothstep(0.60, 0.84, vnoise(vec2(lat * 6.8, sd * 4.6))) * 0.72
+              + smoothstep(0.66, 0.86, fbm(vec2(lat * 17.0 + 5.0, sd * 12.0))) * 0.42;
+  float petalMask = clamp(drift * (0.28 + 0.80 * fleck), 0.0, 0.84);
+  vec3 petalCol = mix(vec3(0.82, 0.50, 0.62), vec3(0.99, 0.84, 0.90), vnoise(vec2(lat * 8.5, sd * 6.2)));
+  petalCol *= mix(1.0, 0.78, wet);
+  float petalFade = petalMask * (1.0 - puddle * 0.5);
+  asph = mix(asph, petalCol, petalFade);
   diffuseColor.rgb = asph;
-  g_puddle = puddle; g_wet = wet; g_paint = paint; g_rut = rut; g_edge = edge; g_trk = trk; g_halo = halo;
+  g_puddle = puddle * (1.0 - petalFade * 0.6); g_wet = wet; g_paint = paint * (1.0 - petalFade); g_rut = rut;
+  g_edge = edge; g_trk = trk; g_halo = halo; g_petal = petalFade; g_tar = tar;
 }`
     ).replace(
       "#include <roughnessmap_fragment>",
@@ -26467,13 +26944,16 @@ ${NOISE_GLSL}`).replace(
       `#include <roughnessmap_fragment>
 {
   float base = roughnessFactor;
+  float wetDrive = smoothstep(0.30, 0.95, clamp(uWet, 0.0, 1.0));
   float rough = base * 0.74 + 0.04;
   float streak = vnoise(vec2(vRoad.x * 0.9 + 3.0, vRoad.y * 0.17));
-  rough = mix(rough, 0.25 + 0.2 * streak, g_wet);
+  rough = mix(rough, 0.25 + 0.2 * streak, g_wet * (0.45 + 0.55 * wetDrive));
   rough = mix(rough, rough * 0.72, g_trk * g_wet * 0.5);
-  rough = mix(rough, 0.045 + 0.035 * (1.0 - g_wet), g_puddle);
+  rough = mix(rough, 0.045 + 0.035 * (1.0 - wetDrive), g_puddle);
+  rough = mix(rough, 0.24 + 0.10 * (1.0 - wetDrive), g_tar * 0.65);
   rough = mix(rough, 0.20, g_paint * 0.85);
   rough = mix(rough, 0.86, g_edge * 0.55);
+  rough = mix(rough, 0.56, g_petal * 0.82);
   roughnessFactor = clamp(rough, 0.035, 1.0);
 }`
     ).replace(
@@ -26483,7 +26963,7 @@ ${NOISE_GLSL}`).replace(
 {
   vec3 gn = normalize(vNormal);
   normal = normalize(mix(normal, gn, clamp(g_puddle * 0.9 + g_wet * 0.22, 0.0, 0.95)));
-  // rain rings + wind shimmer on standing water
+  // rain rings + wind shimmer on standing water (rain amount drives them, so dry mornings stay glassy)
   vec2 rp = vRoad;
   vec2 rgrad = vec2(0.0);
   float t = uTime;
@@ -26501,14 +26981,21 @@ ${NOISE_GLSL}`).replace(
   }
   vec2 wsh = vec2(vnoise(vec2(rp.x * 2.6 + t * 0.22, rp.y * 2.2)) - 0.5,
                   vnoise(vec2(rp.x * 2.6 + 7.0, rp.y * 2.2 - t * 0.18)) - 0.5);
-  vec3 pw = vec3(rgrad.x * 0.085 + wsh.x * 0.02, 0.0, rgrad.y * 0.085 + wsh.y * 0.02) * uRain;
+  float calm = 1.0 - g_petal * 0.65;
+  vec3 pw = vec3(rgrad.x * 0.085 + wsh.x * 0.02, 0.0, rgrad.y * 0.085 + wsh.y * 0.02) * uRain * calm;
   normal = normalize(normal + (viewMatrix * vec4(pw, 0.0)).xyz * (g_puddle * 1.0 + g_wet * 0.08));
 }`
     ).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-  // wet-road sheen: standing water picks up a strong grazing-angle sky reflection
-  reflectedLight.indirectSpecular *= max(0.0, 1.0 + g_puddle * 0.98 + g_wet * 0.16 + g_paint * 0.32 - g_halo * 0.14 - g_edge * 0.42);`);
+  // wet-road mirror sheen: standing water picks up a strong grazing-angle sky reflection.
+  // A Fresnel-style boost makes puddles flash bright white-blue as the camera drops toward the surface.
+  {
+    float grazing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+    float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
+    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.9 + grazing * 1.75) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
+    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.30 + g_wet * 0.055) * (0.45 + 0.55 * uWet);
+  }`);
   };
-  mat.customProgramCacheKey = () => "touge-road-v6";
+  mat.customProgramCacheKey = () => "touge-road-v9";
   return mat;
 }
 function createTerrainMaterial(manager) {
@@ -26519,26 +27006,43 @@ function createTerrainMaterial(manager) {
   const rockNor = loadTex(manager, TEX + "mossy_rock_nor_gl_2k.jpg", false);
   const rockArm = loadTex(manager, TEX + "mossy_rock_arm_2k.jpg", false);
   const floorMap = loadTex(manager, TEX + "forest_floor_Diffuse_2k.jpg", true);
+  const turf = loadTex(manager, FUJI + "turf.webp", true);
+  const duff = loadTex(manager, FUJI + "duff.webp", true);
+  const ochiba = loadTex(manager, FUJI + "ochiba.webp", true);
+  const scree = loadTex(manager, FUJI + "scree.webp", true);
+  for (const t of [turf, duff, ochiba, scree]) t.anisotropy = 4;
   const mat = new MeshStandardMaterial({
     map,
     normalMap: nor,
     roughnessMap: arm,
     roughness: 1,
     metalness: 0,
-    envMapIntensity: 0.34,
+    envMapIntensity: 0.38,
     normalScale: new Vector2(1.45, 1.45)
   });
+  const uniforms = {
+    uRockMap: { value: rockMap },
+    uRockNor: { value: rockNor },
+    uRockArm: { value: rockArm },
+    uFloorMap: { value: floorMap },
+    uTurf: { value: turf },
+    uDuff: { value: duff },
+    uOchiba: { value: ochiba },
+    uScree: { value: scree },
+    uTime: shared.uTime,
+    uPetal: shared.uPetal,
+    uGrassTint: shared.uGrassTint,
+    uBright: shared.uBright,
+    uWet: shared.uWet
+  };
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRockMap = { value: rockMap };
-    shader.uniforms.uRockNor = { value: rockNor };
-    shader.uniforms.uRockArm = { value: rockArm };
-    shader.uniforms.uFloorMap = { value: floorMap };
-    shader.uniforms.uTime = shared.uTime;
+    for (const k of Object.keys(uniforms)) shader.uniforms[k] = uniforms[k];
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aMix;\nvarying vec3 vMix;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvMix = aMix;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 uniform sampler2D uRockMap; uniform sampler2D uRockNor; uniform sampler2D uRockArm; uniform sampler2D uFloorMap;
-uniform float uTime; varying vec3 vMix;
-float g_rm, g_floorMix, g_toe, g_roughRock;
+uniform sampler2D uTurf; uniform sampler2D uDuff; uniform sampler2D uOchiba; uniform sampler2D uScree;
+uniform float uTime, uPetal, uBright, uWet; uniform vec3 uGrassTint; varying vec3 vMix;
+float g_rm, g_floorMix, g_toe, g_roughRock, g_petal;
 ${NOISE_GLSL}`).replace(
       "#include <map_fragment>",
       /* glsl */
@@ -26552,11 +27056,11 @@ ${NOISE_GLSL}`).replace(
   float blotch = fbm(uv * 1.7 + 3.0);
   float midn = fbm(uv * 2.9 + 7.4);
   float tuft = fbm(uv * 7.5 + 19.0);
-  // ---- rain-fed mountain grass
+  // ---- rain-fed mountain grass from the scanned turf
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
   grass = mix(grass, vec3(gl), 0.38);
-  grass *= vec3(0.375, 0.585, 0.345);
+  grass *= vec3(0.34, 0.53, 0.31);
   // broad colour masses: dark wet green -> paler wind-dried olive on the crests
   grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
   grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
@@ -26564,14 +27068,25 @@ ${NOISE_GLSL}`).replace(
   vec3 gd = texture2D(map, uv * 2.7 + vec2(0.37, 0.19)).rgb;
   float gdl = dot(gd, vec3(0.3, 0.55, 0.15));
   grass *= mix(1.0, clamp(gdl / max(gl, 0.03), 0.55, 1.55), 0.40);
+  // Fuji Drift clover-rich turf: two scales layered over the scan for lush spring growth
+  vec3 turfA = texture2D(uTurf, uv * 0.78 + vec2(0.13, 0.41)).rgb;
+  vec3 turfB = texture2D(uTurf, uv * 1.93 + vec2(0.57, 0.09)).rgb;
+  float tA = dot(turfA, vec3(0.3, 0.55, 0.15)), tB = dot(turfB, vec3(0.3, 0.55, 0.15));
+  vec3 lush = turfA * vec3(0.30, 0.46, 0.29) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
+  float lushM = smoothstep(0.34, 0.66, fbm(uv * 0.9 + vec2(2.7, 5.1))) * 0.58 + 0.16;
+  grass = mix(grass, lush, clamp(lushM, 0.0, 0.68));
   // fine tuft mottling + dry straw flecks
   grass *= mix(0.78, 1.16, tuft);
   grass = mix(grass, grass * vec3(1.10, 0.97, 0.62), smoothstep(0.58, 0.92, blotch) * 0.40 * (1.0 - vMix.x));
-  // ---- needle litter & moss carpets under the conifers (rainforest floor scan)
+  // ---- needle litter, duff & fallen leaves under the trees
   vec3 floorC = texture2D(uFloorMap, uv * 1.35 + vec2(0.21, 0.47)).rgb;
   float fl = dot(floorC, vec3(0.3, 0.55, 0.15));
   floorC = mix(floorC, vec3(fl), 0.28) * vec3(0.44, 0.52, 0.40);
   floorC *= 0.72 + 0.56 * midn;
+  vec3 duffT = texture2D(uDuff, uv * 1.55 + vec2(0.31, 0.63)).rgb;
+  vec3 ochT = texture2D(uOchiba, uv * 1.12 + vec2(0.71, 0.14)).rgb;
+  floorC = mix(floorC, duffT * vec3(0.46, 0.60, 0.44) * (0.78 + 0.4 * midn), 0.48);
+  floorC = mix(floorC, ochT * vec3(0.56, 0.50, 0.42) * (0.8 + 0.35 * tuft), smoothstep(0.34, 0.70, blotch) * 0.56);
   float floorMix = smoothstep(3.2, 16.0, t) * (0.36 + 0.46 * smoothstep(0.38, 0.72, midn + 0.28 * macro));
   floorMix = clamp(floorMix + clamp(vMix.y, 0.0, 1.0) * 0.95, 0.0, 0.9);
   // ---- mossy rock strata (second scale + damp moss veining)
@@ -26582,6 +27097,12 @@ ${NOISE_GLSL}`).replace(
   float mossM = smoothstep(0.46, 0.72, fbm(uv * 3.2 + 23.0));
   rock = mix(rock, rock * vec3(0.62, 0.86, 0.52) + vec3(0.006, 0.016, 0.004), mossM * 0.55);
   float rm = smoothstep(0.54, 0.88, vMix.x + 0.30 * (midn - 0.5) + 0.16 * (tuft - 0.5));
+  // loose scree: rubble spills out of the cut bank and gathers below rock faces
+  vec3 scr = texture2D(uScree, uv * 2.05 + vec2(0.41, 0.23)).rgb;
+  vec3 scrB = texture2D(uScree, uv * 0.83 + vec2(0.17, 0.71)).rgb;
+  vec3 screeC = scr * vec3(0.44, 0.42, 0.40) * (0.72 + 0.52 * dot(scrB, vec3(0.33))) * (0.78 + 0.5 * midn);
+  float screeM = smoothstep(0.42, 0.70, fbm(uv * 1.35 + 12.0) + 0.38 * (rm - 0.3));
+  vec3 rockMix = mix(rock, screeC, screeM * 0.62);
   // ---- wet earth & gravel at the verge and along the foot of the cut bank
   float toe = d > 0.0 ? 1.0 - smoothstep(-0.2, 2.8, t + (midn - 0.5) * 2.0)
                       : 1.0 - smoothstep(-0.25, 1.5, t + (blotch - 0.5) * 1.6);
@@ -26590,11 +27111,24 @@ ${NOISE_GLSL}`).replace(
   earth *= 0.86 + 0.5 * (macro - 0.5);
   // ---- compose layers
   vec3 col = mix(grass, floorC, floorMix);
-  col = mix(col, rock, rm);
+  col = mix(col, rockMix, rm);
   col = mix(col, earth, toe * (1.0 - rm * 0.75) * 0.78);
   col *= mix(1.0, 0.52, clamp(vMix.y, 0.0, 1.0));
+  // ---- fallen blossom carpet: soft drifts settle along the verges, in hollows and on the forest floor
+  float pd = fbm(uv * 0.85 + vec2(3.3, 8.1));
+  float nearRoad = 1.0 - smoothstep(1.0, 22.0, t + (blotch - 0.5) * 12.0);
+  float hollowBoost = clamp(vMix.y, 0.0, 1.0) * 0.22;
+  float petalDrift = smoothstep(0.56, 0.76, pd + 0.22 * nearRoad + hollowBoost) * uPetal;
+  float petalSpeck = smoothstep(0.44, 0.72, fbm(uv * 5.5 + vec2(4.0, 1.0))) * 0.72
+                   + smoothstep(0.58, 0.82, fbm(uv * 15.0 + 2.0)) * 0.38;
+  petalDrift = clamp(petalDrift * (0.30 + 0.72 * petalSpeck) * (1.0 - vMix.x * 0.55), 0.0, 0.70);
+  vec3 petalC = mix(vec3(0.80, 0.54, 0.64), vec3(0.98, 0.84, 0.89), fbm(uv * 7.5 + 1.0)) * 0.84;
+  float petalApply = petalDrift * (1.0 - rm * 0.82);
+  col = mix(col, petalC, petalApply);
+  // ---- per-mode palette: tint + lift (clear sunlit morning vs brooding rain)
+  col *= uGrassTint * (1.0 + 0.42 * uBright);
   diffuseColor.rgb = col;
-  g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm;
+  g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm; g_petal = petalApply;
 }`
     ).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
 {
@@ -26602,6 +27136,7 @@ ${NOISE_GLSL}`).replace(
   float rr = texture2D(uRockArm, vMapUv * 1.9 + vec2(0.13, 0.57)).g;
   float rough = mix(rg * 0.94, 0.58 + rr * 0.40, g_roughRock);
   rough = mix(rough, 0.92, g_floorMix * 0.5 + g_toe * 0.35);
+  rough = mix(rough, 0.62, g_petal * 0.7);
   roughnessFactor = clamp(rough, 0.45, 1.0);
 }`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 {
@@ -26618,7 +27153,7 @@ ${NOISE_GLSL}`).replace(
   #endif
 }`);
   };
-  mat.customProgramCacheKey = () => "touge-terrain-v6";
+  mat.customProgramCacheKey = () => "touge-terrain-v8";
   return mat;
 }
 function createGravelMaterial() {
@@ -26682,7 +27217,7 @@ function createGravelMaterial() {
   const bump = new CanvasTexture(hc);
   bump.colorSpace = NoColorSpace;
   bump.wrapS = bump.wrapT = RepeatWrapping;
-  return new MeshStandardMaterial({
+  const mat = new MeshStandardMaterial({
     map,
     bumpMap: bump,
     bumpScale: 0.045,
@@ -26691,6 +27226,8 @@ function createGravelMaterial() {
     metalness: 0,
     envMapIntensity: 0.42
   });
+  mat.userData.owned = true;
+  return mat;
 }
 function createMetalMaterial(manager) {
   const c = document.createElement("canvas");
@@ -26724,6 +27261,7 @@ function createMetalMaterial(manager) {
     envMapIntensity: 1,
     side: DoubleSide
   });
+  mat.userData.owned = true;
   return mat;
 }
 function createFoliageMaterial(manager) {
@@ -26770,6 +27308,83 @@ function createBarkMaterial(manager) {
   });
   return mat;
 }
+function createBlossomMaterial(manager) {
+  const map = loadTex(manager, FUJI + "somei.webp", true, false);
+  const mat = new MeshStandardMaterial({
+    map,
+    alphaTest: 0.36,
+    side: DoubleSide,
+    roughness: 0.86,
+    metalness: 0,
+    color: 16777215,
+    envMapIntensity: 0.34,
+    emissive: 3286058,
+    emissiveIntensity: 0.42
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float aShade;\nvarying float vShade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvShade = aShade;");
+    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vShade;").replace("#include <map_fragment>", `#include <map_fragment>
+  {
+    // somei is a cool pale pink; warm it slightly and let the low boughs sink into shade
+    float l = dot(diffuseColor.rgb, vec3(0.32, 0.5, 0.18));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(1.06, 0.82, 0.88), 0.22);
+    diffuseColor.rgb *= mix(0.62, 1.10, clamp(vShade, 0.0, 1.2));
+    // translucency lift so blossom clouds stay luminous against a dark conifer backdrop
+    diffuseColor.rgb += vec3(0.055, 0.036, 0.042);
+  }`);
+  };
+  mat.customProgramCacheKey = () => "touge-blossom-v1";
+  return mat;
+}
+function createSakuraBarkMaterial(manager) {
+  const map = loadTex(manager, FUJI + "yamazakura.webp", true);
+  map.repeat.set(1.4, 1.4);
+  const mat = new MeshStandardMaterial({
+    map,
+    roughness: 0.88,
+    metalness: 0,
+    color: 15786196,
+    envMapIntensity: 0.3,
+    emissive: 1708560,
+    emissiveIntensity: 1
+  });
+  return mat;
+}
+function createFarBlossomMaterial() {
+  const mat = new MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0,
+    color: 16777215,
+    envMapIntensity: 0.26,
+    side: DoubleSide,
+    emissive: 2759970,
+    emissiveIntensity: 0.35
+  });
+  mat.customProgramCacheKey = () => "touge-farblossom-v1";
+  return mat;
+}
+function createTuftMaterial(manager) {
+  const map = loadTex(manager, FUJI + "tufts.webp", true, false);
+  const mat = new MeshStandardMaterial({
+    map,
+    alphaTest: 0.42,
+    side: DoubleSide,
+    roughness: 0.92,
+    metalness: 0,
+    color: 13226690,
+    envMapIntensity: 0.3
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      {
+        float l = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.62, 0.86, 0.56), 0.30);
+      }`);
+  };
+  mat.customProgramCacheKey = () => "touge-tuft-v1";
+  return mat;
+}
 function createFarConiferMaterial(manager) {
   const dir = TEX + "foliage/";
   const map = loadTex(manager, dir + "fir_tree_01_twig_diff_2k.jpg", true, false);
@@ -26796,6 +27411,14 @@ function createFarConiferMaterial(manager) {
   };
   mat.customProgramCacheKey = () => "touge-farconifer-v6";
   return mat;
+}
+function createPropsMaterial() {
+  return new MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.58,
+    metalness: 0.08,
+    envMapIntensity: 0.5
+  });
 }
 function createRockMaterialFromGLTF(mat) {
   mat.envMapIntensity = 0.5;
@@ -27158,6 +27781,199 @@ function buildConiferFar(seed = 11) {
   g.computeBoundingSphere();
   return g;
 }
+var BLOSSOM_REG = [
+  { vBot: 0.505, vTop: 0.995 },
+  { vBot: 5e-3, vTop: 0.495 }
+];
+function pushBlossom(pos, nor, uv, shade, idx, len, w, lift, matrix, normal, reg, sh) {
+  const base = pos.length / 3;
+  const v = new Vector3();
+  const cols = [0, 0.5, 1];
+  for (let c = 0; c < 3; c++) {
+    const t = cols[c];
+    const arch = lift * len * Math.sin(Math.PI * t * 0.85);
+    for (let r = 0; r < 2; r++) {
+      const y = r === 0 ? -w * 0.24 : w * 0.76;
+      v.set(t * len, y + arch, 0).applyMatrix4(matrix);
+      pos.push(v.x, v.y, v.z);
+      nor.push(normal.x, normal.y, normal.z);
+      shade.push(sh);
+    }
+  }
+  uv.push(0, reg.vBot, 0, reg.vTop, 0.5, reg.vBot, 0.5, reg.vTop, 1, reg.vBot, 1, reg.vTop);
+  for (let c = 0; c < 2; c++) {
+    const a = base + c * 2, b = a + 1, d = a + 2, e = a + 3;
+    idx.push(a, d, b, b, d, e);
+  }
+}
+function sakuraCrown(rnd, fpos, fnor, fuv, fshade, fidx, cards, radius, liftBias) {
+  const mT = new Matrix4(), mRy = new Matrix4(), mRz = new Matrix4(), mRx = new Matrix4();
+  const m = new Matrix4(), n = new Vector3();
+  const addCard = (y, phi, len, droop, roll, region, shade) => {
+    mT.makeTranslation(0, y, 0);
+    mRy.makeRotationY(phi);
+    mRz.makeRotationZ(-droop);
+    mRx.makeRotationX(roll);
+    m.copy(mT).multiply(mRy).multiply(mRz).multiply(mRx);
+    n.set(0.12, 0.8, 0.38).applyMatrix4(mRx);
+    n.applyMatrix4(mRz);
+    n.applyMatrix4(mRy).normalize();
+    const w = len * (0.86 + 0.24 * rnd());
+    pushBlossom(fpos, fnor, fuv, fshade, fidx, len, w, 0.2 + liftBias * 0.18, m, n, region, shade);
+  };
+  for (let i = 0; i < cards; i++) {
+    const t = i / (cards - 1);
+    const y = 0.4 + 0.44 * Math.pow(t, 0.92) + (rnd() - 0.5) * 0.035;
+    const R = radius * (0.34 + 0.66 * (1 - t)) * (0.86 + 0.22 * (1 - t));
+    const phi = i * 2.39996 + rnd() * 0.5;
+    const len = R * (0.84 + 0.34 * rnd());
+    const droop = 0.02 + 0.2 * rnd() + 0.12 * (t - 0.42);
+    const roll = (rnd() < 0.5 ? -1 : 1) * (0.42 + 0.46 * rnd());
+    const region = i % 3 === 0 ? BLOSSOM_REG[1] : BLOSSOM_REG[0];
+    const shade = 0.52 + 0.46 * t + (rnd() - 0.5) * 0.16;
+    addCard(y, phi, len, droop, roll, region, shade);
+  }
+  const tops = Math.max(3, Math.round(cards * 0.22));
+  for (let k = 0; k < tops; k++) {
+    const phi = k * 2.1 + 0.4 + rnd() * 0.5;
+    const len = radius * (0.34 + 0.16 * rnd());
+    addCard(0.8 + 0.09 * rnd(), phi, len, -0.52 - 0.2 * rnd(), (rnd() - 0.5) * 0.5, k % 2 ? BLOSSOM_REG[1] : BLOSSOM_REG[0], 1.02 + 0.12 * rnd());
+  }
+}
+function sakuraTrunk(tpos, tnor, tuv, tidx, ys, radii, sides, bendX, bendZ) {
+  const RINGS = ys.length - 1;
+  for (let r = 0; r <= RINGS; r++) {
+    const y = ys[r], rad = radii[r];
+    const bx = Math.sin(y * 3.3) * bendX, bz = Math.cos(y * 2.4) * bendZ;
+    for (let s = 0; s <= sides; s++) {
+      const a = s / sides * Math.PI * 2;
+      const cx = Math.cos(a), cz = Math.sin(a);
+      const flare = r === 0 ? 1 + 0.22 * Math.sin(a * 5 + 0.7) : 1;
+      tpos.push(cx * rad * flare + bx, y, cz * rad * flare + bz);
+      tnor.push(cx, 0.12, cz);
+      tuv.push(s / sides * 2.2, y * 3.8);
+    }
+  }
+  for (let r = 0; r < RINGS; r++) for (let s = 0; s < sides; s++) {
+    const a = r * (sides + 1) + s, b = a + sides + 1;
+    tidx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+}
+function buildSakuraNear(seed = 21) {
+  const rnd = rng32(seed);
+  const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
+  const tpos = [], tnor = [], tuv = [], tidx = [];
+  sakuraCrown(rnd, fpos, fnor, fuv, fshade, fidx, 20, 0.43, 0);
+  sakuraTrunk(
+    tpos,
+    tnor,
+    tuv,
+    tidx,
+    [0, 0.09, 0.2, 0.31, 0.42, 0.52, 0.6],
+    [0.074, 0.06, 0.051, 0.044, 0.037, 0.031, 0.024],
+    8,
+    0.032,
+    0.02
+  );
+  const foliage = new BufferGeometry();
+  foliage.setAttribute("position", new Float32BufferAttribute(fpos, 3));
+  foliage.setAttribute("normal", new Float32BufferAttribute(fnor, 3));
+  foliage.setAttribute("uv", new Float32BufferAttribute(fuv, 2));
+  foliage.setAttribute("aShade", new Float32BufferAttribute(fshade, 1));
+  foliage.setIndex(fidx);
+  foliage.computeBoundingSphere();
+  const trunk = new BufferGeometry();
+  trunk.setAttribute("position", new Float32BufferAttribute(tpos, 3));
+  trunk.setAttribute("normal", new Float32BufferAttribute(tnor, 3));
+  trunk.setAttribute("uv", new Float32BufferAttribute(tuv, 2));
+  trunk.setIndex(tidx);
+  trunk.normalizeNormals();
+  trunk.computeBoundingSphere();
+  return { foliage, trunk };
+}
+function buildSakuraMid(seed = 23) {
+  const rnd = rng32(seed);
+  const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
+  const tpos = [], tnor = [], tuv = [], tidx = [];
+  sakuraCrown(rnd, fpos, fnor, fuv, fshade, fidx, 11, 0.46, 1);
+  sakuraTrunk(tpos, tnor, tuv, tidx, [0, 0.2, 0.42, 0.56], [0.07, 0.05, 0.038, 0.028], 5, 0.03, 0.02);
+  const foliage = new BufferGeometry();
+  foliage.setAttribute("position", new Float32BufferAttribute(fpos, 3));
+  foliage.setAttribute("normal", new Float32BufferAttribute(fnor, 3));
+  foliage.setAttribute("uv", new Float32BufferAttribute(fuv, 2));
+  foliage.setAttribute("aShade", new Float32BufferAttribute(fshade, 1));
+  foliage.setIndex(fidx);
+  foliage.computeBoundingSphere();
+  const trunk = new BufferGeometry();
+  trunk.setAttribute("position", new Float32BufferAttribute(tpos, 3));
+  trunk.setAttribute("normal", new Float32BufferAttribute(tnor, 3));
+  trunk.setAttribute("uv", new Float32BufferAttribute(tuv, 2));
+  trunk.setIndex(tidx);
+  trunk.normalizeNormals();
+  trunk.computeBoundingSphere();
+  return { foliage, trunk };
+}
+function buildSakuraFar(seed = 27) {
+  const rnd = rng32(seed);
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  const SEG = 10, TIERS = 5;
+  for (let k = 0; k < TIERS; k++) {
+    const t = k / (TIERS - 1);
+    const cy = 0.43 + 0.5 * t;
+    const rad = 0.5 * Math.pow(1 - 0.82 * t, 0.62);
+    const yBot = cy - 0.055, yTop = cy + 0.085;
+    const base = pos.length / 3;
+    for (let s = 0; s <= SEG; s++) {
+      const a = (k * 0.57 + s / SEG) * Math.PI * 2;
+      const cx = Math.cos(a), sz = Math.sin(a);
+      const rr = rad * (0.82 + 0.3 * rnd());
+      const rTop = rr * 0.72;
+      pos.push(cx * rr, yBot - 0.025 * rnd(), sz * rr);
+      nor.push(cx * 0.86, -0.32, sz * 0.86);
+      uv.push(s / SEG * 1.4 + k * 0.31, 0.2 + t * 0.5);
+      const sh = 0.56 + 0.34 * t + (rnd() - 0.5) * 0.14;
+      col.push(0.62 * sh, 0.42 * sh, 0.5 * sh);
+      pos.push(cx * rTop, yTop + 0.022 * rnd(), sz * rTop);
+      nor.push(cx * 0.46, 0.88, sz * 0.46);
+      uv.push(s / SEG * 1 + k * 0.31, 0.5 + t * 0.5);
+      col.push(0.97 * sh, 0.82 * sh, 0.89 * sh);
+    }
+    for (let s = 0; s < SEG; s++) {
+      const a = base + s * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, c, b, b, c, d);
+    }
+    const apex = pos.length / 3;
+    pos.push(0, cy + 0.135, 0);
+    nor.push(0, 1, 0);
+    uv.push(0.5, 0.8 + t * 0.2);
+    col.push(0.92, 0.74, 0.82);
+    for (let s = 0; s < SEG; s++) idx.push(base + s * 2 + 1, base + (s + 1) * 2 + 1, apex);
+  }
+  for (let s = 0; s <= SEG; s++) {
+    const a = s / SEG * Math.PI * 2, cx = Math.cos(a), sz = Math.sin(a);
+    pos.push(cx * 0.3, 0.46, sz * 0.3);
+    nor.push(cx * 0.2, -1, sz * 0.2);
+    uv.push(s / SEG, 0.1);
+    col.push(0.3, 0.17, 0.22);
+  }
+  {
+    const base = pos.length / 3 - (SEG + 1), apex = base;
+    pos.push(0, 0.415, 0);
+    nor.push(0, -1, 0);
+    uv.push(0.5, 0.1);
+    col.push(0.26, 0.14, 0.19);
+    for (let s = 0; s < SEG; s++) idx.push(apex + SEG + 1, base + s + 1, base + s);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new Float32BufferAttribute(nor, 3));
+  g.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  g.setAttribute("color", new Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.normalizeNormals();
+  g.computeBoundingSphere();
+  return g;
+}
 function buildShrubCard() {
   const pos = [], nor = [], uv = [], shade = [], idx = [];
   const q = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
@@ -27314,7 +28130,112 @@ function buildRidgeLayer(radius, hBase, hAmp, colLowHex, colHighHex, seed, segs 
   m.renderOrder = -4;
   return m;
 }
+function makeFujiMaterial(tex) {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    side: DoubleSide,
+    uniforms: { uMap: { value: tex }, uHaze: { value: new Color(13821684) } },
+    vertexShader: (
+      /* glsl */
+      `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform sampler2D uMap; uniform vec3 uHaze; varying vec2 vUv;
+      void main() {
+        // crop to the cone and its cloud shoulders
+        vec2 uv = vec2(0.12 + vUv.x * 0.76, 0.02 + vUv.y * 0.96);
+        vec3 c = texture2D(uMap, uv).rgb;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, 0.94);
+        // morning haze washes the foot of the mountain and softens the artwork's blue
+        float foot = smoothstep(0.66, 0.0, vUv.y);
+        c = mix(c, uHaze * 0.86, clamp(0.08 + foot * 0.55, 0.0, 0.74));
+        c *= vec3(0.97, 0.98, 1.0);
+        float ex = smoothstep(0.0, 0.13, vUv.x) * smoothstep(1.0, 0.87, vUv.x);
+        float ey = smoothstep(1.0, 0.78, vUv.y);
+        gl_FragColor = vec4(c * 0.96, ex * ey * 0.98);
+      }
+    `
+    )
+  });
+}
+var UNIT_BOX = new BoxGeometry(1, 1, 1);
+var PEBBLE_GEOS = [0, 1, 2].map((k) => {
+  const rnd = rng32(9001 + k * 77);
+  const g = new IcosahedronGeometry(1, 0);
+  const p = g.attributes.position;
+  const cache = /* @__PURE__ */ new Map();
+  for (let i = 0; i < p.count; i++) {
+    const key = `${p.getX(i).toFixed(2)},${p.getY(i).toFixed(2)},${p.getZ(i).toFixed(2)}`;
+    let o = cache.get(key);
+    if (!o) {
+      o = [0.78 + rnd() * 0.42, 0.62 + rnd() * 0.42, 0.78 + rnd() * 0.42];
+      cache.set(key, o);
+    }
+    p.setXYZ(i, p.getX(i) * o[0], p.getY(i) * o[1], p.getZ(i) * o[2]);
+  }
+  g.computeVertexNormals();
+  return g;
+});
+function appendProp(dst, geo, matrix, r, g, b) {
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  const nm = new Matrix3().getNormalMatrix(matrix);
+  const base = dst.pos.length / 3;
+  const v = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).applyMatrix4(matrix);
+    dst.pos.push(v.x, v.y, v.z);
+    v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
+    dst.nor.push(v.x, v.y, v.z);
+    dst.col.push(r, g, b);
+  }
+  if (geo.index) {
+    const ia = geo.index.array;
+    for (let i = 0; i < ia.length; i++) dst.idx.push(base + ia[i]);
+  } else for (let i = 0; i < p.count; i++) dst.idx.push(base + i);
+}
+var TUFT_REG = [
+  { u0: 0, u1: 0.5, v0: 0.75, v1: 1 },
+  // tall meadow grass
+  { u0: 0.5, u1: 1, v0: 0.75, v1: 1 },
+  // sedge
+  { u0: 0.5, u1: 1, v0: 0.5, v1: 0.75 },
+  // mugwort
+  { u0: 0, u1: 0.5, v0: 0.25, v1: 0.5 },
+  // daisies
+  { u0: 0.5, u1: 1, v0: 0.25, v1: 0.5 },
+  // yellow alpine flowers
+  { u0: 0.5, u1: 1, v0: 0, v1: 0.25 }
+  // lupins
+];
+function pushTuftCard(pos, nor, uv, idx, m, w, h, reg, ny) {
+  const base = pos.length / 3;
+  const v = new Vector3();
+  const corners = [[-w * 0.5, 0, 0], [w * 0.5, 0, 0], [w * 0.5, h, 0], [-w * 0.5, h, 0]];
+  for (let i = 0; i < 4; i++) {
+    v.set(corners[i][0] + (i >= 2 ? w * 0.06 : 0), corners[i][1], corners[i][2]).applyMatrix4(m);
+    pos.push(v.x, v.y, v.z);
+    nor.push(ny.x, ny.y, ny.z);
+  }
+  uv.push(reg.u0, reg.v0, reg.u1, reg.v0, reg.u1, reg.v1, reg.u0, reg.v1);
+  idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+function roadSurfaceY(f, d) {
+  return f.y + 0.012 - Math.abs(d) * 6e-3 + (1 - Math.min(1, Math.abs(d) / ROAD_HALF)) * 0.035;
+}
 function makeWorldKit(manager, assets) {
+  const fujiTex = new TextureLoader(manager).load(FUJI + "fuji.webp");
+  fujiTex.colorSpace = SRGBColorSpace;
+  fujiTex.wrapS = fujiTex.wrapT = ClampToEdgeWrapping;
+  fujiTex.anisotropy = 4;
   const kit = {
     roadMat: createRoadMaterial(manager),
     terrainMat: createTerrainMaterial(manager),
@@ -27323,16 +28244,35 @@ function makeWorldKit(manager, assets) {
     foliageMat: createFoliageMaterial(manager),
     barkMat: createBarkMaterial(manager),
     farMat: createFarConiferMaterial(manager),
+    blossomMat: createBlossomMaterial(manager),
+    sakuraBarkMat: createSakuraBarkMaterial(manager),
+    farBlossomMat: createFarBlossomMaterial(),
+    tuftMat: createTuftMaterial(manager),
+    propsMat: createPropsMaterial(),
+    fujiTex,
     near: buildConiferNear(7),
     mid: buildConiferMid(9),
     far: buildConiferFar(11),
-    shrub: buildShrubCard()
+    shrub: buildShrubCard(),
+    sakuraNear: buildSakuraNear(21),
+    sakuraMid: buildSakuraMid(23),
+    sakuraFar: buildSakuraFar(27)
   };
   kit.near.foliage.userData.owned = false;
   kit.near.trunk.userData.owned = false;
   kit.mid.foliage.userData.owned = false;
   kit.far.userData.owned = false;
   kit.shrub.userData.owned = false;
+  kit.sakuraNear.foliage.userData.owned = false;
+  kit.sakuraNear.trunk.userData.owned = false;
+  kit.sakuraMid.foliage.userData.owned = false;
+  kit.sakuraMid.trunk.userData.owned = false;
+  kit.sakuraFar.userData.owned = false;
+  kit._baseGravel = kit.gravelMat.color.clone();
+  kit._baseFoliage = kit.foliageMat.color.clone();
+  kit._baseFar = kit.farMat.color.clone();
+  kit._baseBark = kit.barkMat.color.clone();
+  kit._baseBlossom = kit.blossomMat.color.clone();
   return kit;
 }
 var WorldStreamer = class {
@@ -27340,6 +28280,7 @@ var WorldStreamer = class {
     this.scene = scene;
     this.kit = kit;
     this.assets = assets;
+    this.mode = "pine";
     this.group = new Group();
     this.group.name = "world";
     scene.add(this.group);
@@ -27361,9 +28302,11 @@ var WorldStreamer = class {
     this.ridges = new Group();
     this.ridges.name = "ridges";
     scene.add(this.ridges);
-    this.ridges.add(buildRidgeLayer(520, 44, 58, 7440010, 2900291, 3, 224));
-    this.ridges.add(buildRidgeLayer(820, 88, 98, 8492439, 4018773, 7, 192));
-    this.ridges.add(buildRidgeLayer(1160, 152, 150, 9676198, 5663342, 13, 160));
+    const r1 = buildRidgeLayer(520, 44, 58, 7440010, 2900291, 3, 224);
+    const r2 = buildRidgeLayer(820, 88, 98, 8492439, 4018773, 7, 192);
+    const r3 = buildRidgeLayer(1160, 152, 150, 9676198, 5663342, 13, 160);
+    this.ridgeMats = [r1.material, r2.material, r3.material];
+    this.ridges.add(r1, r2, r3);
     const floor = new Mesh(
       new CircleGeometry(1500, 40),
       new MeshBasicMaterial({ color: 6453114, fog: false, depthWrite: false })
@@ -27372,10 +28315,50 @@ var WorldStreamer = class {
     floor.position.y = -150;
     floor.renderOrder = -5;
     this.ridges.add(floor);
+    this.floor = floor;
+    this.fuji = new Mesh(new PlaneGeometry(1780, 800), makeFujiMaterial(kit.fujiTex));
+    this.fuji.position.set(180, 262, 1230);
+    this.fuji.frustumCulled = false;
+    this.fuji.renderOrder = -6;
+    this.fuji.visible = false;
+    this.fuji.name = "fujiVista";
+    this.ridges.add(this.fuji);
+    this._applyBackdrop("pine");
   }
   updateBackdrop(camera) {
     if (!this.ridges) return;
     this.ridges.position.set(camera.position.x, camera.position.y - 12, camera.position.z);
+  }
+  _applyBackdrop(id) {
+    const m = MODES[id] || MODES.pine, k = this.kit, tint = m.ridgeTint || [1, 1, 1];
+    for (const mat of this.ridgeMats) mat.color.setRGB(tint[0], tint[1], tint[2]);
+    this.ridges.scale.set(1, m.ridgeScale ?? 1, 1);
+    this.floor.material.color.set(m.floor ?? 6453114);
+    if (this.fuji) {
+      this.fuji.visible = !!m.fuji;
+      this.fuji.material.uniforms.uHaze.value.set(m.fog);
+    }
+    const tt = m.terrainTint || [1, 1, 1], br = m.bright || 0;
+    k.gravelMat.color.copy(k._baseGravel).multiply(new Color(tt[0], tt[1], tt[2])).multiplyScalar(1 + 0.42 * br);
+    const fol = 1 + 0.2 * br;
+    k.foliageMat.color.copy(k._baseFoliage).multiplyScalar(fol);
+    k.farMat.color.copy(k._baseFar).multiplyScalar(fol);
+    k.barkMat.color.copy(k._baseBark).multiplyScalar(1 + 0.25 * br);
+    k.blossomMat.color.copy(k._baseBlossom);
+  }
+  // Switch scenery mode: repaint the backdrop and rebuild streamed chunks around the player.
+  setMode(id, playerS = START_S) {
+    if (!MODES[id]) return;
+    const changed = this.mode !== id;
+    this.mode = id;
+    this._applyBackdrop(id);
+    if (!changed || !this.road) return;
+    for (const ch of this.chunks.values()) this._disposeChunk(ch);
+    this.chunks.clear();
+    this.queue.length = 0;
+    const ci0 = Math.floor(playerS / CHUNK);
+    for (let ci = Math.max(0, ci0 - 2); ci <= ci0 + Math.ceil(AHEAD / CHUNK) + 1; ci++) this._buildChunk(ci);
+    this.updateLOD(playerS, true);
   }
   setSeed(seed, startS = START_S) {
     this.seed = seed >>> 0;
@@ -27413,14 +28396,16 @@ var WorldStreamer = class {
     for (const [ci, ch] of this.chunks) {
       const near = ch.c1 > playerS - 22 && ch.c0 < playerS + 52;
       const mid = ch.c1 > playerS - 60 && ch.c0 < playerS + 136;
-      if (ch.treeNearFoliage) {
-        ch.treeNearFoliage.visible = near;
-        ch.treeNearTrunk.visible = near;
-        ch.treeMid.visible = !near && mid;
-        ch.treeFar.visible = !near && !mid;
-        const shadowed = ch.c1 > playerS - 26 && ch.c0 < playerS + 38;
-        ch.treeNearFoliage.castShadow = shadowed;
-        ch.treeNearTrunk.castShadow = shadowed;
+      const shadowed = ch.c1 > playerS - 26 && ch.c0 < playerS + 38;
+      if (ch.lods) {
+        for (const set of ch.lods) {
+          for (const o of set.near) {
+            o.im.visible = near;
+            if (o.cast) o.im.castShadow = shadowed;
+          }
+          for (const o of set.mid) o.im.visible = !near && mid;
+          for (const o of set.far) o.im.visible = !near && !mid;
+        }
       }
       for (const m of ch.nearOnly) m.visible = near;
     }
@@ -27432,19 +28417,61 @@ var WorldStreamer = class {
     this.group.remove(ch.group);
     ch.group.traverse((o) => {
       if (o.isInstancedMesh) o.dispose();
-      if (o.isMesh && o.geometry && o.geometry.userData.owned !== false) o.geometry.dispose();
+      if (o.isMesh && o.geometry && o.geometry.userData && o.geometry.userData.owned !== false && !o.geometry.userData.shared) o.geometry.dispose();
     });
+  }
+  // Instanced three-tier tree set (near cards + trunk / mid cards / far solid crowns).
+  _addTreeSet(group, trees, spec) {
+    const n = trees.length;
+    if (!n) return null;
+    const m = this._m, q = this._q, e = this._e, v = this._v, sc = this._s;
+    const mk = (geo, mat, cast) => {
+      const im = new InstancedMesh(geo, mat, n);
+      im.castShadow = !!cast;
+      im.receiveShadow = false;
+      return im;
+    };
+    const near = (spec.near || []).map((p) => ({ im: mk(p.geo, p.mat, spec.castShadow && p.cast !== false), cast: !!(spec.castShadow && p.cast !== false) }));
+    const mid = (spec.mid || []).map((p) => ({ im: mk(p.geo, p.mat, false) }));
+    const far = spec.far ? [{ im: mk(spec.far.geo, spec.far.mat, false) }] : [];
+    const all = [...near, ...mid, ...far];
+    for (let i = 0; i < n; i++) {
+      const t = trees[i];
+      q.setFromEuler(e.set(t.tx, t.rot, t.tz, "YXZ"));
+      v.set(t.x, t.y, t.z);
+      sc.set(t.h * t.w, t.h, t.h * t.w);
+      m.compose(v, q, sc);
+      for (const o of all) o.im.setMatrixAt(i, m);
+    }
+    for (const o of all) {
+      o.im.instanceMatrix.needsUpdate = true;
+      o.im.computeBoundingSphere?.();
+      o.im.visible = false;
+      group.add(o.im);
+    }
+    return { near, mid, far };
   }
   // ------------------------------------------------------------ chunk construction
   _buildChunk(ci) {
     const t0 = performance.now();
+    let tm = t0;
+    const timing = this.timing || (this.timing = {});
+    const lap = (k) => {
+      const n = performance.now();
+      timing[k] = (timing[k] || 0) + (n - tm);
+      tm = n;
+    };
     const road = this.road, kit = this.kit;
     const c0 = ci * CHUNK, c1 = c0 + CHUNK;
     const group = new Group();
     group.name = "chunk" + ci;
     const nearOnly = [];
+    const lods = [];
     const rng = rng32((this.seed ^ 2654435769) + Math.imul(ci + 1, 2246822507) >>> 0);
     road.ensure(c1 + 8);
+    const mode = this.mode;
+    const sakuraMode = mode === "sakura";
+    const fujiMode = mode === "fuji";
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP);
       const lat = [-ROAD_HALF, -ROAD_HALF * 0.74, -ROAD_HALF * 0.38, 0, ROAD_HALF * 0.38, ROAD_HALF * 0.74, ROAD_HALF];
@@ -27484,6 +28511,7 @@ var WorldStreamer = class {
       mesh.name = "road";
       group.add(mesh);
     }
+    lap("road");
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP), nR = rows + 3;
       const f = {};
@@ -27523,6 +28551,7 @@ var WorldStreamer = class {
         group.add(mesh);
       }
     }
+    lap("shoulder");
     {
       const rows = Math.ceil(CHUNK / TERRAIN_STEP);
       const f = {};
@@ -27584,6 +28613,7 @@ var WorldStreamer = class {
       mesh.name = "terrain";
       group.add(mesh);
     }
+    lap("terrain");
     {
       const prof = [[0, 0], [0.08, 0.05], [0.22, 0.082], [0.36, 0.058], [0.5, 0.014], [0.64, 0.058], [0.78, 0.082], [0.92, 0.05], [1, 0]];
       const stepS = 1;
@@ -27642,14 +28672,14 @@ var WorldStreamer = class {
       posts.computeBoundingSphere?.();
       group.add(posts);
       const reflGeo = new BoxGeometry(0.06, 0.09, 0.03);
-      const reflMat = new MeshStandardMaterial({ color: 14278112, roughness: 0.35, metalness: 0.2, emissive: 2237478 });
-      const nRefl = Math.floor(CHUNK / 8);
-      const refl = new InstancedMesh(reflGeo, reflMat, nRefl);
+      if (!kit.reflMat) kit.reflMat = new MeshStandardMaterial({ color: 14278112, roughness: 0.35, metalness: 0.2, emissive: 2237478 });
+      const nRefl = Math.floor(CHUNK / 16);
+      const refl = new InstancedMesh(reflGeo, kit.reflMat, nRefl);
       for (let k = 0; k < nRefl; k++) {
         const s = c0 + 5.3 + k * 16;
         road.frameAt(s, f);
         const d = GUARD_LAT + 0.085;
-        const fx = f.x + f.rx * d + f.tx * 0, fz = f.z + f.rz * d;
+        const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(0, f.h, 0));
         m.compose(this._v.set(fx, f.y + 0.62, fz), this._q, this._s.set(1, 1, 1));
         refl.setMatrixAt(k, m);
@@ -27657,6 +28687,93 @@ var WorldStreamer = class {
       refl.instanceMatrix.needsUpdate = true;
       group.add(refl);
     }
+    lap("rail");
+    {
+      const props = { pos: [], nor: [], col: [], idx: [] };
+      const f = {};
+      const basis = new Matrix4(), loc = new Matrix4(), out = new Matrix4();
+      const X = new Vector3(), Y = new Vector3(0, 1, 0), Z = new Vector3(), P = new Vector3();
+      const IDQ = new Quaternion(), IDS = new Vector3(1, 1, 1);
+      const frameMatrix = (fr) => {
+        X.set(fr.rx, 0, fr.rz);
+        Z.set(-Math.sin(fr.h), 0, -Math.cos(fr.h));
+        basis.makeBasis(X, Y, Z);
+        return basis;
+      };
+      const addLocal = (fr, wx, wy, wz, lx, ly, lz, sx, sy, sz, rz, col, geo = UNIT_BOX) => {
+        frameMatrix(fr);
+        P.set(wx, wy, wz);
+        basis.setPosition(P);
+        loc.compose(new Vector3(lx, ly, lz), new Quaternion().setFromEuler(new Euler(0, 0, rz || 0)), new Vector3(sx, sy, sz));
+        out.multiplyMatrices(basis, loc);
+        appendProp(props, geo, out, col[0], col[1], col[2]);
+      };
+      let lastBoardS = -1e9;
+      for (let s = c0 - 3; s <= c1 + 3; s += 1.5) {
+        road.frameAt(s, f);
+        if (Math.abs(f.k) < 0.044 || s - lastBoardS < 5.6) continue;
+        lastBoardS = s;
+        const turnLeft = f.k > 0;
+        const side = turnLeft ? 1 : -1;
+        const d = side > 0 ? BANK_EDGE + 0.62 : -(BANK_EDGE + 0.22);
+        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
+        const wy = f.y + (side > 0 ? 1.04 : 1.16);
+        addLocal(f, wx, wy, wz, 0, 0, 0, 0.98, 0.52, 0.05, 0, [0.78, 0.78, 0.74]);
+        addLocal(f, wx, wy, wz, -0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.3, 0.31, 0.32]);
+        addLocal(f, wx, wy, wz, 0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.3, 0.31, 0.32]);
+        addLocal(f, wx, wy, wz, 0, 0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
+        addLocal(f, wx, wy, wz, 0, -0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
+        const dir = turnLeft ? -1 : 1;
+        for (let j = 0; j < 3; j++) {
+          const cx = -0.29 + j * 0.29;
+          addLocal(f, wx, wy, wz, cx - dir * 0.045, 0.072, 0.034, 0.25, 0.062, 0.014, 0.86 * dir, [1.05, 0.36, 0.02]);
+          addLocal(f, wx, wy, wz, cx - dir * 0.045, -0.072, 0.034, 0.25, 0.062, 0.014, -0.86 * dir, [1.05, 0.36, 0.02]);
+        }
+      }
+      for (let k = 0; k < Math.ceil(CHUNK / 16); k++) {
+        const s = c0 + 6 + k * 16;
+        road.frameAt(s, f);
+        const d = BANK_EDGE + 0.3;
+        const gy = f.y + groundOffset(d, s);
+        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
+        addLocal(f, wx, gy + 0.33, wz, 0, 0, 0, 0.075, 0.86, 0.075, 0, [0.8, 0.81, 0.78]);
+        addLocal(f, wx, gy + 0.6, wz, 0, 0, 0.04, 0.078, 0.1, 0.012, 0, [1, 0.3, 0.02]);
+        addLocal(f, wx, gy + 0.6, wz, 0, 0, 0, 0.08, 0.03, 0.082, 0, [0.1, 0.1, 0.1]);
+      }
+      for (let k = 0; k < 4; k++) {
+        const s = c0 + 3.2 + k * 9 + (rng() - 0.5) * 1.5;
+        road.frameAt(s, f);
+        const d = 3.94, wx = f.x + f.rx * d, wz = f.z + f.rz * d, wy = roadSurfaceY(f, d) + 8e-3;
+        addLocal(f, wx, wy, wz, 0, 0, 0, 0.46, 0.016, 0.32, 0, [0.16, 0.165, 0.175]);
+        for (let j = 0; j < 4; j++) addLocal(f, wx, wy, wz, 0, 0.01, -0.105 + j * 0.07, 0.36, 0.01, 0.032, 0, [0.025, 0.027, 0.03]);
+      }
+      for (let i = 0; i < 15; i++) {
+        const s = c0 + rng() * CHUNK;
+        const side = rng() < 0.66 ? 1 : -1;
+        const t = 0.14 + rng() * rng() * 1.15;
+        const d = side * (ROAD_HALF + t * 0.55);
+        road.frameAt(s, f);
+        const gy = f.y + groundOffset(d, s) - 5e-3 + (t < 0.35 ? 0.03 : 0);
+        const sc = 0.045 + rng() * rng() * 0.13;
+        this._q.setFromEuler(this._e.set(rng() * 6.28, rng() * 6.28, rng() * 6.28));
+        this._m.compose(this._v.set(f.x + f.rx * d, gy, f.z + f.rz * d), this._q, this._s.set(sc, sc * (0.55 + rng() * 0.35), sc * (0.8 + rng() * 0.4)));
+        const g = 0.2 + rng() * 0.26;
+        appendProp(props, PEBBLE_GEOS[i % 3], this._m, g * 1.06, g, g * 0.9);
+      }
+      if (props.idx.length) {
+        const g = new BufferGeometry();
+        g.setAttribute("position", new Float32BufferAttribute(props.pos, 3));
+        g.setAttribute("normal", new Float32BufferAttribute(props.nor, 3));
+        g.setAttribute("color", new Float32BufferAttribute(props.col, 3));
+        g.setIndex(props.idx);
+        const mesh = new Mesh(g, kit.propsMat);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.name = "props";
+        group.add(mesh);
+      }
+    }
+    lap("props");
     {
       const lists = /* @__PURE__ */ new Map();
       const f = {};
@@ -27664,7 +28781,6 @@ var WorldStreamer = class {
         const set = this.assets.rockSets[setIdx];
         const base = set.variants[variantIdx % set.variants.length];
         road.frameAt(s, f);
-        const side = d >= 0 ? 1 : -1;
         const gy = f.y + groundOffset(d, s);
         const x = f.x + f.rx * d, z = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(tiltX, rotY, tiltZ, "YXZ"));
@@ -27679,7 +28795,6 @@ var WorldStreamer = class {
         const s = c0 + 2 + rng() * (CHUNK - 4);
         const t = 1.4 + rng() * 5.4;
         const setIdx = rng() < 0.6 ? 0 : 1;
-        const setV = this.assets.rockSets[setIdx].variants;
         const v = setIdx === 0 ? rng() < 0.62 ? 2 : 1 : rng() < 0.5 ? 1 : 3;
         place(setIdx, v, s, BANK_EDGE + t, 2 + rng() * 2.8, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55);
       }
@@ -27719,10 +28834,11 @@ var WorldStreamer = class {
         group.add(mesh);
       }
     }
+    lap("rocks");
     {
       const f = {};
       const buildVeg = (asset, count, bands, sMin, sScale, spread) => {
-        if (!asset || !asset.variants.length) return;
+        if (!asset || !asset.variants.length || count <= 0) return;
         const light = asset.variants.filter((g) => (g.index ? g.index.count : g.attributes.position.count) / 3 < 360);
         const pool = light.length ? light : asset.variants;
         const glist = [];
@@ -27753,11 +28869,12 @@ var WorldStreamer = class {
         group.add(mesh);
         nearOnly.push(mesh);
       };
-      buildVeg(this.assets.fern, Math.round((10 + Math.floor(rng() * 5)) * this.quality.fernChance), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1, 1);
-      buildVeg(this.assets.grass, Math.round((18 + Math.floor(rng() * 7)) * this.quality.fernChance), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1);
+      const fernC = this.quality.fernChance * (sakuraMode ? 0.75 : 1);
+      buildVeg(this.assets.fern, Math.round((10 + Math.floor(rng() * 5)) * fernC), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1, 1);
+      buildVeg(this.assets.grass, Math.round((18 + Math.floor(rng() * 7)) * fernC), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1);
+      const nShrub = sakuraMode ? 3 : 7;
       const sList = [];
-      road.frameAt(c0 + 16, f);
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < nShrub; i++) {
         const s = c0 + rng() * CHUNK;
         const side = rng() < 0.66 ? 1 : -1;
         const t = 0.3 + rng() * 1.8;
@@ -27778,81 +28895,151 @@ var WorldStreamer = class {
         group.add(m);
         nearOnly.push(m);
       }
+      if (sakuraMode || fujiMode) {
+        const tp = [], tn = [], tuv = [], ti = [];
+        const tmp = new Matrix4(), rot = new Matrix4(), nrm = new Vector3();
+        const regs = [TUFT_REG[0], TUFT_REG[1], TUFT_REG[2], TUFT_REG[3], TUFT_REG[4], TUFT_REG[4], TUFT_REG[5]];
+        const nT = sakuraMode ? 16 : Math.round(9 + rng() * 4);
+        for (let i = 0; i < nT; i++) {
+          const s = c0 + rng() * CHUNK;
+          const side = rng() < 0.7 ? 1 : -1;
+          const t = 0.35 + rng() * rng() * 4.4;
+          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.9);
+          road.frameAt(s, f);
+          const gy = f.y + groundOffset(d, s) - 0.03;
+          const h = 0.55 + rng() * 0.5;
+          const reg = regs[Math.floor(rng() * regs.length)];
+          const yaw0 = rng() * 6.28;
+          for (let c = 0; c < 2; c++) {
+            const yaw = yaw0 + c * 1.5708;
+            tmp.makeTranslation(f.x + f.rx * d, gy, f.z + f.rz * d);
+            rot.makeRotationY(yaw);
+            tmp.multiply(rot);
+            nrm.set(Math.sin(yaw) * 0.25, 0.92, Math.cos(yaw) * 0.25).normalize();
+            pushTuftCard(tp, tn, tuv, ti, tmp, h * 1.15, h, reg, nrm);
+          }
+        }
+        const tg = new BufferGeometry();
+        tg.setAttribute("position", new Float32BufferAttribute(tp, 3));
+        tg.setAttribute("normal", new Float32BufferAttribute(tn, 3));
+        tg.setAttribute("uv", new Float32BufferAttribute(tuv, 2));
+        tg.setIndex(ti);
+        const tm2 = new Mesh(tg, kit.tuftMat);
+        tm2.castShadow = false;
+        tm2.receiveShadow = true;
+        tm2.name = "tufts";
+        tm2.visible = false;
+        group.add(tm2);
+        nearOnly.push(tm2);
+      }
     }
+    lap("veg");
     {
-      const N_ROWS = 6;
-      const trees = [];
       const f = {};
-      const addTree = (s, d, side, height, widthMul = 1) => {
+      const trees = [];
+      const addTree = (s, d, height, widthMul = 1) => {
         road.frameAt(s, f);
         const gy = f.y + groundOffset(d, s);
         const x = f.x + f.rx * d, z = f.z + f.rz * d;
         trees.push({ x, y: gy - 0.15, z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
       };
       const tc = this.quality.treeChance;
-      const nRight = Math.round(25 * tc);
-      for (let i = 0; i < nRight; i++) {
-        const s = c0 + rng() * CHUNK;
-        const t = 3.1 + Math.pow(rng(), 1.5) * 68;
-        const d = BANK_EDGE + t;
-        const height = 11.5 + rng() * 10 + smoothstep2(14, 55, t) * 2.5;
-        addTree(s, d, 1, height, 1 + rng() * 0.28);
+      if (!sakuraMode) {
+        const nRight = Math.round((fujiMode ? 22 : 25) * tc);
+        for (let i = 0; i < nRight; i++) {
+          const s = c0 + rng() * CHUNK;
+          const t = 3.1 + Math.pow(rng(), 1.5) * 68;
+          const d = BANK_EDGE + t;
+          const height = 11.5 + rng() * 10 + smoothstep2(14, 55, t) * 2.5;
+          addTree(s, d, height, 1 + rng() * 0.28);
+        }
+        const nLeft = Math.round((fujiMode ? 20 : 27) * tc);
+        for (let i = 0; i < nLeft; i++) {
+          const s = c0 + rng() * CHUNK;
+          const t = 3 + Math.pow(rng(), 1.42) * 112;
+          const d = -(BANK_EDGE + t);
+          const deep = smoothstep2(8, 46, t);
+          const height = 15 + rng() * 11 + deep * 8;
+          addTree(s, d, height, 1 + rng() * 0.28);
+        }
+        for (let i = 0; i < 3; i++) {
+          const side = i < 2 ? 1 : -1;
+          const s = c0 + rng() * CHUNK;
+          const t = 2.8 + rng() * 4.2;
+          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
+          addTree(s, d, 13 + rng() * 8, 1.05 + rng() * 0.25);
+        }
+      } else {
+        const nR = Math.round(8 * tc), nL = Math.round(7 * tc);
+        for (let i = 0; i < nR; i++) {
+          const s = c0 + rng() * CHUNK;
+          const t = 6.5 + Math.pow(rng(), 1.3) * 62;
+          addTree(s, BANK_EDGE + t, 12 + rng() * 9, 1 + rng() * 0.24);
+        }
+        for (let i = 0; i < nL; i++) {
+          const s = c0 + rng() * CHUNK;
+          const t = 9 + Math.pow(rng(), 1.35) * 104;
+          addTree(s, -(BANK_EDGE + t), 16 + rng() * 11 + smoothstep2(10, 46, t) * 6, 1 + rng() * 0.24);
+        }
       }
-      const nLeft = Math.round(27 * tc);
-      for (let i = 0; i < nLeft; i++) {
-        const s = c0 + rng() * CHUNK;
-        const t = 3 + Math.pow(rng(), 1.42) * 112;
-        const d = -(BANK_EDGE + t);
-        const deep = smoothstep2(8, 46, t);
-        const height = 15 + rng() * 11 + deep * 8;
-        addTree(s, d, -1, height, 1 + rng() * 0.28);
+      const coniferLod = this._addTreeSet(group, trees, {
+        near: [{ geo: kit.near.foliage, mat: kit.foliageMat }, { geo: kit.near.trunk, mat: kit.barkMat }],
+        castShadow: true,
+        mid: [{ geo: kit.mid.foliage, mat: kit.foliageMat }],
+        far: { geo: kit.far, mat: kit.farMat }
+      });
+      if (coniferLod) lods.push(coniferLod);
+      if (sakuraMode || fujiMode) {
+        const sk = [];
+        const addSakura = (s, d, height, widthMul = 1) => {
+          road.frameAt(s, f);
+          const gy = f.y + groundOffset(d, s);
+          sk.push({ x: f.x + f.rx * d, y: gy - 0.12, z: f.z + f.rz * d, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
+        };
+        if (sakuraMode) {
+          const nR = Math.round(21 * tc), nL = Math.round(23 * tc);
+          for (let i = 0; i < nR; i++) {
+            const s = c0 + rng() * CHUNK;
+            const t = 2.5 + Math.pow(rng(), 1.45) * 54;
+            addSakura(s, BANK_EDGE + t, 7.2 + rng() * 4.2 + smoothstep2(12, 50, t) * 1.8, 0.92 + rng() * 0.32);
+          }
+          for (let i = 0; i < nL; i++) {
+            const s = c0 + rng() * CHUNK;
+            const t = 2.3 + Math.pow(rng(), 1.4) * 92;
+            addSakura(s, -(BANK_EDGE + t), 8.4 + rng() * 4.6 + smoothstep2(8, 46, t) * 3.4, 0.92 + rng() * 0.32);
+          }
+          for (let i = 0; i < 4; i++) {
+            const side = i < 3 ? -1 : 1;
+            const s = c0 + (i + 0.22 + rng() * 0.6) * (CHUNK / 4.2);
+            const t = 1.75 + rng() * 2.1;
+            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 8.6 + rng() * 2.6, 1.02 + rng() * 0.24);
+          }
+        } else {
+          for (let i = 0; i < 6; i++) {
+            const s = c0 + rng() * CHUNK;
+            const right = i < 4;
+            const t = 2.4 + rng() * (right ? 24 : 42);
+            addSakura(s, right ? BANK_EDGE + t : -(BANK_EDGE + t), 6.8 + rng() * 3.6, 0.9 + rng() * 0.28);
+          }
+          for (let i = 0; i < 2; i++) {
+            const side = i === 0 ? 1 : -1;
+            const s = c0 + rng() * CHUNK;
+            const t = 2 + rng() * 2.2;
+            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 7.6 + rng() * 2.4, 1 + rng() * 0.22);
+          }
+        }
+        const sakuraLod = this._addTreeSet(group, sk, {
+          near: [{ geo: kit.sakuraNear.foliage, mat: kit.blossomMat }, { geo: kit.sakuraNear.trunk, mat: kit.sakuraBarkMat }],
+          castShadow: true,
+          mid: [{ geo: kit.sakuraMid.foliage, mat: kit.blossomMat }, { geo: kit.sakuraMid.trunk, mat: kit.sakuraBarkMat }],
+          far: { geo: kit.sakuraFar, mat: kit.farBlossomMat }
+        });
+        if (sakuraLod) lods.push(sakuraLod);
       }
-      for (let i = 0; i < 3; i++) {
-        const side = i < 2 ? 1 : -1;
-        const s = c0 + rng() * CHUNK;
-        const t = 2.8 + rng() * 4.2;
-        const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
-        addTree(s, d, side, 13 + rng() * 8, 1.05 + rng() * 0.25);
-      }
-      const n = trees.length;
-      const makeInst = (geo, mat, cast) => {
-        const im = new InstancedMesh(geo, mat, n);
-        im.castShadow = !!cast;
-        im.receiveShadow = false;
-        return im;
-      };
-      const nearFol = makeInst(kit.near.foliage, kit.foliageMat, true);
-      const nearTrunk = makeInst(kit.near.trunk, kit.barkMat, true);
-      const midFol = makeInst(kit.mid.foliage, kit.foliageMat, false);
-      const far = makeInst(kit.far, kit.farMat, false);
-      const m = this._m, q = this._q, e = this._e, v = this._v, sc = this._s;
-      for (let i = 0; i < n; i++) {
-        const t = trees[i];
-        q.setFromEuler(e.set(t.tx, t.rot, t.tz, "YXZ"));
-        v.set(t.x, t.y, t.z);
-        sc.set(t.h * t.w, t.h, t.h * t.w);
-        m.compose(v, q, sc);
-        nearFol.setMatrixAt(i, m);
-        nearTrunk.setMatrixAt(i, m);
-        midFol.setMatrixAt(i, m);
-        far.setMatrixAt(i, m);
-      }
-      for (const im of [nearFol, nearTrunk, midFol, far]) {
-        im.instanceMatrix.needsUpdate = true;
-        im.computeBoundingSphere?.();
-        group.add(im);
-      }
-      nearFol.visible = false;
-      nearTrunk.visible = false;
-      midFol.visible = false;
-      far.visible = false;
-      nearFol.name = "treeNear";
-      nearTrunk.name = "treeTrunk";
-      midFol.name = "treeMid";
-      far.name = "treeFar";
-      const ch = { ci, c0, c1, group, nearOnly, treeNearFoliage: nearFol, treeNearTrunk: nearTrunk, treeMid: midFol, treeFar: far, trees: n };
+      const ch = { ci, c0, c1, group, nearOnly, lods };
       this.chunks.set(ci, ch);
     }
+    lap("trees");
     this.group.add(group);
     this.buildCount++;
     this.buildMs += performance.now() - t0;
@@ -28674,39 +29861,157 @@ function updateR34Visual(car2, dt, st) {
 
 // src/physics.js
 var G = 9.81;
-var MASS = 980;
-var A = 1.18;
-var B = 1.23;
-var L = A + B;
-var IZZ = 1600;
-var WHEEL_R = 0.29;
-var HALF_W = 0.84;
-var HALF_L = 2.06;
-var FINAL = 4.3;
-var GEARS = [3.587, 2.022, 1.384, 1, 0.861];
-var EFF = 0.88;
-var TQ_RPM = [900, 1500, 2500, 3800, 4800, 5600, 6400, 7200, 7800, 8200];
-var TQ_VAL = [82, 96, 112, 130, 147, 152, 141, 120, 92, 60];
-function engineTorque(rpm) {
-  if (rpm <= TQ_RPM[0]) return TQ_VAL[0];
-  for (let i = 1; i < TQ_RPM.length; i++) {
-    if (rpm <= TQ_RPM[i]) {
-      const t = (rpm - TQ_RPM[i - 1]) / (TQ_RPM[i] - TQ_RPM[i - 1]);
-      return lerp2(TQ_VAL[i - 1], TQ_VAL[i], t);
+var clamp3 = (v, a, b) => v < a ? a : v > b ? b : v;
+var lerp3 = (a, b, t) => a + (b - a) * t;
+var TQ_AE86 = [[900, 84], [1500, 98], [2500, 114], [3800, 132], [4800, 149], [5600, 154], [6400, 142], [7200, 120], [7800, 92], [8200, 58]];
+var TQ_R34 = [[900, 210], [1800, 300], [2600, 372], [3200, 404], [4400, 410], [5600, 398], [6500, 360], [7200, 300], [7800, 215], [8e3, 140]];
+var PROFILES = {
+  ae86: {
+    id: "ae86",
+    name: "AE86",
+    mass: 940,
+    A: 1.17,
+    B: 1.23,
+    hcg: 0.5,
+    Izz: 1480,
+    wheelR: 0.29,
+    gears: [3.587, 2.022, 1.384, 1, 0.861],
+    final: 4.3,
+    eff: 0.88,
+    torque: TQ_AE86,
+    idle: 950,
+    redline: 8200,
+    launchRpm: 4700,
+    upRpmLow: 5900,
+    upRpm: 7450,
+    downRpm: 3050,
+    shiftUp: 0.155,
+    shiftDown: 0.085,
+    maxSteer: 0.62,
+    steerGain: 1.22,
+    ayRef: 10.2,
+    steerRate: 5.4,
+    steerReturn: 7.6,
+    counterRate: 8.8,
+    muF: 1.14,
+    muR: 1.05,
+    BF: 7.9,
+    CF: 1.46,
+    EF: 0.4,
+    BR: 7.2,
+    CR: 1.4,
+    ER: 0.52,
+    relaxF: 0.52,
+    relaxR: 0.44,
+    longGrip: 0.9,
+    awdBase: 0,
+    awdMax: 0,
+    awdRate: 0,
+    brakeBias: 0.64,
+    brakeForce: 12400,
+    handForce: 0.98,
+    handGrip: 0.93,
+    CdA: 0.68,
+    Crr: 0.014,
+    engBrake: 620,
+    rearSteer: 0,
+    yawDamp: 0.35,
+    relief: 1
+  },
+  r34: {
+    id: "r34",
+    name: "R34",
+    mass: 1570,
+    A: 1.4,
+    B: 1.265,
+    hcg: 0.49,
+    Izz: 2520,
+    wheelR: 0.325,
+    gears: [3.827, 2.36, 1.685, 1.312, 1, 0.793],
+    final: 3.545,
+    eff: 0.86,
+    torque: TQ_R34,
+    idle: 900,
+    redline: 8e3,
+    launchRpm: 4300,
+    upRpmLow: 5600,
+    upRpm: 7500,
+    downRpm: 2900,
+    shiftUp: 0.125,
+    shiftDown: 0.075,
+    maxSteer: 0.56,
+    steerGain: 1.2,
+    ayRef: 11.2,
+    steerRate: 5.1,
+    steerReturn: 7.8,
+    counterRate: 8.8,
+    muF: 1.24,
+    muR: 1.2,
+    BF: 8.4,
+    CF: 1.44,
+    EF: 0.36,
+    BR: 8.2,
+    CR: 1.42,
+    ER: 0.4,
+    relaxF: 0.48,
+    relaxR: 0.4,
+    longGrip: 0.94,
+    awdBase: 0.16,
+    awdMax: 0.5,
+    awdRate: 9,
+    brakeBias: 0.62,
+    brakeForce: 19500,
+    handForce: 0.92,
+    handGrip: 0.86,
+    CdA: 0.72,
+    Crr: 0.013,
+    engBrake: 900,
+    rearSteer: 0.028,
+    yawDamp: 0.45,
+    relief: 0.86
+  }
+};
+function torqueAt(curve, rpm) {
+  if (rpm <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < curve.length; i++) {
+    if (rpm <= curve[i][0]) {
+      const t = (rpm - curve[i - 1][0]) / (curve[i][0] - curve[i - 1][0]);
+      return lerp3(curve[i - 1][1], curve[i][1], t);
     }
   }
-  return 40;
+  return curve[curve.length - 1][1] * 0.6;
 }
-function tireFy(alpha, D, Bc, Cc) {
-  return -D * Math.sin(Cc * Math.atan(Bc * alpha));
+function magic(a, B, C, E) {
+  const x = B * a;
+  return Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
+}
+function smooth(a, b, x) {
+  const t = clamp3((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 var COLLISION = { wallLeft: -4.03, wallRight: 4.3 };
+var SUBSTEPS = 4;
 var CarPhysics = class {
-  constructor() {
-    this.resetOnRoad({ x: 0, y: 0, z: 0, h: 0 }, 0);
+  constructor(profileId = "ae86") {
+    this.profile = PROFILES[profileId] || PROFILES.ae86;
     this.events = [];
     this.telemetry = {};
     this.assist = 1;
+    this._loc = { frame: {} };
+    this._loc2 = { frame: {} };
+    this.resetOnRoad({ x: 0, y: 0, z: 0, h: 0, grade: 0 }, 0);
+  }
+  setProfile(id) {
+    const p = PROFILES[id];
+    if (!p || p === this.profile) return;
+    this.profile = p;
+    this.gear = Math.min(this.gear, p.gears.length);
+    this.shiftTimer = 0;
+    this.alphaFLag = 0;
+    this.alphaRLag = 0;
+    this.axFilt = 0;
+    this.ayFilt = 0;
+    this.crashCooldown = 0;
   }
   resetOnRoad(frame2, d = 0) {
     const rx = -Math.cos(frame2.h), rz = Math.sin(frame2.h);
@@ -28717,140 +30022,230 @@ var CarPhysics = class {
     this.vz = 0;
     this.omega = 0;
     this.steer = 0;
+    this.steerIn = 0;
     this.steerTarget = 0;
+    this.steerLimit = this.profile.maxSteer;
     this.gear = 1;
-    this.rpm = 950;
+    this.rpm = this.profile.idle;
     this.shiftTimer = 0;
     this.reverse = false;
+    this.reverseHold = 0;
     this.s = 0;
     this.d = d;
     this.roadY = frame2.y;
+    this.roadHeading = frame2.h;
+    this.grade = frame2.grade || 0;
     this.vLong = 0;
     this.vLat = 0;
     this.speed = 0;
     this.beta = 0;
     this.alphaF = 0;
     this.alphaR = 0;
+    this.alphaFLag = 0;
+    this.alphaRLag = 0;
+    this.axFilt = 0;
+    this.ayFilt = 0;
     this.wheelSpin = 0;
     this.ax = 0;
     this.ay = 0;
+    this.driveF = 0;
+    this.Dr = 0;
+    this.Df = 0;
     this.fx = frame2;
     this.crashCooldown = 0;
     this.lastCollision = 0;
+    this.scrape = 0;
+    this.shifting = 0;
+    this.revCut = 0;
+    this.awd = this.profile.awdBase;
+    this.susp = { heave: 0, heaveV: 0, heaveT: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
+    this.heave = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.bump = 0;
+    this._dbg = { omegaCmd: null, bT: 0, into: 0, Fy: 0, FyF: 0, FyR: 0, Dr: 0, Df: 0, sliding: 0 };
   }
   // input: {throttle 0..1, brake 0..1, hand 0..1, steer -1..1 (+1 = right)}
   step(dt, input, road, hintS = this.s) {
     this.events.length = 0;
-    const SUB = 4;
-    const h = Math.min(dt, 0.05) / SUB;
-    for (let k = 0; k < SUB; k++) this._sub(h, input, road, hintS);
+    const h = Math.min(Math.max(dt, 1e-4), 0.05) / SUBSTEPS;
+    for (let k = 0; k < SUBSTEPS; k++) this._sub(h, input, road, hintS);
+  }
+  // deterministic road micro-relief under a wheel (metres), used for ride motion only
+  _relief(s, d) {
+    return 52e-4 * Math.sin(1.13 * s + 0.29 * d + 1.6 * Math.sin(0.28 * s)) + 34e-4 * Math.cos(1.97 * s + 0.93 * d + 0.86 * Math.sin(0.72 * d)) + 42e-4 * Math.sin(0.64 * s - 0.81 * d) * Math.sin(0.19 * s + 1.13 * d) + 16e-4 * Math.sin(4.31 * s + 1.7 * d);
   }
   _sub(dt, input, road, hintS) {
+    const P = this.profile;
+    const MASS = P.mass, L = P.A + P.B, WR = P.wheelR;
     const yaw = this.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const rxv = -Math.cos(yaw), rzv = Math.sin(yaw);
-    let vLong = this.vx * fx + this.vz * fz;
-    let vLat = this.vx * rxv + this.vz * rzv;
+    const vLong = this.vx * fx + this.vz * fz;
+    const vLat = this.vx * rxv + this.vz * rzv;
     const speed = Math.hypot(this.vx, this.vz);
-    const maxSteer = lerp2(0.62, 0.36, clamp2((Math.abs(vLong) - 4) / 32, 0, 1));
-    let target = clamp2(input.steer, -1, 1) * maxSteer;
-    const beta = Math.abs(vLong) > 2 ? Math.atan2(vLat, Math.abs(vLong)) : 0;
-    const rate = Math.sign(target - this.steer) === Math.sign(input.steer) && Math.abs(input.steer) > 0.05 ? 4.6 : 6.5;
-    const ds = target - this.steer;
-    const maxDs = rate * dt;
-    this.steer += clamp2(ds, -maxDs, maxDs);
-    const delta = this.steer;
-    const thr = clamp2(input.throttle, 0, 1);
-    const brk = clamp2(input.brake, 0, 1);
-    const hand = clamp2(input.hand, 0, 1);
-    const movingFwd = vLong > 0.4;
-    const wheelRps = Math.abs(vLong) / (2 * Math.PI * WHEEL_R);
-    let rpmTarget, gearTorque = 0;
+    const dirS = clamp3(vLong / 2.2, -1, 1);
+    const betaPrev = Math.abs(vLong) > 1.2 ? Math.atan2(vLat, Math.abs(vLong)) : 0;
+    const slidingPrev = clamp3((Math.abs(betaPrev) - 0.05) / 0.22, 0, 1);
+    const fast = smooth(1, 4.2, speed);
+    const inSteer = clamp3(input.steer || 0, -1, 1);
+    const absSpeed = Math.abs(vLong);
+    const lockGrip = P.steerGain * P.ayRef * L / (absSpeed * absSpeed + 1.2);
+    let lock = 1 / Math.sqrt(1 / (P.maxSteer * P.maxSteer) + 1 / (lockGrip * lockGrip));
+    const slipN = clamp3((Math.abs(betaPrev) - 0.05) / 0.2, 0, 1);
+    const opp = Math.max(0, Math.sign(inSteer) * Math.sign(betaPrev)) * slipN * clamp3(speed / 6, 0, 1);
+    lock = Math.min(P.maxSteer, lock * (1 + 1.9 * opp) + 0.02 * opp);
+    let sRate = inSteer === 0 ? P.steerReturn : inSteer * this.steerIn < 0 ? P.counterRate : Math.abs(inSteer) > Math.abs(this.steerIn) ? P.steerRate : P.steerRate * 1.3;
+    sRate *= lerp3(1, 0.78, clamp3(speed / 38, 0, 1));
+    const dsIn = inSteer - this.steerIn;
+    const maxDs = sRate * dt;
+    this.steerIn += clamp3(dsIn, -maxDs, maxDs);
+    this.steerLimit = lock;
+    const delta = lock * this.steerIn;
+    this.steer = delta;
+    this.steerTarget = inSteer * lock;
+    const thr = clamp3(input.throttle || 0, 0, 1);
+    const brk = clamp3(input.brake || 0, 0, 1);
+    const hand = clamp3(input.hand || 0, 0, 1);
+    const wheelRps = Math.abs(vLong) / (2 * Math.PI * WR);
+    const gearCount = P.gears.length;
+    if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     if (this.reverse) {
-      rpmTarget = 1e3 + Math.min(2600, Math.abs(vLong) * 190);
-      if (brk < 0.1 && vLong > -1.2) this.reverse = false;
-    } else {
-      const ratio = GEARS[this.gear - 1] * FINAL;
-      rpmTarget = Math.max(900, wheelRps * 60 * ratio);
-      if (thr > 0.2 && wheelRps * 60 * ratio < 5200) rpmTarget += thr * (5200 - rpmTarget) * 0.55;
-      if (hand > 0.1 && thr > 0.2 && speed < 14) rpmTarget = Math.max(rpmTarget, 3600 + thr * 2600);
-      if (this.shiftTimer > 0) rpmTarget *= 0.86;
-    }
-    rpmTarget = clamp2(rpmTarget, 900, 8200);
-    this.rpm += (rpmTarget - this.rpm) * Math.min(1, dt * 14);
-    if (this.shiftTimer > 0) this.shiftTimer -= dt;
-    if (this.reverse) {
-      this.gear = 1;
-    } else if (this.shiftTimer <= 0) {
-      const ratio = GEARS[this.gear - 1] * FINAL;
-      const rpmRaw = wheelRps * 60 * ratio;
-      if (rpmRaw > 7250 && this.gear < GEARS.length && thr > 0.25) {
+      if (thr > 0.05 && vLong > -1.4) {
+        this.reverse = false;
+        this.reverseHold = 0;
+      }
+    } else if (brk > 0.1 && thr < 0.05 && vLong <= 0.45 && speed < 1.2) {
+      this.reverseHold += dt;
+      if (this.reverseHold > 0.22) {
+        this.reverse = true;
+        this.gear = 1;
+        this.shiftTimer = 0;
+      }
+    } else this.reverseHold = 0;
+    if (!this.reverse && this.shiftTimer <= 0) {
+      const ratio2 = P.gears[this.gear - 1] * P.final;
+      const rpmRaw2 = wheelRps * 60 * ratio2;
+      if (rpmRaw2 > 7600 && this.gear < gearCount && thr > 0.2 && slidingPrev < 0.75) {
         this.gear++;
-        this.shiftTimer = 0.16;
-        gearTorque = 0;
-      } else if (rpmRaw < 3050 && this.gear > 1) {
-        const lower = wheelRps * 60 * GEARS[this.gear - 2] * FINAL;
-        if (lower < 6500) {
-          this.gear--;
-          this.shiftTimer = 0.08;
+        this.shiftTimer = P.shiftUp;
+      } else {
+        const upAt = lerp3(P.upRpmLow, P.upRpm, Math.pow(thr, 0.8));
+        if (rpmRaw2 > upAt && this.gear < gearCount && slidingPrev < 0.6) {
+          this.gear++;
+          this.shiftTimer = P.shiftUp;
+        } else if (this.gear > 1 && (rpmRaw2 < P.downRpm || thr > 0.82 && rpmRaw2 < 3350)) {
+          const lower = wheelRps * 60 * P.gears[this.gear - 2] * P.final;
+          if (lower < P.redline - 900) {
+            this.gear--;
+            this.shiftTimer = P.shiftDown;
+          }
         }
       }
     }
-    {
-      const ratio = GEARS[this.gear - 1] * FINAL;
-      const tq = engineTorque(Math.min(8100, this.rpm));
-      gearTorque = tq * ratio * EFF / WHEEL_R;
-      if (this.shiftTimer > 0.02) gearTorque *= 0.15;
-    }
-    let driveF = 0, brakeF = 0;
+    const ratio = P.gears[this.gear - 1] * P.final;
+    let rpmRaw = wheelRps * 60 * ratio;
+    let rpmTarget;
+    const shifting = this.shiftTimer > 0;
+    const launch = !this.reverse && this.gear === 1 && thr > 0.05 && rpmRaw < P.launchRpm * (0.55 + 0.45 * thr);
+    const cut = shifting && this.shiftTimer > P.shiftUp * 0.45;
     if (this.reverse) {
-      if (brk > 0.05) driveF = -Math.min(0.62, brk) * 3e3;
-      if (thr > 0.05) brakeF += thr * 9e3;
-      if (vLong < -10) driveF = 0;
+      rpmTarget = P.idle + 260 + Math.min(2200, Math.abs(vLong) * 240) + thr * 600;
+    } else if (launch) {
+      rpmTarget = P.idle + (P.launchRpm - P.idle) * (0.55 + 0.45 * thr);
+      rpmTarget = Math.max(rpmTarget, rpmRaw + 500 * thr);
     } else {
-      if (thr > 0.02) driveF = thr * gearTorque;
-      if (brk > 0.02) {
-        if (vLong > 0.6) brakeF += brk * 11500;
-        else if (vLong <= 0.6 && thr < 0.05) {
-          this.reverse = true;
-          this.reverseTimer = 0;
-        }
+      rpmTarget = rpmRaw;
+      if (shifting) rpmTarget = Math.min(rpmRaw, P.redline);
+    }
+    rpmTarget = clamp3(rpmTarget, P.idle, P.redline + 60);
+    this.rpm += (rpmTarget - this.rpm) * Math.min(1, dt * (shifting ? 20 : 16));
+    if (!this.reverse && rpmRaw >= P.redline) {
+      this._limT = (this._limT || 0) + dt;
+      this.rpm = P.redline - 130 + 80 * Math.sin(this._limT * 62);
+    }
+    this.shifting = shifting ? 1 : 0;
+    let engineF = 0;
+    if (!this.reverse && !cut) {
+      const tq = torqueAt(P.torque, Math.min(P.redline, this.rpm));
+      let cutF = 1;
+      if (rpmRaw >= P.redline) cutF = 0.12;
+      else if (rpmRaw > P.redline - 180) cutF = lerp3(1, 0.35, (rpmRaw - (P.redline - 180)) / 180);
+      if (shifting) cutF *= 0.06;
+      engineF = thr * tq * ratio * P.eff / WR * cutF;
+      if (launch) engineF = Math.min(engineF, tq * ratio * P.eff / WR * cutF);
+    }
+    let driveF = 0, brakeDemand = 0;
+    if (this.reverse) {
+      if (brk > 0.04) driveF = -brk * 0.55 * (P.mass * 4.2);
+      if (thr > 0.04 && vLong < -0.05) brakeDemand += thr * P.brakeForce;
+    } else {
+      if (thr > 0.02) driveF = engineF;
+      if (brk > 0.02 && vLong > -0.2) brakeDemand += brk * P.brakeForce;
+      if (thr < 0.05 && vLong > 0.8) {
+        const eb = P.engBrake * (0.35 + 0.65 * clamp3(this.rpm / P.redline, 0, 1)) * P.gears[this.gear - 1];
+        driveF -= eb;
       }
-      if (thr < 0.04 && brk < 0.04 && speed < 3) brakeF += 8600 * (1 - speed / 3) + 2200;
     }
-    if (hand > 0.05) brakeF += hand * 5200;
-    let Fbrake = Math.min(brakeF, Math.abs(vLong) * MASS / Math.max(dt, 1e-4));
-    Fbrake *= vLong >= 0 ? 1 : -1;
-    const axEst = clamp2((driveF - Fbrake) / MASS, -9, 9);
-    const dFz = clamp2(MASS * axEst * 0.42 / L, -0.32 * MASS * G, 0.32 * MASS * G);
-    const FzF = Math.max(600, MASS * G * (B / L) - dFz);
-    const FzR = Math.max(600, MASS * G * (A / L) + dFz);
-    const vRef = Math.max(Math.abs(vLong), 2.4);
-    const vLatF = vLat - this.omega * A;
-    const vLatR = vLat + this.omega * B;
-    const alphaF = Math.atan2(vLatF, vRef) - delta;
-    const alphaR = Math.atan2(vLatR, vRef);
-    const muF = 1.14, muR = 1.02;
-    const DRaw = muR * FzR;
-    let Dr = DRaw;
-    const handEffect = hand * (Math.abs(vLong) > 1.5 ? 1 : 0);
-    if (handEffect > 0.02) Dr *= lerp2(1, 0.3, handEffect);
-    else {
-      const use = clamp2(Math.abs(driveF) / (DRaw + 1e-3), 0, 1);
-      Dr *= Math.sqrt(1 - 0.8 * use * use);
+    const handOn = hand > 0.05 && Math.abs(vLong) > 1.2;
+    const handAmt = handOn ? clamp3((hand - 0.05) / 0.95, 0, 1) : 0;
+    const axEst = clamp3(driveF / MASS, -12, 12);
+    const dFzT = clamp3(MASS * this.axFilt * P.hcg / L, -0.3 * MASS * G, 0.3 * MASS * G);
+    const FzF = Math.max(500, MASS * G * (P.B / L) - dFzT);
+    const FzR = Math.max(500, MASS * G * (P.A / L) + dFzT);
+    const loadRef = MASS * G * 0.5;
+    const senF = clamp3(1.04 - 0.15 * (FzF / loadRef - 1), 0.82, 1.14);
+    const senR = clamp3(1.04 - 0.15 * (FzR / loadRef - 1), 0.82, 1.14);
+    const Df = P.muF * senF * FzF;
+    let Dr = P.muR * senR * FzR;
+    const vRef = Math.max(Math.abs(vLong), 2.6);
+    const vLatF = vLat - this.omega * P.A;
+    const vLatR = vLat + this.omega * P.B;
+    const alphaFraw = Math.atan2(vLatF, vRef) - delta * dirS;
+    const alphaRraw = Math.atan2(vLatR, vRef);
+    const kF = 1 - Math.exp(-dt * (Math.abs(vLong) / P.relaxF + 3));
+    const kR = 1 - Math.exp(-dt * (Math.abs(vLong) / P.relaxR + 3));
+    this.alphaFLag += (alphaFraw - this.alphaFLag) * kF;
+    this.alphaRLag += (alphaRraw - this.alphaRLag) * kR;
+    const alphaF = lerp3(alphaFraw, this.alphaFLag, 0.78);
+    const alphaR = lerp3(alphaRraw, this.alphaRLag, 0.78);
+    const rearDriveEst = Math.max(0, driveF) * (1 - this.awd);
+    const rearExcess = clamp3((rearDriveEst - Dr * 0.86) / Math.max(Dr * 0.3, 1), 0, 1);
+    const awdNeed = Math.max(slidingPrev * 0.75, Math.max(0, -alphaRraw) * 1.1, rearExcess);
+    const awdTarget = this.reverse ? 0 : clamp3(P.awdBase + P.awdMax * clamp3(awdNeed, 0, 1), 0, P.awdMax);
+    this.awd += (awdTarget - this.awd) * (1 - Math.exp(-dt * P.awdRate));
+    const frontDriveDemand = Math.max(0, driveF) * this.awd;
+    const rearDriveDemand = driveF - frontDriveDemand;
+    const dirV = vLong >= 0 ? 1 : -1;
+    const stopCap = Math.abs(vLong) * MASS / Math.max(dt, 1e-4);
+    const bFront = Math.min(brakeDemand * P.brakeBias, stopCap * P.brakeBias * 0.96);
+    const bRear = Math.min(brakeDemand * (1 - P.brakeBias), stopCap * (1 - P.brakeBias) * 0.96);
+    let FxR;
+    const rearCap = Dr;
+    if (handAmt > 0) {
+      const lockF = handAmt * P.handForce * rearCap;
+      FxR = -dirV * Math.min(lockF + bRear, stopCap * 0.92);
+      if (rearDriveDemand > 0 && handAmt < 0.5) FxR += Math.min(rearDriveDemand, rearCap * 0.35);
+    } else {
+      FxR = clamp3(rearDriveDemand - dirV * bRear, -rearCap, rearCap);
     }
-    if (vLong < -1) Dr *= 0.85;
-    const Df = muF * FzF;
-    const FyF = tireFy(alphaF, Df, 7.6, 1.62);
-    const FyR = tireFy(alphaR, Dr, 7, 1.52);
+    const frontCap = Df;
+    const FxF = clamp3(frontDriveDemand - dirV * bFront, -frontCap, frontCap);
+    const useR = clamp3(Math.abs(FxR) / Math.max(rearCap, 1), 0, 1);
+    const useF = clamp3(Math.abs(FxF) / Math.max(frontCap, 1), 0, 1);
+    let latR = Math.sqrt(Math.max(0.015, 1 - P.longGrip * useR * useR));
+    latR *= 1 - P.handGrip * handAmt;
+    const latF = Math.sqrt(Math.max(0.02, 1 - 0.86 * useF * useF));
+    const rearSteer = P.rearSteer ? -clamp3(this.omega * Math.abs(vLong) * 22e-4, -1, 1) * P.rearSteer * dirS : 0;
+    const FyF = -magic(alphaF, P.BF, P.CF, P.EF) * Df * latF;
+    const FyR = -magic(alphaR + rearSteer, P.BR, P.CR, P.ER) * Dr * latR;
     const cD = Math.cos(delta), sD = Math.sin(delta);
-    let Fx = driveF + FyF * sD * -1 + -Fbrake;
-    let Fy = FyR + FyF * cD;
-    if (handEffect > 0.02) Fx -= Math.sign(vLong) * handEffect * DRaw * 0.5;
-    const dragK = 0.4;
-    Fx -= Math.sign(vLong) * (Math.abs(vLong) * 0.4 + dragK * vLong * vLong + 70);
-    Fy -= vLat * (4 + Math.abs(vLat) * 2.5) * 1;
-    const loc = road.locate(this.x, this.z, hintS, this._loc || (this._loc = { frame: {} }));
+    let Fx = FxR + FxF * cD - FyF * sD;
+    let Fy = FyR + FxF * sD + FyF * cD;
+    Fx -= 0.5 * 1.2 * P.CdA * Math.abs(vLong) * vLong;
+    Fx -= dirV * (Math.abs(vLong) > 0.05 ? P.Crr * MASS * G : 0);
+    Fy -= vLat * (3 + Math.abs(vLat) * 2.2);
+    const loc = road.locate(this.x, this.z, hintS, this._loc);
     const f = loc.frame;
     hintS = loc.s;
     this.s = loc.s;
@@ -28858,102 +30253,158 @@ var CarPhysics = class {
     this.roadY = f.y;
     this.roadHeading = f.h;
     this.grade = f.grade;
-    const gh = Math.sin(f.h), gz = Math.cos(f.h);
-    const gravAcc = G * f.grade / (1 + f.grade * f.grade);
-    let axW = (Fx * fx + Fy * rxv) / MASS + gh * gravAcc;
-    let azW = (Fx * fz + Fy * rzv) / MASS + gz * gravAcc;
-    if (speed < 1.2) {
-      const latW = this.vx * -Math.cos(this.yaw) + this.vz * Math.sin(this.yaw);
-      const damp2 = Math.exp(-dt * (9 * (1.2 - speed)));
-      axW -= -Math.cos(this.yaw) * latW * (1 - damp2) / dt;
-      azW -= Math.sin(this.yaw) * latW * (1 - damp2) / dt;
+    const grade = f.grade || 0;
+    const inv2 = 1 / (1 + grade * grade);
+    const dh = this.yaw - f.h;
+    const gF = G * grade * inv2 * Math.cos(dh);
+    const gR = G * grade * inv2 * Math.sin(dh) * -1;
+    let axF = Fx / MASS + gF;
+    let ayR = Fy / MASS + gR;
+    let axW = axF * fx + ayR * rxv;
+    let azW = axF * fz + ayR * rzv;
+    if (speed < 1.4) {
+      const latW = this.vx * rxv + this.vz * rzv;
+      const damp2 = Math.exp(-dt * 10 * (1.4 - speed));
+      axW -= rxv * latW * (1 - damp2) / dt;
+      azW -= rzv * latW * (1 - damp2) / dt;
     }
-    const Mz = -A * FyF * cD + B * FyR - FyF * sD * 0;
-    let omegaDot = Mz / IZZ;
-    const sliding = clamp2((Math.abs(beta) - 0.05) / 0.22, 0, 1);
-    omegaDot -= this.omega * clamp2(0.55 + sliding * 1.1, 0, 2.2);
-    const canAssist = this.assist > 0 && !this.reverse && thr > 0.08 && Math.abs(vLong) > 5 && speed > 6;
-    let omega = this.omega + omegaDot * dt;
+    const Mz = -P.A * FyF * cD + P.B * FyR;
+    let omegaDot = Mz / P.Izz;
+    omegaDot -= this.omega * (P.yawDamp + slidingPrev * 0.95 + (1 - fast) * 1.8);
+    const omegaKin = -vLong * Math.tan(delta) / L;
+    let omega = lerp3(omegaKin, this.omega + omegaDot * dt, fast);
     let dbgOmegaCmd = null, dbgBT = 0, dbgInto = 0;
-    if (canAssist && sliding > 1e-3 && Math.abs(beta) > 0.05) {
-      const dir = Math.sign(beta);
-      const into = -clamp2(input.steer, -1, 1) * dir;
-      const mag = into >= 0 ? 0.22 + 0.34 * into : 0.22 - 0.22 * Math.abs(into);
-      const bT = dir * mag;
-      const err = beta - bT;
-      const omegaCmd = clamp2(-(Fy / MASS) / Math.max(vLong, 4) - err * 5.2, -2.6, 2.6);
-      const resp = 1 - Math.exp(-dt * (5.5 + 4 * sliding) * this.assist);
+    const canAssist = this.assist > 0 && !this.reverse && Math.abs(vLong) > 4 && speed > 5 && Math.abs(betaPrev) > 0.075;
+    if (canAssist) {
+      const dir = Math.sign(betaPrev);
+      const into = -inSteer * dir;
+      const power = clamp3((thr - 0.12) / 0.55, 0, 1);
+      const throttled = power > 0.02;
+      let tgt;
+      if (into >= 0) tgt = throttled ? (0.16 + 0.26 * into) * (0.5 + 0.5 * power) : 0.07 + 0.05 * into;
+      else tgt = throttled ? Math.max(0.015, 0.16 * (1 - Math.abs(into)) * (0.4 + 0.6 * power)) : 0.03;
+      if (handAmt > 0.05) tgt += 0.12 * handAmt * (into >= 0 ? 1 : -0.6);
+      tgt = Math.max(0, tgt);
+      const bT = dir * tgt;
+      const err = betaPrev - bT;
+      const omegaCmd = clamp3(-(Fy / MASS) / Math.max(vLong, 4) - err * 4.6, -2.4, 2.4);
+      const gain = this.assist * (throttled ? 1 : 0.72) * (into < 0 ? 1.55 : 1);
+      const engage = clamp3((Math.abs(betaPrev) - 0.075) / 0.07, 0, 1);
+      const resp = (1 - Math.exp(-dt * (4.4 + 3.2 * slidingPrev) * gain)) * engage;
       omega += (omegaCmd - omega) * resp;
       dbgOmegaCmd = omegaCmd;
       dbgBT = bT;
       dbgInto = into;
     }
-    if (thr > 0.2 && sliding > 0.05 && vLong > 3) {
-      const push = thr * 760 * sliding;
-      axW += fx * push / MASS;
-      azW += fz * push / MASS;
-    }
-    this._dbg = { omegaCmd: dbgOmegaCmd, bT: dbgBT, into: dbgInto, Fy, FyF, FyR, Dr, Df, sliding };
-    this.omega = clamp2(omega, -4.5, 4.5);
+    this.omega = clamp3(omega, -4.6, 4.6);
     this.yaw += this.omega * dt;
     this.vx += axW * dt;
     this.vz += azW * dt;
+    if (!this.reverse && thr < 0.04 && brk < 0.04 && Math.abs(vLong) < 0.95 && speed < 1.3) {
+      const k = Math.exp(-dt * 18);
+      this.vx *= k;
+      this.vz *= k;
+      if (Math.hypot(this.vx, this.vz) < 0.32) {
+        this.vx = 0;
+        this.vz = 0;
+      }
+    }
     this.x += this.vx * dt;
     this.z += this.vz * dt;
-    const loc2 = road.locate(this.x, this.z, loc.s, this._loc2 || (this._loc2 = { frame: {} }));
+    const loc2 = road.locate(this.x, this.z, loc.s, this._loc2);
     this.s = loc2.s;
     this.d = loc2.d;
     this.roadY = loc2.frame.y;
     const fr = loc2.frame;
-    const dh = this.yaw - fr.h;
-    const ext = Math.abs(Math.cos(dh)) * HALF_W + Math.abs(Math.sin(dh)) * HALF_L;
-    const dMin = COLLISION.wallLeft + ext;
-    const dMax = COLLISION.wallRight - ext;
+    const dh2 = this.yaw - fr.h;
+    const ext = Math.abs(Math.cos(dh2)) * 0.86 + Math.abs(Math.sin(dh2)) * 2.06;
+    const wallL = road.wallLeft !== void 0 ? road.wallLeft : COLLISION.wallLeft;
+    const wallR = road.wallRight !== void 0 ? road.wallRight : COLLISION.wallRight;
+    const dMin = wallL + ext;
+    const dMax = wallR - ext;
     if (this.crashCooldown > 0) this.crashCooldown -= dt;
+    this.scrape = Math.max(0, this.scrape - dt * 6);
     if (loc2.d < dMin || loc2.d > dMax) {
       const isLeft = loc2.d < dMin;
-      const target2 = isLeft ? dMin : dMax;
-      const pen = target2 - loc2.d;
+      const target = isLeft ? dMin : dMax;
+      const pen = target - loc2.d;
       const nrx = -Math.cos(fr.h), nrz = Math.sin(fr.h);
       const tx = Math.sin(fr.h), tz = Math.cos(fr.h);
       this.x += nrx * pen;
       this.z += nrz * pen;
-      let vd = this.vx * nrx + this.vz * nrz;
+      const vd = this.vx * nrx + this.vz * nrz;
       const vt = this.vx * tx + this.vz * tz;
-      const into = isLeft ? vd < 0 : vd > 0;
-      if (into) {
-        const impact = Math.abs(vd);
-        const e = 0.26;
+      const intoWall = isLeft ? vd < 0 : vd > 0;
+      const impact = Math.abs(vd);
+      if (intoWall) {
+        const e = 0.24;
         const newVd = -vd * e;
         const dv = newVd - vd;
-        const frictionLoss = clamp2(impact * 0.055, 0, 0.42);
+        const frictionLoss = clamp3(impact * 0.052, 0, 0.4);
         const newVt = vt * (1 - frictionLoss);
         this.vx = nrx * newVd + tx * newVt;
         this.vz = nrz * newVd + tz * newVt;
-        const kick = -0.115 * dv * (0.55 + 0.6 * Math.abs(Math.sin(dh)));
-        this.yaw += clamp2(kick, -1.6, 1.6);
+        const kick = -0.115 * dv * (0.55 + 0.6 * Math.abs(Math.sin(dh2)));
+        this.yaw += clamp3(kick, -1.6, 1.6);
         if (impact > 0.8 && this.crashCooldown <= 0) {
           this.events.push({ type: "impact", strength: impact, side: isLeft ? -1 : 1, x: this.x + nrx * (isLeft ? -ext : ext), z: this.z + nrz * (isLeft ? -ext : ext) });
           this.lastCollision = impact;
           this.crashCooldown = 0.22;
         }
+      } else if (Math.abs(vt) > 1.5) {
+        const scrub = Math.exp(-dt * (0.35 + 0.05 * impact));
+        this.vx = nrx * vd + tx * vt * scrub;
+        this.vz = nrz * vd + tz * vt * scrub;
+        this.omega *= Math.exp(-dt * 2.2);
+        this.scrape = 1;
       }
-    }
-    if (this.s < 3 && loc2.d < 0) {
     }
     const yaw2 = this.yaw;
     const f2x = Math.sin(yaw2), f2z = Math.cos(yaw2), r2x = -Math.cos(yaw2), r2z = Math.sin(yaw2);
-    this.vLong = this.vx * f2x + this.vz * f2z;
-    this.vLat = this.vx * r2x + this.vz * r2z;
+    const nLong = this.vx * f2x + this.vz * f2z;
+    const nLat = this.vx * r2x + this.vz * r2z;
+    const axInst = axF;
+    const ayInst = ayR;
+    this.axFilt += (clamp3(axInst, -14, 14) - this.axFilt) * Math.min(1, dt * 11);
+    this.ayFilt += (clamp3(ayInst, -16, 16) - this.ayFilt) * Math.min(1, dt * 9);
+    const S = this.susp;
+    const pitchT = clamp3(-this.axFilt * 48e-4, -0.046, 0.04);
+    const rollT = clamp3(-this.ayFilt * 48e-4, -0.072, 0.072);
+    const sC = this.s, dC = this.d, ch = Math.cos(yaw2 - fr.h), sh = Math.sin(yaw2 - fr.h);
+    const Lh = P.A + P.B, tr = 0.8;
+    const rel = (along, out) => this._relief(sC + along * ch - out * sh, dC + along * sh + out * ch);
+    const rHeave = (rel(P.A * 0.9, -tr) + rel(P.A * 0.9, tr) + rel(-P.B * 0.9, -tr) + rel(-P.B * 0.9, tr)) * 0.25 * this.profile.relief;
+    const rRake = (rel(P.A * 0.9, -tr) + rel(P.A * 0.9, tr) - (rel(-P.B * 0.9, -tr) + rel(-P.B * 0.9, tr))) / (2 * Lh) * this.profile.relief;
+    const spdFade = clamp3(speed / 16, 0, 1);
+    S.heaveT = rHeave * spdFade;
+    const kSprH = 168, cSprH = 20;
+    const kSprP = 190, cSprP = 21;
+    const kSprR = 205, cSprR = 22;
+    S.heaveV += (kSprH * (S.heaveT - S.heave) - cSprH * S.heaveV) * dt;
+    S.heave += S.heaveV * dt;
+    S.pitchV += (kSprP * (pitchT - S.pitch) - cSprP * S.pitchV) * dt;
+    S.pitch += S.pitchV * dt;
+    S.rollV += (kSprR * (rollT - S.roll) - cSprR * S.rollV) * dt;
+    S.roll += S.rollV * dt;
+    this.heave = S.heave;
+    this.pitch = clamp3(S.pitch, -0.09, 0.09);
+    this.roll = clamp3(S.roll, -0.11, 0.11);
+    this.bump = clamp3(rRake * spdFade * 60 + S.heaveV * 0.35, -1, 1);
+    this.vLong = nLong;
+    this.vLat = nLat;
     this.speed = Math.hypot(this.vx, this.vz);
-    this.beta = Math.abs(this.vLong) > 1.5 ? Math.atan2(this.vLat, Math.abs(this.vLong)) : 0;
+    this.beta = Math.abs(nLong) > 1.5 ? Math.atan2(nLat, Math.abs(nLong)) : 0;
     this.alphaF = alphaF;
     this.alphaR = alphaR;
-    this.wheelSpin = clamp2((Math.abs(driveF) - DRaw * 0.92) / (DRaw + 1), -1, 3);
-    this.ax = axEst;
-    this.ay = Fy / MASS;
-    this.fx = f;
-    const relSpd = Math.abs(this.vLatR);
+    const spinDemand = Math.max(0, rearDriveDemand - rearCap) / (rearCap + 1);
+    this.wheelSpin = clamp3(spinDemand * 2.2 + (launch ? thr * 0.55 * (1 - this.awd) : 0) + (Math.abs(nLong) < 2.5 && thr > 0.6 ? thr * 0.35 * (1 - this.awd) : 0), -1, 3);
+    this.ax = clamp3(axInst, -14, 14);
+    this.ay = clamp3(ayInst, -16, 16);
+    this.driveF = driveF;
+    this.Dr = rearCap;
+    this.Df = Df;
+    this.fx = fr;
+    const relSpd = Math.abs(vLatR);
     this.telemetry = {
       speed: this.speed,
       vLong: this.vLong,
@@ -28962,6 +30413,9 @@ var CarPhysics = class {
       alphaR,
       alphaF,
       steer: this.steer,
+      wheelAngle: delta,
+      steerInput: this.steerIn,
+      steerLimit: lock,
       rpm: this.rpm,
       gear: this.gear,
       reverse: this.reverse,
@@ -28970,14 +30424,22 @@ var CarPhysics = class {
       hand,
       rearSlipSpeed: relSpd,
       wheelSpin: this.wheelSpin,
+      shifting,
       drifting: this.speed > 6.5 && Math.abs(this.beta) > 0.16 && !this.reverse,
       sliding: relSpd > 2.2 || Math.abs(this.beta) > 0.14,
-      omegaCmd: this._dbg.omegaCmd,
-      bT: this._dbg.bT,
-      into: this._dbg.into,
-      Fy: this._dbg.Fy,
-      Dr: this._dbg.Dr,
-      Df: this._dbg.Df
+      omegaCmd: dbgOmegaCmd,
+      bT: dbgBT,
+      into: dbgInto,
+      Fy,
+      Dr: rearCap,
+      Df,
+      frontLoad: FzF,
+      rearLoad: FzR,
+      awd: this.awd,
+      scrape: this.scrape,
+      heave: this.heave,
+      pitch: this.pitch,
+      roll: this.roll
     };
   }
 };
@@ -29176,6 +30638,99 @@ var SplashField = class {
     this.aData.needsUpdate = true;
   }
 };
+function makePetals(count = 520) {
+  const rng = rng32(31337);
+  const base = new PlaneGeometry(1, 1);
+  const geo = new InstancedBufferGeometry();
+  geo.index = base.index;
+  geo.setAttribute("position", base.attributes.position);
+  geo.setAttribute("uv", base.attributes.uv);
+  const off = new Float32Array(count * 3), sd = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    off[i * 3] = rng() * 32;
+    off[i * 3 + 1] = rng() * 14;
+    off[i * 3 + 2] = rng() * 32;
+    sd[i * 4] = rng();
+    sd[i * 4 + 1] = 0.055 + rng() * 0.075;
+    sd[i * 4 + 2] = rng();
+    sd[i * 4 + 3] = rng();
+  }
+  geo.setAttribute("aOff", new InstancedBufferAttribute(off, 3));
+  geo.setAttribute("aSeed", new InstancedBufferAttribute(sd, 4));
+  geo.instanceCount = count;
+  geo.boundingSphere = new Sphere(new Vector3(), 1e6);
+  const mat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    blending: NormalBlending,
+    side: DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uCam: { value: new Vector3() },
+      uAmount: { value: 0 },
+      uTint: { value: new Color(1, 0.82, 0.88) }
+    },
+    vertexShader: (
+      /* glsl */
+      `
+      attribute vec3 aOff; attribute vec4 aSeed;
+      uniform float uTime, uAmount; uniform vec3 uCam;
+      varying vec2 vUv; varying float vShade; varying float vAlpha;
+      void main() {
+        vUv = uv;
+        float ph = aSeed.x * 6.283;
+        float sz = aSeed.y;
+        float fall = 0.55 + aSeed.x * 0.75;
+        vec3 p = aOff;
+        // wind drift + sinusoidal flutter; wrap in a 32 x 14 x 32 box centred on the camera
+        p.x += sin(uTime * (0.7 + aSeed.w * 0.5) + ph) * 0.85 + uTime * 0.55;
+        p.z += cos(uTime * (0.55 + aSeed.x * 0.4) + ph * 1.7) * 0.7 + uTime * 0.28;
+        p.y -= uTime * fall;
+        p.x = mod(p.x, 32.0) - 16.0;
+        p.z = mod(p.z, 32.0) - 16.0;
+        p.y = mod(p.y, 14.0) - 3.5;
+        vec3 world = uCam + p;
+        vec4 vc = viewMatrix * vec4(world, 1.0);
+        // tumble: spin the quad around its normal and flutter the ribbon in 3D
+        float sp = uTime * (1.6 + aSeed.z * 2.6) + aSeed.z * 6.283;
+        vec3 lp = vec3(position.x, position.y, 0.0);
+        lp.y *= 0.62 + 0.25 * sin(sp * 0.7);
+        lp = vec3(lp.x * cos(sp) - lp.y * sin(sp) * 0.75, lp.x * sin(sp) * 0.45 + lp.y * cos(sp), lp.x * sin(sp * 0.9) * 0.35);
+        vc.xyz += lp * sz * 1.5;
+        float d = length(vc.xyz);
+        float vis = step(aSeed.x, max(uAmount, 0.001) + 0.02);
+        vAlpha = vis * smoothstep(0.7, 1.9, d) * (1.0 - smoothstep(12.0, 18.0, d)) * (0.62 + 0.34 * aSeed.w);
+        vShade = 0.72 + 0.28 * sin(sp * 1.3 + ph);
+        gl_Position = projectionMatrix * vc;
+      }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform vec3 uTint;
+      varying vec2 vUv; varying float vShade; varying float vAlpha;
+      void main() {
+        // petal: rounded teardrop with a pinch at the base
+        vec2 q = (vUv - 0.5) * 2.0;
+        float r = length(q * vec2(1.0, 0.86));
+        float notch = smoothstep(0.10, 0.0, length(q - vec2(0.0, 0.62))) * 0.35;
+        float a = smoothstep(0.86, 0.34, r + notch);
+        vec3 col = mix(vec3(0.86, 0.60, 0.70), vec3(1.0, 0.93, 0.95), smoothstep(-0.4, 0.6, q.y)) * uTint;
+        col *= 0.76 + 0.34 * vShade;
+        gl_FragColor = vec4(col, a * vAlpha);
+      }
+    `
+    )
+  });
+  const mesh = new Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 8;
+  mesh.name = "petals";
+  return mesh;
+}
 var mistTex = null;
 function getMistTexture() {
   if (mistTex) return mistTex;
@@ -29206,7 +30761,12 @@ var Weather = class {
     scene.add(this.group);
     this.rain = makeRain(2800);
     this.group.add(this.rain);
+    this.petals = makePetals(520);
+    this.group.add(this.petals);
     this.splashes = new SplashField(scene, 90);
+    this.rainAmt = 1;
+    this.petalAmt = 0;
+    this.mistScale = 1;
     this.time = 0;
     this.spawnAcc = 0;
     this._f = {};
@@ -29243,13 +30803,35 @@ var Weather = class {
     }
   }
   setRainAmount(v) {
-    this.rain.material.uniforms.uOpacity.value = 0.26 * v;
+    this.rainAmt = Math.max(0, Math.min(1, v));
+    this.rain.material.uniforms.uOpacity.value = 0.26 * this.rainAmt;
+    this.rain.visible = this.rainAmt > 0.01;
+  }
+  // Apply a MODES entry: rain streaks, splash spawn rate, mist tint/coverage and airborne petals.
+  setMode(m) {
+    if (!m) return;
+    this.setRainAmount(m.rain);
+    this.petalAmt = m.petals || 0;
+    const pu = this.petals.material.uniforms;
+    pu.uAmount.value = this.petalAmt;
+    this.petals.visible = this.petalAmt > 0.01;
+    if (m.id === "fuji") pu.uTint.value.setRGB(1, 0.86, 0.9);
+    else if (m.id === "sakura") pu.uTint.value.setRGB(1, 0.8, 0.87);
+    else pu.uTint.value.setRGB(1, 0.82, 0.88);
+    this.mistScale = m.mistScale ?? 1;
+    for (const mm of this.mists) {
+      mm.s.material.color.set(m.mist ?? 14673380);
+      mm.s.material.opacity = mm.base * this.mistScale;
+    }
   }
   update(dt, camera, road, playerS) {
     this.time += dt;
     const ru = this.rain.material.uniforms;
     ru.uTime.value = this.time;
     ru.uCam.value.copy(camera.position);
+    const ptu = this.petals.material.uniforms;
+    ptu.uTime.value = this.time;
+    ptu.uCam.value.copy(camera.position);
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (const m of this.mists) {
       m.x += m.vx * dt;
@@ -29258,10 +30840,10 @@ var Weather = class {
       if (m.z < -46) m.z += 72;
       const s = m.s;
       s.position.set(cx + m.x, cy + m.y + Math.sin(this.time * 0.21 + m.ph) * 0.6, cz + m.z);
-      s.material.opacity = m.base * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
+      s.material.opacity = m.base * this.mistScale * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
     }
     if (road && playerS !== void 0) {
-      this.spawnAcc += dt * 78;
+      this.spawnAcc += dt * 78 * this.rainAmt;
       let guard = 0;
       const r = this.splashes.rng, f = this._f;
       while (this.spawnAcc >= 1 && guard++ < 5) {
@@ -29455,8 +31037,14 @@ var SmokeSystem = class {
     scene.add(this.sparkPoints);
     for (let i = 0; i < N_SP; i++) this.sparks.list.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, heat: 1 });
   }
+  // keep tyre smoke haze-matched to the active scenery mode
+  setFog(color, density) {
+    this.mesh.material.uniforms.uFogColor.value.set(color);
+    this.mesh.material.uniforms.uFogDensity.value = density;
+  }
   clear() {
     for (const p of this.P) p.alive = false;
+    this.cursor = 0;
     this.geo.instanceCount = 0;
     for (const s of this.sparks.list) {
       s.alive = false;
@@ -30177,13 +31765,28 @@ var activeCar;
 var audio;
 var phys;
 var debugInput = null;
+var activeMode = "pine";
+var camLoc = {};
 var keys = /* @__PURE__ */ Object.create(null);
 var CAMS = [
   { back: 5.45, height: 1.98, look: 5, lookUp: 0.86, fov: 59, side: 1.15, fovAdd: 9 },
   { back: 4.85, height: 1.52, look: 4, lookUp: 0.78, fov: 62, side: 0.8, fovAdd: 9 },
   { bumper: true, fov: 64, fovAdd: 8 }
 ];
-var camState = { mode: 0, pos: new Vector3(0, 3, -8), look: new Vector3(0, 1, 0), camYaw: 0, fov: 57, shake: 0, snap: true };
+var camState = {
+  mode: 0,
+  pos: new Vector3(0, 3, -8),
+  look: new Vector3(0, 1, 0),
+  camYaw: 0,
+  fov: 57,
+  shake: 0,
+  snap: true,
+  fovKick: 0,
+  pitchKick: 0,
+  rollCam: 0,
+  buzz: 0
+};
+var camSpring = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0 };
 function angDiff(a, b) {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
 }
@@ -30247,7 +31850,17 @@ async function boot() {
   const qs = new URLSearchParams(location.search);
   const seedParam = qs.get("seed");
   const initialSeed = seedParam !== null && seedParam !== "" ? parseInt(seedParam, 10) >>> 0 : Math.random() * 4294967295 >>> 0;
+  let savedMode = "pine";
+  try {
+    savedMode = localStorage.getItem("tougeMode") || "pine";
+  } catch (e) {
+  }
+  const modeParam = (qs.get("mode") || "").toLowerCase();
+  const initialMode = MODES[modeParam] ? modeParam : MODES[savedMode] ? savedMode : "pine";
+  buildModeButtons();
+  world.setMode(initialMode);
   newRun(initialSeed);
+  applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
   rendererWarmup();
@@ -30278,6 +31891,63 @@ function rendererWarmup() {
     console.warn("warmup", e);
   }
 }
+function buildModeButtons() {
+  const box = document.getElementById("modeSelect");
+  if (!box) return;
+  box.innerHTML = "";
+  for (const id of MODE_ORDER) {
+    const m = MODES[id];
+    const b = document.createElement("button");
+    b.className = "mode-btn" + (id === activeMode ? " is-active" : "");
+    b.dataset.mode = id;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", id === activeMode ? "true" : "false");
+    b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.desc}</span>`;
+    b.addEventListener("click", () => {
+      applyMode(id);
+      b.blur();
+    });
+    box.appendChild(b);
+  }
+}
+function syncModeUi() {
+  const m = MODES[activeMode];
+  const box = document.getElementById("modeSelect");
+  if (box) for (const b of box.querySelectorAll(".mode-btn")) {
+    const on = b.dataset.mode === activeMode;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  }
+  const kick = document.querySelector("#startScreen .kicker");
+  if (kick) kick.innerHTML = `<i></i> ${m.kicker}`;
+  const sub = document.getElementById("startSub");
+  if (sub) sub.textContent = m.sub;
+  const foot = document.querySelector("#startScreen .start-footer .meta");
+  if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
+}
+function applyMode(id, opts = {}) {
+  if (!MODES[id]) return;
+  const changed = activeMode !== id;
+  activeMode = id;
+  const m = MODES[id];
+  if (stage) stage.setMode(m);
+  if (world) world.setMode(id, phys ? phys.s : void 0, { rebuild: opts.rebuild !== false });
+  if (weather) weather.setMode(m);
+  if (smoke) smoke.setFog(m.fog, m.fogDensity);
+  if (shared) {
+    shared.uRain.value = m.rain;
+    shared.uWet.value = m.wet;
+    shared.uPetal.value = m.petalFloor ?? 0;
+    shared.uGrassTint.value.setRGB(m.terrainTint[0], m.terrainTint[1], m.terrainTint[2]);
+    shared.uBright.value = m.bright ?? 0;
+  }
+  syncModeUi();
+  try {
+    localStorage.setItem("tougeMode", id);
+  } catch (e) {
+  }
+  if (changed && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
+}
 function newRun(seed) {
   run.seed = seed >>> 0 || 1;
   run.seedLabel = run.seed.toString(16).toUpperCase().padStart(8, "0");
@@ -30299,6 +31969,9 @@ function newRun(seed) {
   camState.snap = true;
   camState.shake = 0;
   camState.fov = CAMS[camState.mode].fov;
+  camState.fovKick = 0;
+  camState.rollCam = 0;
+  camState._wasShifting = false;
   if (smoke) smoke.clear();
   if (ui) {
     ui._last.score = "";
@@ -30323,7 +31996,8 @@ function startRun() {
   fpsEMA = 16.7;
   qualityTimer = 0;
   activeSeconds = 0;
-  ui.showMessage("SEKIYADO PASS", `DESCENT ${run.seedLabel}  \xB7  WET ASPHALT / LOW CLOUD`, "", 2.3);
+  const mm = MODES[activeMode].message;
+  ui.showMessage(mm[0], `DESCENT ${run.seedLabel}  \xB7  ${mm[1]}`, "", 2.3);
 }
 function restartRun() {
   audio.start();
@@ -30336,7 +32010,7 @@ function restartRun() {
   fpsEMA = 16.7;
   qualityTimer = 0;
   activeSeconds = 0;
-  ui.showMessage("NEW DESCENT", `DESCENT ${run.seedLabel}  \xB7  RANDOM ROUTE`, "", 2);
+  ui.showMessage("NEW DESCENT", `DESCENT ${run.seedLabel}  \xB7  ${MODES[activeMode].short}`, "", 2);
 }
 function resetToCheckpoint() {
   if (state !== "playing" || !ready) return;
@@ -30428,6 +32102,7 @@ function setCar(id) {
   if (!cars || !cars[id]) return;
   activeCar = id;
   car = cars[id];
+  if (phys) phys.setProfile(id);
   for (const k in cars) {
     const on = k === id;
     cars[k].root.visible = on;
@@ -30693,38 +32368,57 @@ function updateCar(dt, input) {
   const y = phys.roadY + 0.028;
   car.root.position.set(phys.x, y, phys.z);
   car.root.rotation.y = phys.yaw;
-  const latA = clamp2(phys.ay, -11, 11);
-  const pitchT = clamp2(-phys.ax * 55e-4, -0.032, 0.03);
-  const rollT = clamp2(-latA * 62e-4, -0.05, 0.05);
-  car.rollS = lerp2(car.rollS ?? 0, rollT, 1 - Math.exp(-dt * 6.5));
-  car.pitchS = lerp2(car.pitchS ?? 0, pitchT, 1 - Math.exp(-dt * 7));
+  const heave = clamp2(phys.heave || 0, -0.05, 0.05);
+  car.rollS = phys.roll || 0;
+  car.pitchS = phys.pitch || 0;
   car.model.rotation.z = car.rollS;
   car.model.rotation.x = car.pitchS;
-  car.model.position.y = Math.sin(run.time * 10.7) * 35e-4 + Math.sin(run.time * 17.3) * 15e-4;
+  car.model.position.y = heave + Math.sin(run.time * 10.7) * 22e-4 + Math.sin(run.time * 17.3) * 1e-3;
   car.rearSpin = (car.rearSpin || 0) + clamp2(phys.wheelSpin, 0, 2.2) * 22 * dt;
-  if (car.kind === "r34") updateR34Visual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
-  else updateCarVisual(car, dt, { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true });
+  const vis = { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true };
+  if (car.kind === "r34") updateR34Visual(car, dt, vis);
+  else updateCarVisual(car, dt, vis);
 }
 function updateCamera(dt) {
   const cam = stage.camera, cs = camState;
   const mode = CAMS[cs.mode];
+  const t = phys.telemetry || {};
   const yaw = phys.yaw;
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
   const speed = phys.speed;
   const sn = clamp2(speed / 40, 0, 1);
   const baseY = phys.roadY;
+  const tt = performance.now() * 1e-3;
+  const beta = clamp2(t.beta || 0, -1.05, 1.05);
+  const slide = clamp2(Math.abs(beta) / 0.45, 0, 1);
+  let courseYaw = yaw;
+  if (t.vLong > 2.2 && !phys.reverse) courseYaw = Math.atan2(phys.vx, phys.vz);
+  const slideBlend = clamp2(slide * 1.15, 0, 1);
+  const targetYaw = yaw + angDiff(courseYaw, yaw) * (0.16 + 0.42 * slideBlend);
+  if (cs.snap) cs.camYaw = targetYaw;
+  const yawRate = cs.mode === 0 ? 4.6 : 6.2;
+  cs.camYaw += angDiff(targetYaw, cs.camYaw) * (1 - Math.exp(-dt * yawRate));
+  if (t.shifting && !cs._wasShifting) {
+    cs.fovKick = -1.7;
+    cs.pitchKick = 22e-4;
+  }
+  cs._wasShifting = !!t.shifting;
+  cs.fovKick *= Math.exp(-dt * 9);
+  cs.pitchKick *= Math.exp(-dt * 7);
+  const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
   if (mode.bumper) {
-    const px = phys.x + fx * 1.75 + rx * 0, pz = phys.z + fz * 1.75;
-    const py = baseY + 0.86;
-    const lx = phys.x + fx * 16, lz = phys.z + fz * 16, ly = baseY + 0.5;
+    const px = phys.x + fx * 1.62, pz = phys.z + fz * 1.62;
+    const py = baseY + 0.92 + heaveClamped() * 0.8 + (phys.heave || 0) * 0;
+    const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.35;
+    const lx = phys.x + Math.sin(lyaw) * 18, lz = phys.z + Math.cos(lyaw) * 18, ly = baseY + 0.62 + (phys.pitch || 0) * 4;
     if (cs.snap) {
       cs.pos.set(px, py, pz);
       cs.look.set(lx, ly, lz);
-      cs.camYaw = yaw;
       cs.snap = false;
       cs.fov = mode.fov;
+      cs.rollCam = 0;
     } else {
-      const kp = 1 - Math.exp(-dt * 24), kl = 1 - Math.exp(-dt * 22);
+      const kp = 1 - Math.exp(-dt * 30), kl = 1 - Math.exp(-dt * 22);
       cs.pos.x += (px - cs.pos.x) * kp;
       cs.pos.y += (py - cs.pos.y) * kp;
       cs.pos.z += (pz - cs.pos.z) * kp;
@@ -30732,44 +32426,62 @@ function updateCamera(dt) {
       cs.look.y += (ly - cs.look.y) * kl;
       cs.look.z += (lz - cs.look.z) * kl;
     }
+    cs.rollCam = lerp2(cs.rollCam, clamp2((phys.roll || 0) * 1.35, -0.075, 0.075), 1 - Math.exp(-dt * 8));
+    cs.fov = lerp2(cs.fov, mode.fov + sn * mode.fovAdd * 0.85 + slideBlend * 3.2 + cs.fovKick, 1 - Math.exp(-dt * 3.4));
   } else {
-    if (cs.snap) cs.camYaw = yaw;
-    const d = angDiff(yaw, cs.camYaw);
-    cs.camYaw += d * (1 - Math.exp(-dt * (cs.mode === 0 ? 3.1 : 4.4)));
-    const cfx = Math.sin(cs.camYaw), cfz = Math.cos(cs.camYaw);
-    const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
-    const sideLag = clamp2(phys.beta * 1.15, -0.55, 0.55);
-    const distBack = mode.back + sn * 0.75;
-    const px = phys.x - cfx * distBack + crx * sideLag * mode.side;
-    const pz = phys.z - cfz * distBack + crz * sideLag * mode.side;
-    const py = baseY + mode.height + sn * 0.1 + run.time * 0 + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
-    const lx = phys.x + fx * mode.look + rx * sideLag * 0.7;
-    const lz = phys.z + fz * mode.look + rz * sideLag * 0.7;
-    const ly = baseY + mode.lookUp;
+    const sideLag = clamp2(beta * 1.25, -0.62, 0.62);
+    const distBack = mode.back + sn * 0.95 + slideBlend * 0.42;
+    const px = phys.x - Math.sin(cs.camYaw) * distBack + crx * sideLag * mode.side * 0.72;
+    const pz = phys.z - Math.cos(cs.camYaw) * distBack + crz * sideLag * mode.side * 0.72;
+    let camBase = baseY;
+    if (world && world.road) {
+      const loc = world.road.locate(px, pz, phys.s, camLoc);
+      if (loc && loc.frame) camBase = loc.frame.y;
+    }
+    const groundLift = clamp2(camBase - baseY, -2.2, 2.2);
+    const py = camBase + mode.height + sn * 0.1 - groundLift * 0.22 + (phys.heave || 0) * 0.35 + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
+    const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.55;
+    const lookDist = mode.look + sn * 2.6;
+    const lx = phys.x + Math.sin(lyaw) * lookDist + rx * sideLag * 0.55 * mode.side;
+    const lz = phys.z + Math.cos(lyaw) * lookDist + rz * sideLag * 0.55 * mode.side;
+    const ly = baseY + mode.lookUp + sn * 0.08 + cs.pitchKick;
     if (cs.snap) {
       cs.pos.set(px, py, pz);
       cs.look.set(lx, ly, lz);
+      camSpring.x = px;
+      camSpring.z = pz;
+      camSpring.y = py;
+      camSpring.vx = camSpring.vz = camSpring.vy = 0;
       cs.snap = false;
       cs.fov = mode.fov;
+      cs.rollCam = 0;
     } else {
-      const kp = 1 - Math.exp(-dt * (cs.mode === 0 ? 7 : 9.5));
-      const kl = 1 - Math.exp(-dt * 9.5);
-      cs.pos.x += (px - cs.pos.x) * kp;
-      cs.pos.y += (py - cs.pos.y) * kp;
-      cs.pos.z += (pz - cs.pos.z) * kp;
+      const om = cs.mode === 0 ? 10.5 : 12.5;
+      const zeta = 0.92;
+      const k = om * om, c = 2 * zeta * om;
+      camSpring.vx += (k * (px - camSpring.x) - c * camSpring.vx) * dt;
+      camSpring.vz += (k * (pz - camSpring.z) - c * camSpring.vz) * dt;
+      camSpring.vy += (k * 0.72 * (py - camSpring.y) - c * 0.85 * camSpring.vy) * dt;
+      camSpring.x += camSpring.vx * dt;
+      camSpring.z += camSpring.vz * dt;
+      camSpring.y += camSpring.vy * dt;
+      cs.pos.set(camSpring.x, camSpring.y, camSpring.z);
+      const kl = 1 - Math.exp(-dt * 11.5), kly = 1 - Math.exp(-dt * 9);
       cs.look.x += (lx - cs.look.x) * kl;
-      cs.look.y += (ly - cs.look.y) * kl;
       cs.look.z += (lz - cs.look.z) * kl;
+      cs.look.y += (ly - cs.look.y) * kly;
     }
-    cs.fov = lerp2(cs.fov, mode.fov + sn * mode.fovAdd, 1 - Math.exp(-dt * 2.8));
+    cs.rollCam = lerp2(cs.rollCam, clamp2((phys.roll || 0) * 0.42 + beta * 0.035, -0.05, 0.05), 1 - Math.exp(-dt * 6));
+    cs.fov = lerp2(cs.fov, mode.fov + sn * mode.fovAdd + slideBlend * 4.4 + cs.fovKick, 1 - Math.exp(-dt * 3));
   }
   cs.shake = Math.max(0, cs.shake - dt * 2.4);
   const sh = cs.shake * cs.shake;
-  const tt = performance.now() * 1e-3;
-  const ox = (Math.sin(tt * 61.3) + Math.sin(tt * 37.1)) * 0.045 * sh;
-  const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh;
-  cam.position.set(cs.pos.x + ox + rx * ox * 0.4, cs.pos.y + oy, cs.pos.z + oy * 0.7 + rz * ox * 0.4);
-  cam.lookAt(cs.look.x + ox * 0.7, cs.look.y + oy * 0.8, cs.look.z);
+  const buzz = (16e-4 + 52e-4 * sn * sn) * (cs.mode === 2 ? 1.5 : 1);
+  const ox = (Math.sin(tt * 61.3) + Math.sin(tt * 37.1)) * 0.045 * sh + Math.sin(tt * 74) * buzz;
+  const oy = (Math.sin(tt * 53.7) + Math.sin(tt * 29.3)) * 0.05 * sh + Math.sin(tt * 91) * buzz * 1.15;
+  cam.position.set(cs.pos.x + crx * ox * 0.55, cs.pos.y + oy, cs.pos.z + crz * ox * 0.55);
+  cam.lookAt(cs.look.x + ox * 0.55, cs.look.y + oy * 0.8, cs.look.z);
+  if (Math.abs(cs.rollCam) > 1e-4) cam.rotateZ(cs.rollCam);
   if (cs.freeCam) {
     cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz);
     cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz);
@@ -30781,6 +32493,9 @@ function updateCamera(dt) {
   const gu = stage.grade.uniforms;
   gu.uSpeed.value = clamp2((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
+}
+function heaveClamped() {
+  return clamp2(phys.heave || 0, -0.05, 0.05);
 }
 function frame(nowMs) {
   requestAnimationFrame(frame);
@@ -30823,7 +32538,6 @@ function frame(nowMs) {
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   shared.uTime.value = performance.now() * 1e-3;
-  shared.uRain.value = 1;
   const blur = stage.grade.uniforms.uFlash;
   blur.value = Math.max(0, blur.value - dt * 2.6);
   const t = phys.telemetry;
@@ -30902,6 +32616,10 @@ var api = {
   get activeCar() {
     return activeCar;
   },
+  get mode() {
+    return activeMode;
+  },
+  setMode: (id) => applyMode(id),
   setCar,
   get audio() {
     return audio;
@@ -30953,6 +32671,9 @@ var api = {
     },
     setCar(id) {
       setCar(id);
+    },
+    setMode(id) {
+      applyMode(id);
     },
     freeCam(o) {
       camState.freeCam = o || null;

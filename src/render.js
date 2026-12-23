@@ -18,6 +18,9 @@ const SkyShader = {
     uMid: { value: new THREE.Color(0x64747d) },
     uHorizon: { value: new THREE.Color(0x9fadae) },
     uSunDir: { value: new THREE.Vector3(-0.42, 0.52, 0.74).normalize() },
+    uClear: { value: 0.0 },
+    uGlow: { value: 1.0 },
+    uGlowTint: { value: new THREE.Color(0.95, 0.88, 0.76) },
   },
   vertexShader: /* glsl */`
     varying vec3 vDir;
@@ -29,7 +32,7 @@ const SkyShader = {
     }
   `,
   fragmentShader: /* glsl */`
-    uniform float uTime; uniform vec3 uTop, uMid, uHorizon, uSunDir;
+    uniform float uTime, uClear, uGlow; uniform vec3 uTop, uMid, uHorizon, uSunDir, uGlowTint;
     varying vec3 vDir;
     float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float vnoise(vec2 p){
@@ -44,7 +47,8 @@ const SkyShader = {
       // vertical gradient: horizon pale mist, zenith brooding slate
       vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
       col = mix(col, uTop, smoothstep(0.16, 0.82, h));
-      // layered overcast cloud deck projected onto the dome
+      // layered cloud deck projected onto the dome (fades out as the mode turns clear)
+      float cov = 1.0 - smoothstep(0.10, 0.95, uClear);
       vec2 cuv = d.xz / (max(d.y, 0.02) + 0.24);
       float c1 = fbm(cuv * 1.35 + vec2(uTime * 0.006, uTime * 0.003));
       float c2 = fbm(cuv * 2.9 - vec2(uTime * 0.009, 1.7));
@@ -52,15 +56,21 @@ const SkyShader = {
       vec3 cloudDark = uTop * 0.82;
       vec3 cloudLit = mix(uHorizon, vec3(0.92, 0.94, 0.93), 0.55);
       vec3 cloudCol = mix(cloudDark, cloudLit, smoothstep(0.3, 0.85, c2 * 0.55 + c1 * 0.45));
-      float cloudAmt = cloud * smoothstep(0.0, 0.18, h) * 0.82;
+      float cloudAmt = cloud * smoothstep(0.0, 0.18, h) * 0.82 * cov;
       col = mix(col, cloudCol, cloudAmt);
-      // veiled sun glow through the cloud deck
+      // fair-weather wisps & a thin veil drifting high across the clear blue
+      float wisp = smoothstep(0.54, 0.86, fbm(cuv * 1.15 + vec2(uTime * 0.004 + 3.2, 1.1)));
+      wisp *= smoothstep(0.03, 0.24, h) * (1.0 - 0.55 * smoothstep(0.45, 0.9, h));
+      col = mix(col, mix(uHorizon, vec3(1.0), 0.5), wisp * 0.34 * uClear);
+      // sun glow (veiled by cloud when overcast) and a clean disc on clear mornings
       float sd = max(dot(d, uSunDir), 0.0);
-      col += vec3(0.95, 0.88, 0.76) * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.20) * (0.55 + 0.45 * (1.0 - cloud));
+      col += uGlowTint * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.20) * uGlow * (0.55 + 0.45 * (1.0 - cloud * cov));
+      col += uGlowTint * pow(sd, 220.0) * 0.45 * uClear;
+      col += vec3(1.0, 0.97, 0.90) * pow(sd, 1400.0) * 2.2 * uClear;
       // heavy horizon haze
-      col = mix(col, uHorizon, smoothstep(0.10, -0.06, d.y));
+      col = mix(col, uHorizon, smoothstep(0.10, -0.06, d.y) * mix(0.9, 0.78, uClear));
       // below the horizon, fade to deep misty valley tone
-      col = mix(col, uHorizon * 0.72, smoothstep(0.0, -0.08, d.y));
+      col = mix(col, uHorizon * mix(0.72, 0.90, uClear), smoothstep(0.0, -0.08, d.y));
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -76,6 +86,12 @@ const GradeShader = {
     uGrain: { value: 0.022 },
     uVignette: { value: 1.0 },
     uAspect: { value: 16 / 9 },
+    uSat: { value: 1.10 },
+    uShadowTint: { value: new THREE.Vector3(0.90, 0.985, 1.075) },
+    uHighTint: { value: new THREE.Vector3(1.045, 1.012, 0.955) },
+    uLift: { value: new THREE.Vector3(0.004, 0.008, 0.010) },
+    uContrast: { value: 1.045 },
+    uVig: { value: 0.76 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -83,7 +99,8 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
-    uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect;
+    uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
+    uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -111,24 +128,22 @@ const GradeShader = {
       }
       // ---- filmic cinema grade: inky cool shadows, soft warm highlights, controlled contrast
       float l = lum(col);
-      // split tone
-      vec3 shadowTint = vec3(0.90, 0.985, 1.075);
-      vec3 highTint = vec3(1.045, 1.012, 0.955);
-      col *= mix(shadowTint, highTint, smoothstep(0.08, 0.72, l));
+      // split tone (per-mode palette)
+      col *= mix(uShadowTint, uHighTint, smoothstep(0.08, 0.72, l));
       // saturation lift (modest, cinematic)
       float l2 = lum(col);
-      col = mix(vec3(l2), col, 1.10);
+      col = mix(vec3(l2), col, uSat);
       // S-curve for rich blacks + punchy mids, never crushed to pure black
       col = clamp(col, 0.0, 1.0);
       vec3 sc = col * col * (3.0 - 2.0 * col);
       col = mix(col, sc, 0.22);
-      col = (col - 0.5) * 1.045 + 0.5;
+      col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.006));
-      col += vec3(0.004, 0.008, 0.010); // misty lifted toes
+      col += uLift; // misty lifted toes
       // ---- vignette: soft lens falloff
       float vd = length(c * vec2(1.04, 1.0));
       float vig = smoothstep(0.86, 0.24, vd);
-      col *= mix(1.0, 0.76, (1.0 - vig) * uVignette);
+      col *= mix(1.0, uVig, (1.0 - vig) * uVignette);
       // ---- fine film grain
       float g = hash12(uv * vec2(1920.0, 1080.0) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
@@ -241,7 +256,7 @@ export class StageRenderer {
   _applyQuality() {
     const q = this.quality;
     if (this.bloomPass) {
-      this.bloomPass.strength = q === 2 ? 0.18 : (q === 1 ? 0.13 : 0.08);
+      this.bloomPass.strength = (q === 2 ? 0.18 : (q === 1 ? 0.13 : 0.08)) * (this.bloomBase ?? 1);
       this.bloomPass.enabled = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
@@ -255,6 +270,34 @@ export class StageRenderer {
   }
 
   setQuality(q) { this.quality = Math.max(0, Math.min(2, q)); this._applyQuality(); }
+
+  // Apply a complete look (sky, fog, exposure, lights, lens grade) from a MODES entry.
+  setMode(m) {
+    if (!m) return;
+    this.mode = m;
+    const su = this.sky.material.uniforms;
+    su.uTop.value.set(m.sky.top); su.uMid.value.set(m.sky.mid); su.uHorizon.value.set(m.sky.horizon);
+    su.uClear.value = m.sky.clear; su.uGlow.value = m.sky.glow;
+    su.uGlowTint.value.setRGB(m.sky.glowTint[0], m.sky.glowTint[1], m.sky.glowTint[2]);
+    su.uSunDir.value.set(m.sky.sunDir[0], m.sky.sunDir[1], m.sky.sunDir[2]).normalize();
+    this.scene.fog.color.set(m.fog); this.scene.fog.density = m.fogDensity;
+    this.renderer.toneMappingExposure = m.exposure;
+    this.hemi.color.set(m.hemi.sky); this.hemi.groundColor.set(m.hemi.ground); this.hemi.intensity = m.hemi.intensity;
+    this.sun.color.set(m.sun.color); this.sun.intensity = m.sun.intensity;
+    this.sunOffset.set(m.sun.offset[0], m.sun.offset[1], m.sun.offset[2]);
+    this.rim.color.set(m.rim.color); this.rim.intensity = m.rim.intensity;
+    this.rim.position.set(-m.sun.offset[0] * 0.9, 12, -24);
+    const gu = this.grade.uniforms;
+    gu.uSat.value = m.grade.sat;
+    gu.uShadowTint.value.set(m.grade.shadow[0], m.grade.shadow[1], m.grade.shadow[2]);
+    gu.uHighTint.value.set(m.grade.high[0], m.grade.high[1], m.grade.high[2]);
+    const lift = m.grade.lift || [0.004, 0.008, 0.010];
+    gu.uLift.value.set(lift[0], lift[1], lift[2]);
+    gu.uContrast.value = m.grade.contrast ?? 1.045;
+    gu.uVig.value = m.grade.vig ?? 0.76;
+    this.bloomBase = m.bloom ?? 1.0;
+    this._applyQuality();
+  }
 
   resize(w, h) {
     this.width = w; this.height = h;

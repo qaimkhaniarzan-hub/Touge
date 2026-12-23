@@ -159,6 +159,89 @@ class SplashField {
   }
 }
 
+// ---------------------------------------------------------------- drifting blossom petals
+// Soft pink petal flakes tumbling through the near field: a single instanced draw, fully GPU animated
+// (no per-frame CPU loop), wrapping in a box around the camera.
+function makePetals(count = 520) {
+  const rng = rng32(31337);
+  const base = new THREE.PlaneGeometry(1, 1);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = base.index;
+  geo.setAttribute('position', base.attributes.position);
+  geo.setAttribute('uv', base.attributes.uv);
+  const off = new Float32Array(count * 3), sd = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    off[i * 3] = rng() * 32; off[i * 3 + 1] = rng() * 14; off[i * 3 + 2] = rng() * 32;
+    sd[i * 4] = rng();                 // fall speed / phase
+    sd[i * 4 + 1] = 0.055 + rng() * 0.075; // size
+    sd[i * 4 + 2] = rng();             // spin phase
+    sd[i * 4 + 3] = rng();             // sway / brightness
+  }
+  geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3));
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(sd, 4));
+  geo.instanceCount = count;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: true, fog: false,
+    blending: THREE.NormalBlending, side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uAmount: { value: 0 },
+      uTint: { value: new THREE.Color(1.0, 0.82, 0.88) },
+    },
+    vertexShader: /* glsl */`
+      attribute vec3 aOff; attribute vec4 aSeed;
+      uniform float uTime, uAmount; uniform vec3 uCam;
+      varying vec2 vUv; varying float vShade; varying float vAlpha;
+      void main() {
+        vUv = uv;
+        float ph = aSeed.x * 6.283;
+        float sz = aSeed.y;
+        float fall = 0.55 + aSeed.x * 0.75;
+        vec3 p = aOff;
+        // wind drift + sinusoidal flutter; wrap in a 32 x 14 x 32 box centred on the camera
+        p.x += sin(uTime * (0.7 + aSeed.w * 0.5) + ph) * 0.85 + uTime * 0.55;
+        p.z += cos(uTime * (0.55 + aSeed.x * 0.4) + ph * 1.7) * 0.7 + uTime * 0.28;
+        p.y -= uTime * fall;
+        p.x = mod(p.x, 32.0) - 16.0;
+        p.z = mod(p.z, 32.0) - 16.0;
+        p.y = mod(p.y, 14.0) - 3.5;
+        vec3 world = uCam + p;
+        vec4 vc = viewMatrix * vec4(world, 1.0);
+        // tumble: spin the quad around its normal and flutter the ribbon in 3D
+        float sp = uTime * (1.6 + aSeed.z * 2.6) + aSeed.z * 6.283;
+        vec3 lp = vec3(position.x, position.y, 0.0);
+        lp.y *= 0.62 + 0.25 * sin(sp * 0.7);
+        lp = vec3(lp.x * cos(sp) - lp.y * sin(sp) * 0.75, lp.x * sin(sp) * 0.45 + lp.y * cos(sp), lp.x * sin(sp * 0.9) * 0.35);
+        vc.xyz += lp * sz * 1.5;
+        float d = length(vc.xyz);
+        float vis = step(aSeed.x, max(uAmount, 0.001) + 0.02);
+        vAlpha = vis * smoothstep(0.7, 1.9, d) * (1.0 - smoothstep(12.0, 18.0, d)) * (0.62 + 0.34 * aSeed.w);
+        vShade = 0.72 + 0.28 * sin(sp * 1.3 + ph);
+        gl_Position = projectionMatrix * vc;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uTint;
+      varying vec2 vUv; varying float vShade; varying float vAlpha;
+      void main() {
+        // petal: rounded teardrop with a pinch at the base
+        vec2 q = (vUv - 0.5) * 2.0;
+        float r = length(q * vec2(1.0, 0.86));
+        float notch = smoothstep(0.10, 0.0, length(q - vec2(0.0, 0.62))) * 0.35;
+        float a = smoothstep(0.86, 0.34, r + notch);
+        vec3 col = mix(vec3(0.86, 0.60, 0.70), vec3(1.0, 0.93, 0.95), smoothstep(-0.4, 0.6, q.y)) * uTint;
+        col *= 0.76 + 0.34 * vShade;
+        gl_FragColor = vec4(col, a * vAlpha);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 8;
+  mesh.name = 'petals';
+  return mesh;
+}
+
 // ---------------------------------------------------------------- low mist sheets
 let mistTex = null;
 function getMistTexture() {
@@ -185,7 +268,10 @@ export class Weather {
     scene.add(this.group);
     this.rain = makeRain(2800);
     this.group.add(this.rain);
+    this.petals = makePetals(520);
+    this.group.add(this.petals);
     this.splashes = new SplashField(scene, 90);
+    this.rainAmt = 1; this.petalAmt = 0; this.mistScale = 1;
     this.time = 0;
     this.spawnAcc = 0;
     this._f = {};
@@ -212,13 +298,38 @@ export class Weather {
     }
   }
 
-  setRainAmount(v) { this.rain.material.uniforms.uOpacity.value = 0.26 * v; }
+  setRainAmount(v) {
+    this.rainAmt = Math.max(0, Math.min(1, v));
+    this.rain.material.uniforms.uOpacity.value = 0.26 * this.rainAmt;
+    this.rain.visible = this.rainAmt > 0.01;
+  }
+
+  // Apply a MODES entry: rain streaks, splash spawn rate, mist tint/coverage and airborne petals.
+  setMode(m) {
+    if (!m) return;
+    this.setRainAmount(m.rain);
+    this.petalAmt = m.petals || 0;
+    const pu = this.petals.material.uniforms;
+    pu.uAmount.value = this.petalAmt;
+    this.petals.visible = this.petalAmt > 0.01;
+    if (m.id === 'fuji') pu.uTint.value.setRGB(1.0, 0.86, 0.90);
+    else if (m.id === 'sakura') pu.uTint.value.setRGB(1.0, 0.80, 0.87);
+    else pu.uTint.value.setRGB(1.0, 0.82, 0.88);
+    this.mistScale = m.mistScale ?? 1;
+    for (const mm of this.mists) {
+      mm.s.material.color.set(m.mist ?? 0xdfe5e4);
+      mm.s.material.opacity = mm.base * this.mistScale;
+    }
+  }
 
   update(dt, camera, road, playerS) {
     this.time += dt;
     const ru = this.rain.material.uniforms;
     ru.uTime.value = this.time;
     ru.uCam.value.copy(camera.position);
+    const ptu = this.petals.material.uniforms;
+    ptu.uTime.value = this.time;
+    ptu.uCam.value.copy(camera.position);
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (const m of this.mists) {
       m.x += m.vx * dt; m.z += m.vz * dt;
@@ -226,11 +337,11 @@ export class Weather {
       if (m.z < -46) m.z += 72;
       const s = m.s;
       s.position.set(cx + m.x, cy + m.y + Math.sin(this.time * 0.21 + m.ph) * 0.6, cz + m.z);
-      s.material.opacity = m.base * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
+      s.material.opacity = m.base * this.mistScale * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
     }
     // rain impacts on the tarmac ahead of the car (uses the real road frame, so rings sit on the surface)
     if (road && playerS !== undefined) {
-      this.spawnAcc += dt * 78;
+      this.spawnAcc += dt * 78 * this.rainAmt;
       let guard = 0;
       const r = this.splashes.rng, f = this._f;
       while (this.spawnAcc >= 1 && guard++ < 5) {
