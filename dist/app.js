@@ -31825,15 +31825,20 @@ async function boot() {
     if (pct > 0) ui.setLoading(`LOADING THE PASS  \xB7  ${Math.min(99, pct)}%`);
   };
   manager.onError = (url) => console.warn("asset failed:", url);
+  const bootT0 = performance.now();
+  const bootLog = window.__bootLog = {};
   const [env, assets, carAsset, r34Asset] = await Promise.all([
     stage.loadEnvironment(SKY_URL, manager),
     loadPropAssets(manager),
     loadCar(manager),
     loadR34(manager)
   ]);
+  bootLog.models = Math.round(performance.now() - bootT0);
   ui.setLoading("PLANTING THE PINES");
   const kit = makeWorldKit(manager, assets);
+  bootLog.kit = Math.round(performance.now() - bootT0);
   if (!loadedFired) await Promise.race([allLoaded, new Promise((r) => setTimeout(r, 9e3))]);
+  bootLog.textures = Math.round(performance.now() - bootT0);
   const scene = stage.scene;
   world = new WorldStreamer(scene, kit, assets);
   weather = new Weather(scene);
@@ -31864,7 +31869,9 @@ async function boot() {
   applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
+  bootLog.world = Math.round(performance.now() - bootT0);
   warmupRender();
+  bootLog.warm = Math.round(performance.now() - bootT0);
   window.Touge = api;
   window.__touge = api.debug;
   stage.resize(window.innerWidth, window.innerHeight);
