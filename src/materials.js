@@ -83,7 +83,7 @@ ${NOISE_GLSL}`)
   float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
   float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
   // the road dries from the crown outwards: thresholds climb as uWet drops below 1
-  float pThr = mix(0.775, 0.605, smoothstep(0.50, 1.0, wetAmt));
+  float pThr = mix(0.775, 0.635, smoothstep(0.50, 1.0, wetAmt));
   float puddle = smoothstep(pThr, pThr + 0.06, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
   puddle *= smoothstep(0.40, 0.95, wetAmt);
   float halo = smoothstep(pThr - 0.05, pThr, pool) * (1.0 - smoothstep(pThr, pThr + 0.06, pool));
@@ -159,7 +159,7 @@ ${NOISE_GLSL}`)
   float streak = vnoise(vec2(vRoad.x * 0.9 + 3.0, vRoad.y * 0.17));
   rough = mix(rough, 0.25 + 0.2 * streak, g_wet * (0.45 + 0.55 * wetDrive));
   rough = mix(rough, rough * 0.72, g_trk * g_wet * 0.5);
-  rough = mix(rough, 0.045 + 0.035 * (1.0 - wetDrive), g_puddle);
+  rough = mix(rough, 0.085 + 0.05 * (1.0 - wetDrive), g_puddle);
   rough = mix(rough, 0.24 + 0.10 * (1.0 - wetDrive), g_tar * 0.65);
   rough = mix(rough, 0.20, g_paint * 0.85);
   rough = mix(rough, 0.86, g_edge * 0.55);
@@ -198,8 +198,8 @@ ${NOISE_GLSL}`)
   {
     float grazing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
     float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
-    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.9 + grazing * 1.75) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
-    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.30 + g_wet * 0.055) * (0.45 + 0.55 * uWet);
+    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.62 + grazing * 1.05) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
+    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.13 + g_wet * 0.045) * (0.45 + 0.55 * uWet);
   }`);
   };
   mat.customProgramCacheKey = () => 'touge-road-v9';
@@ -256,7 +256,7 @@ ${NOISE_GLSL}`)
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
   grass = mix(grass, vec3(gl), 0.38);
-  grass *= vec3(0.34, 0.53, 0.31);
+  grass *= vec3(0.31, 0.46, 0.28);
   // broad colour masses: dark wet green -> paler wind-dried olive on the crests
   grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
   grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
@@ -268,7 +268,7 @@ ${NOISE_GLSL}`)
   vec3 turfA = texture2D(uTurf, uv * 0.78 + vec2(0.13, 0.41)).rgb;
   vec3 turfB = texture2D(uTurf, uv * 1.93 + vec2(0.57, 0.09)).rgb;
   float tA = dot(turfA, vec3(0.3, 0.55, 0.15)), tB = dot(turfB, vec3(0.3, 0.55, 0.15));
-  vec3 lush = turfA * vec3(0.30, 0.46, 0.29) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
+  vec3 lush = turfA * vec3(0.27, 0.40, 0.26) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
   float lushM = smoothstep(0.34, 0.66, fbm(uv * 0.9 + vec2(2.7, 5.1))) * 0.58 + 0.16;
   grass = mix(grass, lush, clamp(lushM, 0.0, 0.68));
   // fine tuft mottling + dry straw flecks

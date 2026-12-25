@@ -105,7 +105,9 @@ async function boot() {
   updateCamera(0.016);
   wireUi();
   bootLog.world = Math.round(performance.now() - bootT0);
-  warmupRender();
+  ui.setLoading('WARMING THE ENGINE');
+  await warmupRender();
+  updateCamera(0.016);
   bootLog.warm = Math.round(performance.now() - bootT0);
 
   window.Touge = api;
@@ -124,37 +126,78 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 
-function warmupRender() {
-  // Draw through the real post chain at a standstill while nobody is driving. The first render with a
-  // fresh material set is what triggers pipeline compilation on the old D3D11 driver, so we pay that
-  // cost here (under the loading screen or a title-screen mode click) instead of on the first turn.
+async function warmupRender() {
+  // Warm only the programs the active quality tier will actually draw on the grid, and do it
+  // without freezing the loading screen: every material is queued into ANGLE's parallel shader
+  // compiler, then we poll KHR_parallel_shader_compile for progress instead of blocking on the
+  // first draw. Passing the composer's render target makes three generate the linear-output /
+  // no-tone-map variants the post chain really uses (compiling against the screen used to create
+  // a whole second, unused set of sRGB + ACES programs).
+  const tw = performance.now();
+  const wlog = (window.__warmLog = []);
+  const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
+  const r = stage.renderer;
+  const detached = [];
+  const detach = (o, par) => { if (o && par) { par.remove(o); detached.push([par, o]); } };
   try {
-    const tw = performance.now();
-    const wlog = (window.__warmLog = []);
-    const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
     stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
     stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
-    const vis = [];
-    for (const ch of world.chunks.values()) {
-      for (const m of ch.nearOnly) { vis.push([m, m.visible]); m.visible = true; }
-      if (ch.lods) for (const set of ch.lods) for (const o of [...set.near, ...set.mid, ...set.far]) { vis.push([o.im, o.im.visible]); o.im.visible = true; }
-    }
-    const carVis = [];
-    for (const k in cars) { carVis.push([cars[k].root, cars[k].root.visible]); cars[k].root.visible = true; }
+    world.updateLOD(phys.s, true);
+    // temporarily drop every invisible subtree (hidden cars, inactive LOD tiers, other modes'
+    // backdrop, dormant particle emitters): three's compile() walks invisible objects too
+    const hidden = [];
+    stage.scene.traverse((o) => {
+      if (o.parent && o.visible === false && o.name !== 'sun.target') hidden.push([o.parent, o]);
+      if (o.isLight && o.castShadow) stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    });
+    stage.scene.updateMatrixWorld(true);
+    // collect only top-most hidden roots
+    const skip = new Set();
+    for (const [par, o] of hidden) { if (skip.has(o)) continue; detach(o, par); o.traverse((c) => skip.add(c)); }
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
-    weather.update(0.016, stage.camera);
+    weather.update(0.008, stage.camera, world.road, phys.s);
     stage.scene.updateMatrixWorld(true);
     mark('setup');
-    stage.renderer.compile(stage.scene, stage.camera);
-    mark('compile');
+    if (!stage.composer) stage._buildComposer();
+    r.setRenderTarget(stage.composer.readBuffer);
+    const mats = r.compile(stage.scene, stage.camera);
+    const total = Math.max(1, mats.size);
+    let polled = false;
+    while (mats.size) {
+      for (const m of [...mats]) {
+        const pr = r.properties.get(m).currentProgram;
+        if (!pr || !pr.program) { mats.delete(m); continue; }
+        let ok = false;
+        try { ok = pr.isReady(); } catch (e) { ok = true; }
+        if (ok) mats.delete(m);
+      }
+      if (!polled) { polled = true; mark('queued'); wlog[wlog.length - 1].push(total); }
+      if (mats.size) {
+        ui.setLoading(`WARMING THE ENGINE  ·  ${Math.round(((total - mats.size) / total) * 100)}%`);
+        await new Promise((res) => setTimeout(res, 16));
+      }
+    }
+    r.setRenderTarget(null);
+    mark('linked');
+    ui.setLoading('LIGHTING THE PIT LANE');
     stage.render(0.016);
     mark('render1');
     stage.render(0.016);
     mark('render2');
-    for (const [o, v] of vis) o.visible = v;
-    for (const [o, v] of carVis) o.visible = v;
-    world.updateLOD(phys.s, true);
-  } catch (e) { console.warn('warmup', e); }
+  } catch (e) { console.warn('warmup', e); try { r.setRenderTarget(null); } catch (e2) {} }
+  for (const [p, o] of detached) p.add(o);
+  world.updateLOD(phys.s, true);
+  stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+  updateCamera(0.016);
+}
+let warmActive = null;
+function queueWarmup() {
+  // a title-screen mode click rebuilds the world with different visible materials: warm them
+  // before START is pressed. Chain requests so rapid mode clicks never overlap.
+  const prev = warmActive || Promise.resolve();
+  const p = prev.then(() => (state === 'title' && ready ? warmupRender() : null)).finally(() => { if (warmActive === p) warmActive = null; });
+  warmActive = p;
+  return p;
 }
 
 // ------------------------------------------------------------------ scenery modes
@@ -211,7 +254,7 @@ function applyMode(id, opts = {}) {
   syncModeUi();
   try { localStorage.setItem('tougeMode', id); } catch (e) {}
   // a title-screen mode click rebuilds the world with new materials: warm them before START is pressed
-  if (changed && state === 'title' && ready && opts.rebuild !== false) warmupRender();
+  if (changed && state === 'title' && ready && opts.rebuild !== false) queueWarmup();
   if (changed && !opts.silent && ui) ui.toast(`${m.name} · ${m.short}`, true, 1.6);
 }
 
@@ -236,6 +279,7 @@ function newRun(seed) {
 function startRun() {
   if (state === 'playing') return;
   audio.start();
+  if (warmActive) { const p = warmActive; p.then(() => { if (warmActive === p) warmActive = null; startRun(); }); return; }
   ui.setTitleMode(false);
   ui.showScreen('startScreen', false);
   ui.showScreen('resultsScreen', false);

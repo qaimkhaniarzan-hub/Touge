@@ -23697,14 +23697,18 @@ var StageRenderer = class {
       this.bloomPass.enabled = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
-    this.renderer.shadowMap.enabled = q >= 1;
+    this.renderer.shadowMap.enabled = true;
     if (this.sun) {
-      this.sun.castShadow = q >= 1;
-      this.sun.shadow.mapSize.set(q === 2 ? 1024 : 512, q === 2 ? 1024 : 512);
-      if (this.sun.shadow.map) {
-        this.sun.shadow.map.dispose();
-        this.sun.shadow.map = null;
+      this.sun.castShadow = true;
+      const size = q === 2 ? 1024 : 512;
+      if (this._shadowSize !== size) {
+        if (this.sun.shadow.map) {
+          this.sun.shadow.map.dispose();
+          this.sun.shadow.map = null;
+        }
+        this._shadowSize = size;
       }
+      this.sun.shadow.mapSize.set(size, size);
     }
     this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
   }
@@ -26702,7 +26706,7 @@ var MODES = {
     floor: 6453114,
     ridgeTint: [1, 1, 1],
     ridgeScale: 1,
-    terrainTint: [1, 1, 1],
+    terrainTint: [0.64, 0.72, 0.62],
     bright: 0,
     bloom: 1,
     grade: { sat: 1.1, shadow: [0.9, 0.985, 1.075], high: [1.045, 1.012, 0.955], lift: [4e-3, 8e-3, 0.01], contrast: 1.045, vig: 0.76 }
@@ -26871,7 +26875,7 @@ ${NOISE_GLSL}`).replace(
   float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
   float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
   // the road dries from the crown outwards: thresholds climb as uWet drops below 1
-  float pThr = mix(0.775, 0.605, smoothstep(0.50, 1.0, wetAmt));
+  float pThr = mix(0.775, 0.635, smoothstep(0.50, 1.0, wetAmt));
   float puddle = smoothstep(pThr, pThr + 0.06, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
   puddle *= smoothstep(0.40, 0.95, wetAmt);
   float halo = smoothstep(pThr - 0.05, pThr, pool) * (1.0 - smoothstep(pThr, pThr + 0.06, pool));
@@ -26950,7 +26954,7 @@ ${NOISE_GLSL}`).replace(
   float streak = vnoise(vec2(vRoad.x * 0.9 + 3.0, vRoad.y * 0.17));
   rough = mix(rough, 0.25 + 0.2 * streak, g_wet * (0.45 + 0.55 * wetDrive));
   rough = mix(rough, rough * 0.72, g_trk * g_wet * 0.5);
-  rough = mix(rough, 0.045 + 0.035 * (1.0 - wetDrive), g_puddle);
+  rough = mix(rough, 0.085 + 0.05 * (1.0 - wetDrive), g_puddle);
   rough = mix(rough, 0.24 + 0.10 * (1.0 - wetDrive), g_tar * 0.65);
   rough = mix(rough, 0.20, g_paint * 0.85);
   rough = mix(rough, 0.86, g_edge * 0.55);
@@ -26992,8 +26996,8 @@ ${NOISE_GLSL}`).replace(
   {
     float grazing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
     float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
-    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.9 + grazing * 1.75) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
-    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.30 + g_wet * 0.055) * (0.45 + 0.55 * uWet);
+    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.62 + grazing * 1.05) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
+    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.13 + g_wet * 0.045) * (0.45 + 0.55 * uWet);
   }`);
   };
   mat.customProgramCacheKey = () => "touge-road-v9";
@@ -27061,7 +27065,7 @@ ${NOISE_GLSL}`).replace(
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
   grass = mix(grass, vec3(gl), 0.38);
-  grass *= vec3(0.34, 0.53, 0.31);
+  grass *= vec3(0.31, 0.46, 0.28);
   // broad colour masses: dark wet green -> paler wind-dried olive on the crests
   grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
   grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
@@ -27073,7 +27077,7 @@ ${NOISE_GLSL}`).replace(
   vec3 turfA = texture2D(uTurf, uv * 0.78 + vec2(0.13, 0.41)).rgb;
   vec3 turfB = texture2D(uTurf, uv * 1.93 + vec2(0.57, 0.09)).rgb;
   float tA = dot(turfA, vec3(0.3, 0.55, 0.15)), tB = dot(turfB, vec3(0.3, 0.55, 0.15));
-  vec3 lush = turfA * vec3(0.30, 0.46, 0.29) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
+  vec3 lush = turfA * vec3(0.27, 0.40, 0.26) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
   float lushM = smoothstep(0.34, 0.66, fbm(uv * 0.9 + vec2(2.7, 5.1))) * 0.58 + 0.16;
   grass = mix(grass, lush, clamp(lushM, 0.0, 0.68));
   // fine tuft mottling + dry straw flecks
@@ -28724,7 +28728,7 @@ var WorldStreamer = class {
         addLocal(f, wx, wy, wz, 0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.3, 0.31, 0.32]);
         addLocal(f, wx, wy, wz, 0, 0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
         addLocal(f, wx, wy, wz, 0, -0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
-        const dir = turnLeft ? -1 : 1;
+        const dir = turnLeft ? 1 : -1;
         for (let j = 0; j < 3; j++) {
           const cx = -0.29 + j * 0.29;
           addLocal(f, wx, wy, wz, cx - dir * 0.045, 0.072, 0.034, 0.25, 0.062, 0.014, 0.86 * dir, [1.05, 0.36, 0.02]);
@@ -31870,7 +31874,9 @@ async function boot() {
   updateCamera(0.016);
   wireUi();
   bootLog.world = Math.round(performance.now() - bootT0);
-  warmupRender();
+  ui.setLoading("WARMING THE ENGINE");
+  await warmupRender();
+  updateCamera(0.016);
   bootLog.warm = Math.round(performance.now() - bootT0);
   window.Touge = api;
   window.__touge = api.debug;
@@ -31887,45 +31893,95 @@ async function boot() {
   state = "title";
   requestAnimationFrame(frame);
 }
-function warmupRender() {
+async function warmupRender() {
+  const tw = performance.now();
+  const wlog = window.__warmLog = [];
+  const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
+  const r = stage.renderer;
+  const detached = [];
+  const detach = (o, par) => {
+    if (o && par) {
+      par.remove(o);
+      detached.push([par, o]);
+    }
+  };
   try {
-    const tw = performance.now();
-    const wlog = window.__warmLog = [];
-    const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
     stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
     stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
-    const vis = [];
-    for (const ch of world.chunks.values()) {
-      for (const m of ch.nearOnly) {
-        vis.push([m, m.visible]);
-        m.visible = true;
-      }
-      if (ch.lods) for (const set of ch.lods) for (const o of [...set.near, ...set.mid, ...set.far]) {
-        vis.push([o.im, o.im.visible]);
-        o.im.visible = true;
-      }
-    }
-    const carVis = [];
-    for (const k in cars) {
-      carVis.push([cars[k].root, cars[k].root.visible]);
-      cars[k].root.visible = true;
+    world.updateLOD(phys.s, true);
+    const hidden = [];
+    stage.scene.traverse((o) => {
+      if (o.parent && o.visible === false && o.name !== "sun.target") hidden.push([o.parent, o]);
+      if (o.isLight && o.castShadow) stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    });
+    stage.scene.updateMatrixWorld(true);
+    const skip = /* @__PURE__ */ new Set();
+    for (const [par, o] of hidden) {
+      if (skip.has(o)) continue;
+      detach(o, par);
+      o.traverse((c) => skip.add(c));
     }
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
-    weather.update(0.016, stage.camera);
+    weather.update(8e-3, stage.camera, world.road, phys.s);
     stage.scene.updateMatrixWorld(true);
     mark("setup");
-    stage.renderer.compile(stage.scene, stage.camera);
-    mark("compile");
+    if (!stage.composer) stage._buildComposer();
+    r.setRenderTarget(stage.composer.readBuffer);
+    const mats = r.compile(stage.scene, stage.camera);
+    const total = Math.max(1, mats.size);
+    let polled = false;
+    while (mats.size) {
+      for (const m of [...mats]) {
+        const pr = r.properties.get(m).currentProgram;
+        if (!pr || !pr.program) {
+          mats.delete(m);
+          continue;
+        }
+        let ok = false;
+        try {
+          ok = pr.isReady();
+        } catch (e) {
+          ok = true;
+        }
+        if (ok) mats.delete(m);
+      }
+      if (!polled) {
+        polled = true;
+        mark("queued");
+        wlog[wlog.length - 1].push(total);
+      }
+      if (mats.size) {
+        ui.setLoading(`WARMING THE ENGINE  \xB7  ${Math.round((total - mats.size) / total * 100)}%`);
+        await new Promise((res) => setTimeout(res, 16));
+      }
+    }
+    r.setRenderTarget(null);
+    mark("linked");
+    ui.setLoading("LIGHTING THE PIT LANE");
     stage.render(0.016);
     mark("render1");
     stage.render(0.016);
     mark("render2");
-    for (const [o, v] of vis) o.visible = v;
-    for (const [o, v] of carVis) o.visible = v;
-    world.updateLOD(phys.s, true);
   } catch (e) {
     console.warn("warmup", e);
+    try {
+      r.setRenderTarget(null);
+    } catch (e2) {
+    }
   }
+  for (const [p, o] of detached) p.add(o);
+  world.updateLOD(phys.s, true);
+  stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+  updateCamera(0.016);
+}
+var warmActive = null;
+function queueWarmup() {
+  const prev = warmActive || Promise.resolve();
+  const p = prev.then(() => state === "title" && ready ? warmupRender() : null).finally(() => {
+    if (warmActive === p) warmActive = null;
+  });
+  warmActive = p;
+  return p;
 }
 function buildModeButtons() {
   const box = document.getElementById("modeSelect");
@@ -31983,7 +32039,7 @@ function applyMode(id, opts = {}) {
     localStorage.setItem("tougeMode", id);
   } catch (e) {
   }
-  if (changed && state === "title" && ready && opts.rebuild !== false) warmupRender();
+  if (changed && state === "title" && ready && opts.rebuild !== false) queueWarmup();
   if (changed && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
 }
 function newRun(seed) {
@@ -32024,6 +32080,14 @@ function newRun(seed) {
 function startRun() {
   if (state === "playing") return;
   audio.start();
+  if (warmActive) {
+    const p = warmActive;
+    p.then(() => {
+      if (warmActive === p) warmActive = null;
+      startRun();
+    });
+    return;
+  }
   ui.setTitleMode(false);
   ui.showScreen("startScreen", false);
   ui.showScreen("resultsScreen", false);

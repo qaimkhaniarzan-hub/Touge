@@ -742,7 +742,7 @@ export class WorldStreamer {
         addLocal(f, wx, wy, wz, 0, 0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
         addLocal(f, wx, wy, wz, 0, -0.245, 0.028, 0.96, 0.035, 0.012, 0, [0.06, 0.06, 0.06]);
         // three chevrons pointing into the turn
-        const dir = turnLeft ? -1 : 1;
+        const dir = turnLeft ? 1 : -1;
         for (let j = 0; j < 3; j++) {
           const cx = -0.29 + j * 0.29;
           addLocal(f, wx, wy, wz, cx - dir * 0.045, 0.072, 0.034, 0.25, 0.062, 0.014, 0.86 * dir, [1.05, 0.36, 0.02]);
