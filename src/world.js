@@ -11,15 +11,32 @@ import { buildConiferNear, buildConiferMid, buildConiferFar, buildShrubCard, bui
 import { bakeScene, mergeGeos, normalizeToUnit, rng32, hash2, hash3, smoothstep, clamp } from './glb.js';
 
 export const ROAD_HALF = 4.3;       // asphalt half width
-export const BANK_EDGE = 4.5;       // where the cut bank / drop begins
-export const GUARD_LAT = -4.27;     // guardrail centre line
+export const BANK_EDGE = 4.5;       // shoulder / bank reference offset (m)
 export const CHUNK = 32;
 export const AHEAD = 8 * CHUNK;     // 256 m of road kept streamed ahead (vanishes into the mist)
-export const TERRAIN_STEP = 2.0;
+export const TERRAIN_STEP = 2.0;    // near terrain tile vertex spacing (m)
 export const START_S = 48;
 
-const RIGHT_T = [0, 0.55, 1.3, 2.2, 3.3, 4.5, 5.8, 7.4, 9.4, 11.8, 14.8, 18.5, 23, 28.5, 35, 43, 53, 66, 82, 102, 128, 160, 198];
-const LEFT_T = [0, 0.55, 1.3, 2.2, 3.4, 4.8, 6.5, 8.6, 11, 14, 17.6, 22, 27, 33, 40, 48, 58, 70, 86, 104, 126, 152, 186, 230];
+// Terrain is a world-space heightfield now: the old per-frame "right = cut bank / left = valley"
+// ribbon folded over itself once the road became a real switchback. Near tiles (64 m, 2 m grid)
+// carry the benched road corridor; far tiles (128 m, 8 m grid) fill in the natural mountainside
+// out to the fog line. Near tile edges that border a far tile are snapped onto the far grid's
+// 8 m chords so the two tiers meet without cracks.
+const TILE = 64;
+const TSTEP = 2;
+const NEAR_RADIUS = 54;             // near-tier corridor half width (m)
+const FAR_TILE = 128;
+const FSTEP = 8;
+const FAR_RADIUS = 384;
+const tileKey = (tx, tz) => (tx + 4096) * 16384 + (tz + 4096);
+const tileTX = (key) => Math.floor(key / 16384) - 4096;
+const tileTZ = (key) => (key % 16384) - 4096;
+
+function aabbDist2(x0, z0, size, px, pz) {
+  const dx = px < x0 ? x0 - px : (px > x0 + size ? px - x0 - size : 0);
+  const dz = pz < z0 ? z0 - pz : (pz > z0 + size ? pz - z0 - size : 0);
+  return dx * dx + dz * dz;
+}
 
 function n2(x, y) {
   const xi = Math.floor(x), yi = Math.floor(y);
@@ -27,39 +44,6 @@ function n2(x, y) {
   const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
   const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
-// Height of terrain relative to road surface at lateral distance d from centreline.
-// Right: steep cut bank easing into a forested mountain flank (peaks ~40 m above road).
-// Left: drops into a deep wooded valley, rolling up gently on the far side.
-export function groundOffset(d, s) {
-  if (d >= -BANK_EDGE && d <= BANK_EDGE) return -0.075;
-  if (d > BANK_EDGE) {
-    const t = d - BANK_EDGE;
-    let h = 38 * (1 - Math.exp(-t / 58)) + 2.6 * (1 - Math.exp(-t / 2.2));
-    h += smoothstep(0, 12, t) * (n2(s * 0.027 + 3.1, 1.3) - 0.35) * 3.6;
-    h += smoothstep(2, 8, t) * (n2(s * 0.11, t * 0.33 + 5.7) - 0.5) * 1.5;
-    return h;
-  }
-  const t = -d - BANK_EDGE;
-  let h = -(32 * (1 - Math.exp(-t / 42)) + 2.2 * (1 - Math.exp(-t / 2.0)));
-  h += smoothstep(0, 12, t) * (n2(s * 0.03 + 7.1, 2.7) - 0.42) * 4.0;
-  h += smoothstep(1.5, 6, t) * (n2(s * 0.1 + 2.2, t * 0.34) - 0.5) * 1.4;
-  if (t > 60) h += smoothstep(60, 230, t) * 18 * (0.35 + 0.65 * n2(s * 0.018 + 4.4, 8.3));
-  return h;
-}
-
-function rockiness(d, s, slope) {
-  if (d >= -BANK_EDGE && d <= BANK_EDGE) return 0;
-  let r = clamp((slope - 1.15) / 1.15, 0, 1) * 0.30;
-  const n = n2(s * 0.075 + 31.0, d * 0.11 + 7.0);
-  r += smoothstep(0.62, 0.9, n) * 0.44;
-  if (d > BANK_EDGE) {
-    // exposed cut-bank rock near the road shoulder, grassing over higher up
-    const t = d - BANK_EDGE;
-    r += (1 - smoothstep(0.5, 3.6, t)) * 0.40;
-  }
-  return clamp(r, 0, 1);
 }
 
 // ---------------------------------------------------------------- world assets
@@ -313,6 +297,8 @@ export class WorldStreamer {
     this.lodNearS = 50;
     this.quality = { treeChance: 1, fernChance: 1 };
     this.buildCount = 0; this.buildMs = 0;
+    this._tileMs = 0;
+    this._initTerrain();
 
     // ---- distant layered mountain ridges + valley haze floor (skybox-like, follows camera)
     this.ridges = new THREE.Group(); this.ridges.name = 'ridges';
@@ -382,21 +368,26 @@ export class WorldStreamer {
   setSeed(seed, startS = START_S) {
     this.seed = seed >>> 0;
     this.road = new RoadPath(this.seed);
-    this.road.ensure(AHEAD + startS + 256);
+    this.road.ensure(AHEAD + startS + 420);
     // clear existing chunks
     for (const ch of this.chunks.values()) this._disposeChunk(ch);
     this.chunks.clear();
     this.queue.length = 0;
+    this._clearTerrain();
+    this._tileMs = 0;
     const ci0 = Math.floor(startS / CHUNK);
-    const all = [];
-    for (let ci = Math.max(0, ci0 - 2); ci <= ci0 + Math.ceil(AHEAD / CHUNK) + 1; ci++) all.push(ci);
+    const lo = Math.max(0, ci0 - 2), hi = ci0 + Math.ceil(AHEAD / CHUNK) + 1;
     // Build every chunk for the prepared stretch up front so driving never hitches.
-    for (const ci of all) this._buildChunk(ci);
+    for (let ci = lo; ci <= hi; ci++) this._buildChunk(ci);
+    // corridor terrain immediately; the coarse far ring trickles in during the warm-up frames
+    this._syncTiles(Math.max(0, lo * CHUNK - 16), (hi + 1) * CHUNK + 16, false);
+    this._terrainRange = [Math.floor((startS - 82) / CHUNK), Math.floor((startS + AHEAD) / CHUNK) + 1];
     this.updateLOD(startS, true);
   }
 
   update(playerS, cameraS) {
     if (!this.road) return;
+    let changed = false;
     // stream ahead
     const wantTo = Math.floor((playerS + AHEAD) / CHUNK) + 1;
     for (let ci = Math.max(0, Math.floor(playerS / CHUNK)); ci <= wantTo; ci++) {
@@ -405,13 +396,21 @@ export class WorldStreamer {
     if (this.queue.length) {
       // build at most 1 chunk per frame; queue is sorted by distance
       const ci = this.queue.shift();
-      if (!this.chunks.has(ci)) this._buildChunk(ci);
+      if (!this.chunks.has(ci)) { this._buildChunk(ci); changed = true; }
     }
     // dispose far behind
     const behindCi = Math.floor((playerS - 82) / CHUNK);
     for (const [ci, ch] of this.chunks) {
-      if (ci < behindCi || ci > wantTo + 2) { this._disposeChunk(ch); this.chunks.delete(ci); }
+      if (ci < behindCi || ci > wantTo + 2) { this._disposeChunk(ch); this.chunks.delete(ci); changed = true; }
     }
+    const tr = this._terrainRange;
+    if (changed || !tr || tr[0] !== behindCi || tr[1] !== wantTo) {
+      this._terrainRange = [behindCi, wantTo];
+      this.road.ensure((wantTo + 3) * CHUNK + 240);
+      this._syncTiles(Math.max(0, behindCi * CHUNK - 16), (wantTo + 2) * CHUNK + 16, false);
+    }
+    // trickle the coarse backdrop tiles in a couple per frame
+    for (let i = 0; i < 2; i++) if (!this._pumpTile()) break;
     this.updateLOD(playerS, false);
   }
 
@@ -450,6 +449,244 @@ export class WorldStreamer {
   }
 
   _frameAt(s, out) { return this.road.frameAt(s, out); }
+
+  // ------------------------------------------------------------ terrain tiles (world-space heightfield)
+  _initTerrain() {
+    this.terrainGroup = new THREE.Group(); this.terrainGroup.name = 'terrainTiles';
+    this.group.add(this.terrainGroup);
+    this.tiles = new Map();
+    this._farQueue = [];
+    this._terrainRange = null;
+  }
+
+  _disposeTile(key) {
+    const t = this.tiles.get(key);
+    if (!t) return;
+    this.terrainGroup.remove(t.mesh);
+    t.mesh.geometry.dispose();
+    this.tiles.delete(key);
+  }
+
+  _clearTerrain() {
+    for (const key of [...this.tiles.keys()]) this._disposeTile(key);
+    this._farQueue.length = 0;
+  }
+
+  _snapFor(tx, tz, near) {
+    return {
+      l: !near.has(tileKey(tx - 1, tz)),
+      r: !near.has(tileKey(tx + 1, tz)),
+      b: !near.has(tileKey(tx, tz - 1)),
+      t: !near.has(tileKey(tx, tz + 1)),
+    };
+  }
+
+  // High-resolution benched corridor tile: 64 m tile, 2 m grid, sampled from road.terrainAt().
+  // A one-cell skirt feeds continuous normals; edges facing a far tile are snapped to the far
+  // grid's 8 m chords (both tiers then describe the same straight edges and no cracks can open).
+  _buildNearTile(tx, tz, snap) {
+    const t0 = performance.now();
+    const road = this.road, q = {};
+    const cs = TILE / TSTEP;                 // interior cells (32)
+    const V = cs + 3;                        // vertices per side incl. 1-cell skirt (35)
+    const ox = tx * TILE, oz = tz * TILE;
+    const hs = new Float32Array(V * V);
+    const rocks = new Float32Array(V * V), hollows = new Float32Array(V * V), signs = new Float32Array(V * V);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * TSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const t = road.terrainAt(wx, wz, q);
+        const k = r * V + c;
+        hs[k] = t.y;
+        if (t.near) {
+          signs[k] = t.dy >= 0 ? t.dist : -t.dist;      // uphill side = positive (cut bank / rock toe)
+          const tE = t.dist - 5.2;
+          if (tE > 0) {
+            if (t.dy > 0) rocks[k] = (1 - smoothstep(0.6, 4.6, tE)) * 0.40;
+            else hollows[k] = smoothstep(0.4, 2.6, -t.dy) * (1 - smoothstep(0.8, 7.5, tE)) * 0.5;
+          }
+        } else signs[k] = 1000;
+      }
+    }
+    // snap edges that border a far tile onto the far grid's linear chords
+    if (snap.b || snap.t) {
+      const rr = snap.b ? 1 : cs + 1;
+      const wz = oz + (rr - 1) * TSTEP;
+      for (let c = 1; c <= cs + 1; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const x0 = Math.floor(wx / FSTEP) * FSTEP, fr = (wx - x0) / FSTEP;
+        if (fr > 1e-9 && fr < 1 - 1e-9) {
+          hs[rr * V + c] = road.naturalHeight(x0, wz) * (1 - fr) + road.naturalHeight(x0 + FSTEP, wz) * fr;
+        }
+      }
+    }
+    if (snap.l || snap.r) {
+      const cc = snap.l ? 1 : cs + 1;
+      const wx = ox + (cc - 1) * TSTEP;
+      for (let r = 1; r <= cs + 1; r++) {
+        const wz = oz + (r - 1) * TSTEP;
+        const z0 = Math.floor(wz / FSTEP) * FSTEP, fr = (wz - z0) / FSTEP;
+        if (fr > 1e-9 && fr < 1 - 1e-9) {
+          hs[r * V + cc] = road.naturalHeight(wx, z0) * (1 - fr) + road.naturalHeight(wx, z0 + FSTEP) * fr;
+        }
+      }
+    }
+    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), aMix = new Float32Array(V * V * 3);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * TSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const k = r * V + c;
+        pos[k * 3] = wx; pos[k * 3 + 1] = hs[k]; pos[k * 3 + 2] = wz;
+        uv[k * 2] = wx * 0.3; uv[k * 2 + 1] = wz * 0.3;
+        const r0 = r > 0 ? r - 1 : r, r1 = r < V - 1 ? r + 1 : r;
+        const c0 = c > 0 ? c - 1 : c, c1 = c < V - 1 ? c + 1 : c;
+        const sx = (hs[r * V + c1] - hs[r * V + c0]) / ((c1 - c0) * TSTEP);
+        const sz = (hs[r1 * V + c] - hs[r0 * V + c]) / ((r1 - r0) * TSTEP);
+        const slope = Math.hypot(sx, sz);
+        const rock = clamp((slope - 0.85) / 1.2, 0, 1) * 0.34 + smoothstep(0.62, 0.9, n2(wx * 0.075 + 31.0, wz * 0.075 + 7.0)) * 0.44;
+        // skirt vertices borrow the material mix of the nearest interior vertex
+        let ri = r < 1 ? 1 : (r > cs + 1 ? cs + 1 : r), ci = c < 1 ? 1 : (c > cs + 1 ? cs + 1 : c);
+        const ki = ri * V + ci;
+        aMix[k * 3] = clamp(rock + rocks[ki], 0, 1);
+        aMix[k * 3 + 1] = hollows[ki];
+        aMix[k * 3 + 2] = signs[ki];
+      }
+    }
+    const idx = new Uint16Array(cs * cs * 6);
+    let ii = 0;
+    for (let r = 1; r <= cs; r++) for (let c = 1; c <= cs; c++) {
+      const a = r * V + c, b = a + 1, c2 = a + V, d = c2 + 1;
+      idx[ii++] = a; idx[ii++] = c2; idx[ii++] = b;
+      idx[ii++] = b; idx[ii++] = c2; idx[ii++] = d;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, this.kit.terrainMat);
+    mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'terrain';
+    this.terrainGroup.add(mesh);
+    this._tileMs += performance.now() - t0;
+    return { kind: 'near', tx, tz, mesh, snap };
+  }
+
+  // Coarse natural mountainside tile: 128 m tile, 8 m grid (+1 skirt cell for continuous normals).
+  _buildFarTile(tx, tz) {
+    const t0 = performance.now();
+    const road = this.road;
+    const cs = FAR_TILE / FSTEP;             // 16
+    const V = cs + 3;                        // 19
+    const ox = tx * FAR_TILE, oz = tz * FAR_TILE;
+    const hs = new Float32Array(V * V);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * FSTEP;
+      for (let c = 0; c < V; c++) hs[r * V + c] = road.naturalHeight(ox + (c - 1) * FSTEP, wz);
+    }
+    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), aMix = new Float32Array(V * V * 3);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * FSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * FSTEP, k = r * V + c;
+        pos[k * 3] = wx; pos[k * 3 + 1] = hs[k]; pos[k * 3 + 2] = wz;
+        uv[k * 2] = wx * 0.3; uv[k * 2 + 1] = wz * 0.3;
+        const r0 = r > 0 ? r - 1 : r, r1 = r < V - 1 ? r + 1 : r;
+        const c0 = c > 0 ? c - 1 : c, c1 = c < V - 1 ? c + 1 : c;
+        const sx = (hs[r * V + c1] - hs[r * V + c0]) / ((c1 - c0) * FSTEP);
+        const sz = (hs[r1 * V + c] - hs[r0 * V + c]) / ((r1 - r0) * FSTEP);
+        const slope = Math.hypot(sx, sz);
+        const rock = clamp((slope - 0.8) / 1.2, 0, 1) * 0.42 + smoothstep(0.6, 0.9, n2(wx * 0.075 + 31.0, wz * 0.075 + 7.0)) * 0.5;
+        aMix[k * 3] = clamp(rock, 0, 1); aMix[k * 3 + 1] = 0; aMix[k * 3 + 2] = 1000;
+      }
+    }
+    const idx = new Uint16Array(cs * cs * 6);
+    let ii = 0;
+    for (let r = 1; r <= cs; r++) for (let c = 1; c <= cs; c++) {
+      const a = r * V + c, b = a + 1, c2 = a + V, d = c2 + 1;
+      idx[ii++] = a; idx[ii++] = c2; idx[ii++] = b;
+      idx[ii++] = b; idx[ii++] = c2; idx[ii++] = d;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, this.kit.terrainMat);
+    mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'terrainFar';
+    this.terrainGroup.add(mesh);
+    this._tileMs += performance.now() - t0;
+    return { kind: 'far', tx, tz, mesh };
+  }
+
+  // Work out which tiles cover the streamed road stretch; build/drop/upgrade as needed.
+  _syncTiles(sMin, sMax, immediate) {
+    const road = this.road;
+    const near = new Set(), far = new Set();
+    const nf = {};
+    for (let s = sMin; s <= sMax + 0.01; s += 3) {
+      road.frameAt(s, nf);
+      let x0 = Math.floor((nf.x - FAR_RADIUS) / FAR_TILE), x1 = Math.floor((nf.x + FAR_RADIUS) / FAR_TILE);
+      let z0 = Math.floor((nf.z - FAR_RADIUS) / FAR_TILE), z1 = Math.floor((nf.z + FAR_RADIUS) / FAR_TILE);
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) {
+        const k = tileKey(tx, tz);
+        if (far.has(k)) continue;
+        if (aabbDist2(tx * FAR_TILE, tz * FAR_TILE, FAR_TILE, nf.x, nf.z) <= FAR_RADIUS * FAR_RADIUS) far.add(k);
+      }
+      x0 = Math.floor((nf.x - NEAR_RADIUS) / TILE); x1 = Math.floor((nf.x + NEAR_RADIUS) / TILE);
+      z0 = Math.floor((nf.z - NEAR_RADIUS) / TILE); z1 = Math.floor((nf.z + NEAR_RADIUS) / TILE);
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) {
+        const k = tileKey(tx, tz);
+        if (near.has(k)) continue;
+        if (aabbDist2(tx * TILE, tz * TILE, TILE, nf.x, nf.z) <= NEAR_RADIUS * NEAR_RADIUS) near.add(k);
+      }
+    }
+    // drop tiles that are no longer wanted, changed tier, or need a different edge-snap pattern
+    for (const [k, t] of [...this.tiles]) {
+      if (t.kind === 'near') {
+        if (!near.has(k)) { this._disposeTile(k); continue; }
+        const want = this._snapFor(t.tx, t.tz, near);
+        if (want.l !== t.snap.l || want.r !== t.snap.r || want.b !== t.snap.b || want.t !== t.snap.t) this._disposeTile(k);
+      } else if (!far.has(k) || near.has(k)) this._disposeTile(k);
+    }
+    // road corridor tiles are built synchronously so the ground under the car is always there
+    for (const k of near) {
+      if (this.tiles.has(k)) continue;
+      const tx = tileTX(k), tz = tileTZ(k);
+      this.tiles.set(k, this._buildNearTile(tx, tz, this._snapFor(tx, tz, near)));
+    }
+    // backdrop tiles: queue nearest-first, pumped a few per frame from update()
+    const q = this._farQueue;
+    q.length = 0;
+    const mid = (sMin + sMax) * 0.5; road.frameAt(mid, nf);
+    for (const k of far) {
+      if (near.has(k) || this.tiles.has(k)) continue;
+      q.push(k);
+    }
+    const fx = nf.x, fz = nf.z;
+    const d2 = (k) => {
+      const cx = (tileTX(k) + 0.5) * FAR_TILE - fx, cz = (tileTZ(k) + 0.5) * FAR_TILE - fz;
+      return cx * cx + cz * cz;
+    };
+    q.sort((a, b) => d2(b) - d2(a));       // pop() takes the nearest
+    if (immediate) while (this._pumpTile()) { /* drain */ }
+  }
+
+  _pumpTile() {
+    const q = this._farQueue;
+    while (q.length) {
+      const k = q.pop();
+      if (this.tiles.has(k)) continue;
+      this.tiles.set(k, this._buildFarTile(tileTX(k), tileTZ(k)));
+      return true;
+    }
+    return false;
+  }
 
   _disposeChunk(ch) {
     this.group.remove(ch.group);
@@ -518,10 +755,21 @@ export class WorldStreamer {
     const nearOnly = [];
     const lods = [];
     const rng = rng32(((this.seed ^ 0x9e3779b9) + Math.imul(ci + 1, 0x85ebca6b)) >>> 0);
-    road.ensure(c1 + 8);
+    road.ensure(c1 + 240);
     const mode = this.mode;
     const sakuraMode = mode === 'sakura';
     const fujiMode = mode === 'fuji';
+    // World-space ground sampling: every prop sits on the real benched terrain, and anything that
+    // would land on (or right beside) another switchback leg is rejected by its nearest-road distance.
+    const tq = {};
+    const gnd = { x: 0, y: 0, z: 0, dist: 0, dy: 0, near: false };
+    const sampleGround = (d, fr) => {
+      const x = fr.x + fr.rx * d, z = fr.z + fr.rz * d;
+      const t = road.terrainAt(x, z, tq);
+      gnd.x = x; gnd.z = z; gnd.y = t.y; gnd.dist = t.near ? t.dist : 1e9; gnd.dy = t.dy; gnd.near = t.near;
+      return gnd;
+    };
+    const upSide = (s) => -road.valleySide(s);
 
     // ---------------- road ribbon
     {
@@ -563,6 +811,8 @@ export class WorldStreamer {
     lap('road');
 
     // ---------------- gravel / dirt shoulders (both sides: road edge -> bank toe / valley lip)
+    // The hillside itself is drawn as world-space terrain tiles (see _buildNearTile), so the
+    // shoulder is a short gravel skirt that blends the road ribbon into that heightfield.
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP), nR = rows + 3;
       const f = {};
@@ -572,18 +822,21 @@ export class WorldStreamer {
           const s = c0 + (r - 1) * STEP;
           road.frameAt(s, f);
           // ragged outer edge so the shoulder does not read as a ruler line
-          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.42;
-          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.8;
-          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, BANK_EDGE + 0.22 + j2, BANK_EDGE + 0.6 + j3];
+          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.30;
+          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.5;
+          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, 5.02 + j2, 5.66 + j3 + j2 * 0.6];
           const uList = [0.0, 0.17, 0.42, 0.86];
           for (let j = 0; j < 4; j++) {
             const d = side * dList[j];
-            let y;
-            if (j === 0) y = 0.012 - Math.abs(d) * 0.006 - 0.002;              // tucked just under the road edge
-            else if (j === 1) y = -0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02;
-            else if (j === 2) y = groundOffset(d, s) + 0.035;
-            else y = groundOffset(d, s) - 0.03;                                 // dips into the hillside
-            pos.push(f.x + f.rx * d, f.y + y, f.z + f.rz * d);
+            let px, py, pz;
+            if (j === 0) { px = f.x + f.rx * d; pz = f.z + f.rz * d; py = f.y + 0.012 - Math.abs(d) * 0.006 - 0.002; }
+            else if (j === 1) { px = f.x + f.rx * d; pz = f.z + f.rz * d; py = f.y - 0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02; }
+            else {
+              const g = sampleGround(d, f); px = g.x; pz = g.z;
+              // hug the real terrain, but never float above the road edge or sink out of sight
+              py = Math.max(g.y + 0.045, f.y - 0.105);
+            }
+            pos.push(px, py, pz);
             uv.push(uList[j] * 1.25, s * 0.95);
           }
         }
@@ -604,66 +857,11 @@ export class WorldStreamer {
     }
     lap('shoulder');
 
-    // ---------------- terrain (banks + valley)
+    // ---------------- guardrail (W-beam) + posts: always on the valley side of this chunk
     {
-      const rows = Math.ceil(CHUNK / TERRAIN_STEP);
-      const f = {};
-      // profile columns: left far -> right far
-      const cols = [];
-      for (let i = LEFT_T.length - 1; i >= 0; i--) cols.push({ side: -1, t: LEFT_T[i], d: -(BANK_EDGE + LEFT_T[i]) });
-      for (let i = 0; i < RIGHT_T.length; i++) cols.push({ side: 1, t: RIGHT_T[i], d: BANK_EDGE + RIGHT_T[i] });
-      const nCols = cols.length;
-      // arc length along cross-section for undistorted UVs
-      {
-        let acc = 0; let prevH = 0, prevD = cols[0].d;
-        for (let j = 0; j < nCols; j++) {
-          const c = cols[j];
-          const h = groundOffset(c.d, c0 + CHUNK * 0.5);
-          if (j > 0) acc += Math.hypot(c.d - prevD, h - prevH);
-          c.u = acc; c.h0 = h;
-          prevH = h; prevD = c.d;
-        }
-      }
-      // extra overlap row on each side so normals are continuous across chunk seams
-      const rowList = [];
-      for (let r = -1; r <= rows + 1; r++) rowList.push(c0 + r * TERRAIN_STEP);
-      const nRows = rowList.length;
-      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 3);
-      const idx = [];
-      for (let r = 0; r < nRows; r++) {
-        const s = rowList[r];
-        road.frameAt(s, f);
-        for (let j = 0; j < nCols; j++) {
-          const c = cols[j];
-          const h = groundOffset(c.d, s);
-          const k = r * nCols + j;
-          pos[k * 3] = f.x + f.rx * c.d; pos[k * 3 + 1] = f.y + h; pos[k * 3 + 2] = f.z + f.rz * c.d;
-          uv[k * 2] = c.u * 0.3; uv[k * 2 + 1] = s * 0.3;
-          // rockiness from local slope
-          const slope = Math.abs(groundOffset(c.d + 0.6, s) - groundOffset(c.d - 0.6, s)) / 1.2;
-          const rock = rockiness(c.d, s, slope);
-          const hollow = c.d < -BANK_EDGE ? smoothstep(6, 36, -c.d - BANK_EDGE) * 0.42 : 0.0;
-          aMix[k * 3] = rock; aMix[k * 3 + 1] = hollow; aMix[k * 3 + 2] = c.d;
-        }
-      }
-      for (let r = 0; r < nRows - 1; r++) for (let j = 0; j < nCols - 1; j++) {
-        const a = r * nCols + j, b = a + 1, c = a + nCols, d = c + 1;
-        idx.push(a, b, c, b, d, c);
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 3));
-      g.setIndex(idx);
-      g.computeVertexNormals();
-      const mesh = new THREE.Mesh(g, kit.terrainMat);
-      mesh.receiveShadow = true; mesh.castShadow = false; mesh.name = 'terrain';
-      group.add(mesh);
-    }
-    lap('terrain');
-
-    // ---------------- guardrail (W-beam) + posts
-    {
+      const GUARD_MAG = 4.27;
+      const railSide = road.valleySide(c0 + CHUNK * 0.5) || 1;     // +1 = right of travel is the drop
+      if (!kit.metalDS) { kit.metalDS = kit.metalMat.clone(); kit.metalDS.side = THREE.DoubleSide; kit.metalDS.envMap = kit.metalMat.envMap; }
       const prof = [[0.0, 0.0], [0.08, 0.05], [0.22, 0.082], [0.36, 0.058], [0.5, 0.014], [0.64, 0.058], [0.78, 0.082], [0.92, 0.05], [1.0, 0.0]];
       const stepS = 1.0;
       const rows = Math.ceil(CHUNK / stepS);
@@ -677,7 +875,7 @@ export class WorldStreamer {
         const s = rowS[r]; road.frameAt(s, f);
         for (let j = 0; j < nC; j++) {
           const fy = prof[j][0], bulge = prof[j][1];
-          const d = GUARD_LAT + bulge;
+          const d = railSide * (GUARD_MAG - bulge);
           const y = 0.40 + fy * 0.33;
           const k = r * nC + j;
           pos[k * 3] = f.x + f.rx * d; pos[k * 3 + 1] = f.y + y; pos[k * 3 + 2] = f.z + f.rz * d;
@@ -686,18 +884,18 @@ export class WorldStreamer {
       }
       for (let r = 0; r < nR - 1; r++) for (let j = 0; j < nC - 1; j++) {
         const a = r * nC + j, b = a + 1, c = a + nC, d = c + 1;
-        idx.push(a, b, c, b, d, c);
+        if (railSide < 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       g.setIndex(idx);
       g.computeVertexNormals();
-      const rail = new THREE.Mesh(g, kit.metalMat);
+      const rail = new THREE.Mesh(g, kit.metalDS);
       rail.castShadow = true; rail.receiveShadow = true; rail.name = 'guardrail';
       group.add(rail);
 
-      // posts every 4 m
+      // posts every 4 m (staggered 1.6 m off the reflectors so they never sit inside a plate)
       const postGeo = new THREE.BoxGeometry(0.085, 0.86, 0.15);
       const nPost = Math.floor(CHUNK / 4);
       const posts = new THREE.InstancedMesh(postGeo, kit.metalMat, nPost);
@@ -705,7 +903,7 @@ export class WorldStreamer {
       for (let k = 0; k < nPost; k++) {
         const s = c0 + 1.3 + k * 4;
         road.frameAt(s, f);
-        const d = GUARD_LAT - 0.075;
+        const d = railSide * (GUARD_MAG + 0.075);
         const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
         // world-axis oriented post; lean along the local frame
         this._q.setFromEuler(this._e.set(0, f.h, 0));
@@ -723,9 +921,9 @@ export class WorldStreamer {
       const nRefl = Math.floor(CHUNK / 16);
       const refl = new THREE.InstancedMesh(reflGeo, kit.reflMat, nRefl);
       for (let k = 0; k < nRefl; k++) {
-        const s = c0 + 5.3 + k * 16;
+        const s = c0 + 3.1 + k * 16;
         road.frameAt(s, f);
-        const d = GUARD_LAT + 0.085;
+        const d = railSide * (GUARD_MAG - 0.085);
         const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(0, f.h, 0));
         m.compose(this._v.set(fx, f.y + 0.62, fz), this._q, this._s.set(1, 1, 1));
@@ -764,10 +962,12 @@ export class WorldStreamer {
         if (Math.abs(f.k) < 0.044 || s - lastBoardS < 5.6) continue;
         lastBoardS = s;
         const turnLeft = f.k > 0;                 // heading increasing = left-hand bend
-        const side = turnLeft ? 1 : -1;           // outside of the bend: bank (+) or valley (-)
-        const d = side > 0 ? BANK_EDGE + 0.62 : -(BANK_EDGE + 0.22);
-        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
-        const wy = f.y + (side > 0 ? 1.04 : 1.16);
+        const side = turnLeft ? 1 : -1;           // outside of the bend: right (+) or left (-)
+        const d = side * 5.45;
+        const g = sampleGround(d, f);
+        const wx = g.x, wz = g.z;
+        // stand on the real ground: shoulder edge on the valley side, lifted onto the bench cut
+        const wy = Math.max(g.y, f.y - 0.09) + 1.16;
         // board + posts
         addLocal(f, wx, wy, wz, 0, 0, 0, 0.98, 0.52, 0.05, 0, [0.78, 0.78, 0.74]);
         addLocal(f, wx, wy, wz, -0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.30, 0.31, 0.32]);
@@ -787,9 +987,10 @@ export class WorldStreamer {
       for (let k = 0; k < Math.ceil(CHUNK / 16); k++) {
         const s = c0 + 6 + k * 16;
         road.frameAt(s, f);
-        const d = BANK_EDGE + 0.30;
-        const gy = f.y + groundOffset(d, s);
-        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
+        const d = upSide(s) * 4.86;
+        const g = sampleGround(d, f);
+        const gy = Math.max(g.y, f.y - 0.09);
+        const wx = g.x, wz = g.z;
         addLocal(f, wx, gy + 0.33, wz, 0, 0, 0, 0.075, 0.86, 0.075, 0, [0.80, 0.81, 0.78]);
         addLocal(f, wx, gy + 0.60, wz, 0, 0, 0.040, 0.078, 0.10, 0.012, 0, [1.0, 0.30, 0.02]);
         addLocal(f, wx, gy + 0.60, wz, 0, 0, 0.0, 0.08, 0.03, 0.082, 0, [0.10, 0.10, 0.10]);
@@ -798,21 +999,22 @@ export class WorldStreamer {
       for (let k = 0; k < 4; k++) {
         const s = c0 + 3.2 + k * 9 + (rng() - 0.5) * 1.5;
         road.frameAt(s, f);
-        const d = 3.94, wx = f.x + f.rx * d, wz = f.z + f.rz * d, wy = roadSurfaceY(f, d) + 0.008;
+        const d = upSide(s) * 3.94, wx = f.x + f.rx * d, wz = f.z + f.rz * d, wy = roadSurfaceY(f, d) + 0.008;
         addLocal(f, wx, wy, wz, 0, 0, 0, 0.46, 0.016, 0.32, 0, [0.16, 0.165, 0.175]);
         for (let j = 0; j < 4; j++) addLocal(f, wx, wy, wz, 0, 0.010, -0.105 + j * 0.07, 0.36, 0.010, 0.032, 0, [0.025, 0.027, 0.030]);
       }
       // --- pebbles & broken tarmac chips scattered along both shoulders
       for (let i = 0; i < 15; i++) {
         const s = c0 + rng() * CHUNK;
-        const side = rng() < 0.66 ? 1 : -1;
+        const side = rng() < 0.64 ? upSide(s) : -upSide(s);
         const t = 0.14 + rng() * rng() * 1.15;
         const d = side * (ROAD_HALF + t * 0.55);
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s) - 0.005 + (t < 0.35 ? 0.03 : 0);
+        const g0 = sampleGround(d, f);
+        const gy = Math.max(g0.y, f.y - 0.1) - 0.005 + (t < 0.35 ? 0.03 : 0);
         const sc = 0.045 + rng() * rng() * 0.13;
         this._q.setFromEuler(this._e.set(rng() * 6.28, rng() * 6.28, rng() * 6.28));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy, f.z + f.rz * d), this._q, this._s.set(sc, sc * (0.55 + rng() * 0.35), sc * (0.8 + rng() * 0.4)));
+        this._m.compose(this._v.set(g0.x, gy, g0.z), this._q, this._s.set(sc, sc * (0.55 + rng() * 0.35), sc * (0.8 + rng() * 0.4)));
         const g = 0.20 + rng() * 0.26;
         appendProp(props, PEBBLE_GEOS[i % 3], this._m, g * 1.06, g, g * 0.90);
       }
@@ -833,56 +1035,65 @@ export class WorldStreamer {
     {
       const lists = new Map(); // mat -> geo list
       const f = {};
-      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink) => {
+      // place a rock at lateral offset d from the leg at s, rejecting spots near any other leg
+      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink, minDist, minDy) => {
+        road.frameAt(s, f);
+        const g0 = sampleGround(d, f);
+        if (g0.dist < minDist) return false;
+        if (minDy !== undefined && g0.dy < minDy) return false;
         const set = this.assets.rockSets[setIdx];
         const base = set.variants[variantIdx % set.variants.length];
-        road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
-        const x = f.x + f.rx * d, z = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(tiltX, rotY, tiltZ, 'YXZ'));
-        this._m.compose(this._v.set(x, gy - sink, z), this._q, this._s.set(scale, scale * (0.85 + 0.3 * rng()), scale));
+        this._m.compose(this._v.set(g0.x, g0.y - sink, g0.z), this._q, this._s.set(scale, scale * (0.85 + 0.3 * rng()), scale));
         const g = base.clone().applyMatrix4(this._m);
         g.userData = {};
         if (!lists.has(set.mat)) lists.set(set.mat, []);
         lists.get(set.mat).push(g);
+        return true;
       };
-      // big cut-bank outcrops
+      // big cut-bank outcrops, embedded in the uphill bench cut on whichever side that is
       const nOut = rng() < 0.72 ? 1 : 2;
       for (let i = 0; i < nOut; i++) {
         const s = c0 + 2 + rng() * (CHUNK - 4);
+        const up = upSide(s);
         const t = 1.4 + rng() * 5.4;
         const setIdx = rng() < 0.6 ? 0 : 1;
         // pick the lighter meshes from each Poly Haven set for real-time budget
         const v = setIdx === 0 ? (rng() < 0.62 ? 2 : 1) : (rng() < 0.5 ? 1 : 3);
-        place(setIdx, v, s, BANK_EDGE + t, 2.0 + rng() * 2.8, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55);
+        const sc = 2.0 + rng() * 2.8;
+        place(setIdx, v, s, up * (BANK_EDGE + t), sc, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55 + sc * 0.12, 5.7, 0.2);
       }
       // rock face slab occasionally
-      if (rng() < 0.3) {
+      if (rng() < 0.34) {
         const s = c0 + 8 + rng() * (CHUNK - 16);
         const setIdx = 2;
         const set = this.assets.rockSets[setIdx];
         road.frameAt(s, f);
-        const d = BANK_EDGE + 3.4;
-        const scale = 4.2 + rng() * 3.2;
-        const gy = f.y + groundOffset(d, s);
-        // baked rock face is rotated so its long axis runs along the road
-        this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.25, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, 'YXZ'));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy - scale * 0.34, f.z + f.rz * d), this._q, this._s.set(scale * 1.15, scale, scale * 0.8));
-        const g = set.variants[0].clone().applyMatrix4(this._m);
-        if (!lists.has(set.mat)) lists.set(set.mat, []);
-        lists.get(set.mat).push(g);
+        const up = upSide(s);
+        const d = up * (BANK_EDGE + 3.4);
+        const g0 = sampleGround(d, f);
+        if (g0.dist > 6.4 && g0.dy > 0.9) {
+          const scale = 4.2 + rng() * 3.2;
+          // baked rock face is rotated so its long axis runs along the road
+          this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.25, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, 'YXZ'));
+          this._m.compose(this._v.set(g0.x, g0.y - scale * 0.34, g0.z), this._q, this._s.set(scale * 1.15, scale, scale * 0.8));
+          const g = set.variants[0].clone().applyMatrix4(this._m);
+          if (!lists.has(set.mat)) lists.set(set.mat, []);
+          lists.get(set.mat).push(g);
+        }
       }
-      // scattered boulders: bank and valley shoulder
+      // scattered boulders: cut bank and valley shoulder
       const nB = 3 + Math.floor(rng() * 2);
       for (let i = 0; i < nB; i++) {
         const s = c0 + rng() * CHUNK;
-        const right = rng() < 0.76;
-        const t = right ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
-        const d = right ? BANK_EDGE + t : -(BANK_EDGE + t);
+        const up = upSide(s);
+        const bank = rng() < 0.7;
+        const t = bank ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
+        const d = bank ? up * (BANK_EDGE + t) : -up * (BANK_EDGE + t);
         const sc = 0.5 + rng() * rng() * 1.9;
         const setIdx = rng() < 0.55 ? 0 : 1;
         const v = setIdx === 0 ? 2 : (rng() < 0.5 ? 1 : 3);
-        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
+        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22, 5.4);
       }
       for (const [mat, glist] of lists) {
         const merged = mergeGeos(glist);
@@ -907,18 +1118,20 @@ export class WorldStreamer {
         for (let i = 0; i < count; i++) {
           const s = c0 + rng() * CHUNK;
           const band = bands[Math.floor(rng() * bands.length)];
-          const side = rng() < 0.62 ? 1 : -1;
+          const up = upSide(s);
+          const side = rng() < 0.62 ? up : -up;
           const jitter = (rng() - 0.5) * 2.6;
           const t = Math.max(0.25, band + jitter * 0.5 + 0.2);
           const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.92);
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s);
-          // slight outward lean following the bank
-          const lean = side > 0 ? -0.25 - rng() * 0.25 : 0.18 + rng() * 0.25;
+          const g0 = sampleGround(d, f);
           const scale = sScale * (0.7 + rng() * 0.7) * spread;
           const base = pool[Math.floor(rng() * pool.length)];
-          this._q.setFromEuler(this._e.set(lean * (side > 0 ? 1 : -1) * 0.8, rng() * 6.28, lean * 0.5, 'YXZ'));
-          this._m.compose(this._v.set(f.x + f.rx * d, gy - 0.04, f.z + f.rz * d), this._q, this._s.set(scale, scale, scale));
+          const yaw = rng() * 6.28;
+          const lean = side === up ? -0.25 - rng() * 0.25 : 0.18 + rng() * 0.25;
+          if (g0.dist < 5.35 || Math.abs(g0.y - f.y) > 7) continue;   // keep clear of other legs / cliffs
+          this._q.setFromEuler(this._e.set(lean * 0.8, yaw, lean * 0.5, 'YXZ'));
+          this._m.compose(this._v.set(g0.x, g0.y - 0.04, g0.z), this._q, this._s.set(scale, scale, scale));
           glist.push(base.clone().applyMatrix4(this._m));
         }
         const merged = mergeGeos(glist);
@@ -937,14 +1150,17 @@ export class WorldStreamer {
       const sList = [];
       for (let i = 0; i < nShrub; i++) {
         const s = c0 + rng() * CHUNK;
-        const side = rng() < 0.66 ? 1 : -1;
+        const up = upSide(s);
+        const side = rng() < 0.66 ? up : -up;
         const t = 0.3 + rng() * 1.8;
         const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
+        const g0 = sampleGround(d, f);
         const sc = 0.8 + rng() * 1.1;
-        this._q.setFromEuler(this._e.set(0, rng() * 6.28, (rng() - 0.5) * 0.3, 'YXZ'));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy - 0.06, f.z + f.rz * d), this._q, this._s.set(sc, sc, sc));
+        const yaw = rng() * 6.28, tilt = (rng() - 0.5) * 0.3;
+        if (g0.dist < 5.25) continue;
+        this._q.setFromEuler(this._e.set(0, yaw, tilt, 'YXZ'));
+        this._m.compose(this._v.set(g0.x, g0.y - 0.06, g0.z), this._q, this._s.set(sc, sc, sc));
         sList.push(kit.shrub.clone().applyMatrix4(this._m));
       }
       const mergedShrub = mergeGeos(sList);
@@ -962,17 +1178,20 @@ export class WorldStreamer {
         const nT = sakuraMode ? 16 : Math.round(9 + rng() * 4);
         for (let i = 0; i < nT; i++) {
           const s = c0 + rng() * CHUNK;
-          const side = rng() < 0.7 ? 1 : -1;
+          const side = rng() < 0.7 ? upSide(s) : -upSide(s);
           const t = 0.35 + rng() * rng() * 4.4;
           const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.9);
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s) - 0.03;
+          const g0 = sampleGround(d, f);
+          const gy = g0.y - 0.03;
           const h = 0.55 + rng() * 0.5;
           const reg = regs[Math.floor(rng() * regs.length)];
           const yaw0 = rng() * 6.28;
+          if (g0.dist < 5.3) continue;
+          const gx = g0.x, gz = g0.z;
           for (let c = 0; c < 2; c++) {
             const yaw = yaw0 + c * 1.5708;
-            tmp.makeTranslation(f.x + f.rx * d, gy, f.z + f.rz * d);
+            tmp.makeTranslation(gx, gy, gz);
             rot.makeRotationY(yaw);
             tmp.multiply(rot);
             nrm.set(Math.sin(yaw) * 0.25, 0.92, Math.cos(yaw) * 0.25).normalize();
@@ -992,57 +1211,60 @@ export class WorldStreamer {
     lap('veg');
 
     // ---------------- trees: conifers (pine / fuji / sparse in sakura) + wild cherry (sakura / accents in fuji)
+    // Scattered relative to the uphill (cut bank) and valley sides of each leg, sat on the
+    // world-space terrain, and rejected whenever they would land on or beside another leg.
     {
       const f = {};
       const trees = [];
       const addTree = (s, d, height, widthMul = 1) => {
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
-        const x = f.x + f.rx * d, z = f.z + f.rz * d;
-        trees.push({ x, y: gy - 0.15, z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
+        const g0 = sampleGround(d, f);
+        if (g0.dist < 6.4) return false;
+        trees.push({ x: g0.x, y: g0.y - 0.28, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
+        return true;
       };
       const tc = this.quality.treeChance;
       // ---- conifer plantation
       if (!sakuraMode) {
-        // right bank: dense fir forest climbing the cut slope
-        const nRight = Math.round((fujiMode ? 22 : 25) * tc);
-        for (let i = 0; i < nRight; i++) {
+        // cut-bank side: dense fir forest climbing the uphill slope
+        const nUp = Math.round((fujiMode ? 22 : 25) * tc);
+        for (let i = 0; i < nUp; i++) {
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
           const t = 3.1 + Math.pow(rng(), 1.5) * 68;
-          const d = BANK_EDGE + t;
           const height = 11.5 + rng() * 10 + smoothstep(14, 55, t) * 2.5;
-          addTree(s, d, height, 1.0 + rng() * 0.28);
+          addTree(s, up * (BANK_EDGE + t), height, 1.0 + rng() * 0.28);
         }
-        // left valley: taller firs dropping below the guardrail
-        const nLeft = Math.round((fujiMode ? 20 : 27) * tc);
-        for (let i = 0; i < nLeft; i++) {
+        // valley side: taller firs dropping below the guardrail
+        const nVal = Math.round((fujiMode ? 20 : 27) * tc);
+        for (let i = 0; i < nVal; i++) {
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
           const t = 3.0 + Math.pow(rng(), 1.42) * 112;
-          const d = -(BANK_EDGE + t);
           const deep = smoothstep(8, 46, t);
           const height = 15 + rng() * 11 + deep * 8;
-          addTree(s, d, height, 1.0 + rng() * 0.28);
+          addTree(s, -up * (BANK_EDGE + t), height, 1.0 + rng() * 0.28);
         }
         // landmark firs tucked into the verge to frame the road
         for (let i = 0; i < 3; i++) {
-          const side = i < 2 ? 1 : -1;
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
+          const side = i < 2 ? up : -up;
           const t = 2.8 + rng() * 4.2;
-          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
-          addTree(s, d, 13 + rng() * 8, 1.05 + rng() * 0.25);
+          addTree(s, side * (BANK_EDGE + t), 13 + rng() * 8, 1.05 + rng() * 0.25);
         }
       } else {
         // sakura pass: a few dark firs stay standing deep on the slopes for contrast
-        const nR = Math.round(8 * tc), nL = Math.round(7 * tc);
-        for (let i = 0; i < nR; i++) {
+        const nUp = Math.round(8 * tc), nVal = Math.round(7 * tc);
+        for (let i = 0; i < nUp; i++) {
           const s = c0 + rng() * CHUNK;
           const t = 6.5 + Math.pow(rng(), 1.3) * 62;
-          addTree(s, BANK_EDGE + t, 12 + rng() * 9, 1.0 + rng() * 0.24);
+          addTree(s, upSide(s) * (BANK_EDGE + t), 12 + rng() * 9, 1.0 + rng() * 0.24);
         }
-        for (let i = 0; i < nL; i++) {
+        for (let i = 0; i < nVal; i++) {
           const s = c0 + rng() * CHUNK;
           const t = 9 + Math.pow(rng(), 1.35) * 104;
-          addTree(s, -(BANK_EDGE + t), 16 + rng() * 11 + smoothstep(10, 46, t) * 6, 1.0 + rng() * 0.24);
+          addTree(s, -upSide(s) * (BANK_EDGE + t), 16 + rng() * 11 + smoothstep(10, 46, t) * 6, 1.0 + rng() * 0.24);
         }
       }
       const coniferLod = this._addTreeSet(group, trees, {
@@ -1058,42 +1280,49 @@ export class WorldStreamer {
         const sk = [];
         const addSakura = (s, d, height, widthMul = 1) => {
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s);
-          sk.push({ x: f.x + f.rx * d, y: gy - 0.12, z: f.z + f.rz * d, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
+          const g0 = sampleGround(d, f);
+          if (g0.dist < 6.15) return false;
+          sk.push({ x: g0.x, y: g0.y - 0.14, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
+          return true;
         };
         if (sakuraMode) {
-          const nR = Math.round(21 * tc), nL = Math.round(23 * tc);
-          // right bank: blossom boughs spilling over the cut slope
-          for (let i = 0; i < nR; i++) {
+          const nUp = Math.round(21 * tc), nVal = Math.round(23 * tc);
+          // cut bank: blossom boughs spilling over the slope
+          for (let i = 0; i < nUp; i++) {
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
             const t = 2.5 + Math.pow(rng(), 1.45) * 54;
-            addSakura(s, BANK_EDGE + t, 7.2 + rng() * 4.2 + smoothstep(12, 50, t) * 1.8, 0.92 + rng() * 0.32);
+            addSakura(s, up * (BANK_EDGE + t), 7.2 + rng() * 4.2 + smoothstep(12, 50, t) * 1.8, 0.92 + rng() * 0.32);
           }
-          // left valley: cherry crowns rising out of the gorge to guardrail height
-          for (let i = 0; i < nL; i++) {
+          // valley: cherry crowns rising out of the gorge to guardrail height
+          for (let i = 0; i < nVal; i++) {
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
             const t = 2.3 + Math.pow(rng(), 1.4) * 92;
-            addSakura(s, -(BANK_EDGE + t), 8.4 + rng() * 4.6 + smoothstep(8, 46, t) * 3.4, 0.92 + rng() * 0.32);
+            addSakura(s, -up * (BANK_EDGE + t), 8.4 + rng() * 4.6 + smoothstep(8, 46, t) * 3.4, 0.92 + rng() * 0.32);
           }
-          // landmark trees leaning right over the verge
+          // landmark trees leaning right over the verge (mostly valley side)
           for (let i = 0; i < 4; i++) {
-            const side = i < 3 ? -1 : 1;
             const s = c0 + (i + 0.22 + rng() * 0.6) * (CHUNK / 4.2);
+            const up = upSide(s);
+            const side = i < 3 ? -up : up;
             const t = 1.75 + rng() * 2.1;
-            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 8.6 + rng() * 2.6, 1.02 + rng() * 0.24);
+            addSakura(s, side * (BANK_EDGE + t), 8.6 + rng() * 2.6, 1.02 + rng() * 0.24);
           }
         } else {
           for (let i = 0; i < 6; i++) {
             const s = c0 + rng() * CHUNK;
-            const right = i < 4;
-            const t = 2.4 + rng() * (right ? 24 : 42);
-            addSakura(s, right ? BANK_EDGE + t : -(BANK_EDGE + t), 6.8 + rng() * 3.6, 0.9 + rng() * 0.28);
+            const up = upSide(s);
+            const bankSide = i < 4;
+            const t = 2.4 + rng() * (bankSide ? 24 : 42);
+            addSakura(s, bankSide ? up * (BANK_EDGE + t) : -up * (BANK_EDGE + t), 6.8 + rng() * 3.6, 0.9 + rng() * 0.28);
           }
           for (let i = 0; i < 2; i++) {
-            const side = i === 0 ? 1 : -1;
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
+            const side = i === 0 ? up : -up;
             const t = 2.0 + rng() * 2.2;
-            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 7.6 + rng() * 2.4, 1.0 + rng() * 0.22);
+            addSakura(s, side * (BANK_EDGE + t), 7.6 + rng() * 2.4, 1.0 + rng() * 0.22);
           }
         }
         const sakuraLod = this._addTreeSet(group, sk, {

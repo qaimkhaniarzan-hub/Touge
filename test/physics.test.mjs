@@ -129,20 +129,21 @@ for (const id of ['ae86', 'r34']) {
 
 // ---------------------------------------------------------------- 7. real-pass R34 drift repro (same script as the browser session)
 {
+  const startS = 100; // middle of the opening straight (hairpin 0 starts at s ~ 212)
   const car = new CarPhysics('r34');
-  const f = road.frameAt(178, {});
+  const f = road.frameAt(startS, {});
   car.resetOnRoad(f, 1.6);
   car.vx = Math.sin(car.yaw) * 14.5; car.vz = Math.cos(car.yaw) * 14.5;
-  car.step(DT, { throttle: 0, brake: 0, hand: 0, steer: 0 }, road, 178);
+  car.step(DT, { throttle: 0, brake: 0, hand: 0, steer: 0 }, road, startS);
   let phase = 0, tPhase = 0, maxBeta = 0, fired = null;
   let driftPeak = 0, driftTime = 0, events1 = 0;
   const n = Math.round(5.5 / DT);
   for (let i = 0; i < n; i++) {
     let inp;
-    if (phase === 0) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; if (car.s >= 201) { phase = 1; tPhase = 0; } }
+    if (phase === 0) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; if (car.s >= startS + 23) { phase = 1; tPhase = 0; } }
     else if (phase === 1) { inp = { throttle: 0.2, brake: 0, hand: 1, steer: -1 }; tPhase += DT; if (tPhase >= 0.3) { phase = 2; tPhase = 0; } }
     // hold a little steering into the slide while the throttle spools up (countersteer comes later in phase 3)
-    else if (phase === 2) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0.5 }; tPhase += DT; if (tPhase >= 0.85) { phase = 3; tPhase = 0; fired = { s: car.s, d: car.d, beta: car.beta, speed: car.speed, drift: car.telemetry.drifting, wheelSpin: car.wheelSpin, gear: car.gear }; } }
+    else if (phase === 2) { inp = { throttle: 1, brake: 0, hand: 0, steer: -0.5 }; tPhase += DT; if (tPhase >= 0.85) { phase = 3; tPhase = 0; fired = { s: car.s, d: car.d, beta: car.beta, speed: car.speed, drift: car.telemetry.drifting, wheelSpin: car.wheelSpin, gear: car.gear }; } }
     else if (phase === 3) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; tPhase += DT; if (Math.abs(car.beta) > 0.16) driftTime += DT; driftPeak = Math.max(driftPeak, Math.abs(car.beta)); }
     car.step(DT, inp, road, car.s);
     if (phase <= 2) maxBeta = Math.max(maxBeta, Math.abs(car.beta));

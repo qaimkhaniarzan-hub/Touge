@@ -16,7 +16,11 @@ export class UI {
       'startBtn', 'restartBtn', 'garagePanel', 'garageShade', 'garageClose', 'garageResetBtn', 'garageMuteBtn', 'garageCarStatus',
       'garageAudioStatus', 'carFileBtn', 'carResetBtn', 'carFileInput', 'audioFileBtn', 'audioSynthBtn', 'audioFileInput',
       'audioUrlInput', 'audioUrlBtn', 'musicPlayBtn', 'musicPauseBtn', 'volumeSlider', 'volumeValue', 'synthToggle',
-      'resultsGarageBtn', 'dropOverlay', 'crashFlash', 'grain', 'vignette', 'titleBackdrop', 'finalScore', 'finalBest', 'finalTime', 'finalSpeed']) {
+      'resultsGarageBtn', 'dropOverlay', 'crashFlash', 'grain', 'vignette', 'titleBackdrop', 'finalScore', 'finalBest', 'finalTime', 'finalSpeed',
+      'pauseScreen', 'pauseModes', 'pauseModeName', 'pauseModeSub', 'pauseMuteBtn',
+      'studioTag', 'studioTitle', 'specYear', 'specName', 'specChassis', 'specEngine', 'specPower', 'specWeight',
+      'specZero', 'specTop', 'specTorque', 'specDrive', 'specGear',
+      'specBarPower', 'specBarGrip', 'specBarDrift', 'specBarWeight']) {
       this.el[id] = $(id);
     }
     // rpm ladder
@@ -34,14 +38,9 @@ export class UI {
     this.N = N;
     this._last = { rpmLit: -1, gear: '', speed: '', rpm: '', time: '', score: '', runFill: -1 };
     this._msgTimer = 0; this._toastTimer = 0;
-    // hide DOM overlays that duplicate the in-engine lens grade
+    // the in-engine lens grade already supplies grain & vignette
     if (this.el.grain) this.el.grain.style.display = 'none';
     if (this.el.vignette) this.el.vignette.style.display = 'none';
-    // title parallax
-    window.addEventListener('pointermove', (e) => {
-      const x = (e.clientX / window.innerWidth - 0.5) * 2;
-      if (this.el.titleBackdrop) this.el.titleBackdrop.style.setProperty('--title-x', x.toFixed(3));
-    }, { passive: true });
   }
 
   setLoading(text) { if (this.el.loadStatus) this.el.loadStatus.textContent = text; }
@@ -54,12 +53,31 @@ export class UI {
 
   setTitleMode(on) {
     document.body.classList.toggle('title-mode', on);
-    if (this.el.titleBackdrop) this.el.titleBackdrop.style.opacity = on ? '' : '0';
   }
 
   showScreen(name, on) {
-    const el = this.el[name];
+    const el = this.el[name] || $(name);
     if (el) el.classList.toggle('is-hidden', !on);
+  }
+
+  // Fill the garage spec sheet + studio caption for the selected car.
+  setStudioSpecs(id, s) {
+    if (!s) return;
+    const e = this.el;
+    const set = (k, v) => { if (e[k]) e[k].textContent = v; };
+    set('specYear', s.year); set('specName', s.name); set('specChassis', s.chassis);
+    set('specEngine', s.engine); set('specPower', s.power); set('specWeight', s.weight);
+    set('specZero', s.zero.toFixed(2)); set('specTop', s.top); set('specTorque', s.torque);
+    set('specDrive', s.drive); set('specGear', s.gearbox);
+    set('studioTag', s.tag || '');
+    set('studioTitle', s.title || s.code || '');
+    const w = s.weights || {};
+    const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
+    if (e.specBarPower) e.specBarPower.style.width = pct(Math.max(w.power || 0, (w.zero || 0) * 0.82));
+    if (e.specBarGrip) e.specBarGrip.style.width = pct(w.grip);
+    if (e.specBarDrift) e.specBarDrift.style.width = pct(w.drift);
+    if (e.specBarWeight) e.specBarWeight.style.width = pct(w.weight);
+    document.body.dataset.car = id;
   }
 
   _setRpm(rpm, throttle) {
@@ -68,7 +86,6 @@ export class UI {
     if (litN === this._last.rpmLit) return;
     const prev = this._last.rpmLit; this._last.rpmLit = litN;
     for (let i = 0; i < this.N; i++) {
-      // limit flash near redline
       this.bars[i].classList.toggle('on', i < litN);
     }
   }
@@ -95,10 +112,10 @@ export class UI {
 
   showMessage(title, sub = '', kind = '', duration = 1.8) {
     const m = this.el.centerMessage; if (!m) return;
+    clearTimeout(this._msgTimer);
     this.el.centerTitle.textContent = title;
     this.el.centerSub.textContent = sub;
     m.className = 'show ' + kind;
-    clearTimeout(this._msgTimer);
     this._msgTimer = setTimeout(() => { m.className = kind; }, duration * 1000);
   }
 
@@ -129,7 +146,7 @@ export class UI {
     this.el.finalScore.textContent = String(Math.round(data.score));
     this.el.finalBest.textContent = String(Math.round(data.best));
     this.el.finalTime.textContent = formatRunTime(data.time).replace(/:/g, '.');
-    this.el.finalSpeed.textContent = String(Math.round(data.topSpeed));
+    this.el.finalSpeed.innerHTML = `${String(Math.round(data.topSpeed))} <small>KM/H</small>`;
     this.showScreen('resultsScreen', true);
   }
 }
