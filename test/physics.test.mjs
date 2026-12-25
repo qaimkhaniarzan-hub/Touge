@@ -141,7 +141,8 @@ for (const id of ['ae86', 'r34']) {
     let inp;
     if (phase === 0) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; if (car.s >= 201) { phase = 1; tPhase = 0; } }
     else if (phase === 1) { inp = { throttle: 0.2, brake: 0, hand: 1, steer: -1 }; tPhase += DT; if (tPhase >= 0.3) { phase = 2; tPhase = 0; } }
-    else if (phase === 2) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; tPhase += DT; if (tPhase >= 0.85) { phase = 3; tPhase = 0; fired = { s: car.s, d: car.d, beta: car.beta, speed: car.speed, drift: car.telemetry.drifting, wheelSpin: car.wheelSpin, gear: car.gear }; } }
+    // hold a little steering into the slide while the throttle spools up (countersteer comes later in phase 3)
+    else if (phase === 2) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0.5 }; tPhase += DT; if (tPhase >= 0.85) { phase = 3; tPhase = 0; fired = { s: car.s, d: car.d, beta: car.beta, speed: car.speed, drift: car.telemetry.drifting, wheelSpin: car.wheelSpin, gear: car.gear }; } }
     else if (phase === 3) { inp = { throttle: 1, brake: 0, hand: 0, steer: 0 }; tPhase += DT; if (Math.abs(car.beta) > 0.16) driftTime += DT; driftPeak = Math.max(driftPeak, Math.abs(car.beta)); }
     car.step(DT, inp, road, car.s);
     if (phase <= 2) maxBeta = Math.max(maxBeta, Math.abs(car.beta));

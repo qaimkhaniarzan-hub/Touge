@@ -15,8 +15,10 @@ export const ROAD_DEFAULTS = {
   ds: 0.5,
   leadIn: 46,          // straight lead-in before the first bend (start line sits on it)
   headingLimit: 0.98,  // keep the pass heading generally downhill (+Z) so switchbacks never intersect
-  minGrade: 0.052,
-  maxGrade: 0.092,
+  // A proper mountain descent: 7.5-15.5 % grade (avg ~11 %), so the road visibly falls away under
+  // the car and every straight feeds speed into the next bend.
+  minGrade: 0.075,
+  maxGrade: 0.155,
 };
 
 export class RoadPath {
@@ -29,15 +31,15 @@ export class RoadPath {
     this.x = [0]; this.z = [0]; this.y = [0];
     this.h = [0]; this.k = [0]; this.g = [0];
     this._h = 0; this._x = 0; this._z = 0; this._y = 0;
-    this._s = 0; this._k = 0; this._grade = 0.07;
+    this._s = 0; this._k = 0; this._grade = 0.095;
     this._segLeft = 0;
-    this._prevGrade = 0.07;
-    this._segGrade = 0.07;
+    this._prevGrade = 0.095;
+    this._segGrade = 0.095;
     this._segGradeT = 0;
     this._count = 0;
     this._firstTurnDone = false;
     // Lead-in straight so the start line is calmer; then seeded random descent.
-    this._startSegment(0, this.opt.leadIn, 0.066);
+    this._startSegment(0, this.opt.leadIn, 0.095);
     this.ensure(260);
   }
 
@@ -127,7 +129,7 @@ export class RoadPath {
     }
     if (len > 240) len = 240;
     if (!(len > 2.5)) { k = 0; len = 24; }
-    // Grade: mostly 5-9%, tightening bends tend to be a touch steeper, straights flow.
+    // Grade: 7.5-15.5 %, eased into over ~16 m so the pitch change stays comfortable.
     const grade = this.opt.minGrade + rng() * (this.opt.maxGrade - this.opt.minGrade);
     this._prevGrade = this._grade;
     this._segGrade = grade;
