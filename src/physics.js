@@ -104,6 +104,7 @@ export class CarPhysics {
     this.alphaFLag = 0; this.alphaRLag = 0; this.axFilt = 0; this.ayFilt = 0;
     this.wheelSpin = 0; this.ax = 0; this.ay = 0; this.driveF = 0; this.Dr = 0; this.Df = 0;
     this.fx = frame; this.crashCooldown = 0; this.lastCollision = 0; this.scrape = 0;
+    this.contactX = this.x; this.contactZ = this.z; this.contactSide = -1;
     this.shifting = 0; this.revCut = 0; this.awd = this.profile.awdBase;
     this.susp = { heave: 0, heaveV: 0, heaveT: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
     this.heave = 0; this.pitch = 0; this.roll = 0; this.bump = 0;
@@ -394,50 +395,82 @@ export class CarPhysics {
     this.x += this.vx * dt; this.z += this.vz * dt;
 
     // ---------------- barrier collision (guardrail left, rock bank right)
+    // Four-corner rigid-body contact. Each corner of the body rectangle is kept inside the corridor
+    // and, when it drives into a barrier, receives a normal impulse plus Coulomb friction applied at
+    // the contact point. The resulting force/momentum exchange gives natural, readable behaviour with
+    // no scripted kicks: a shallow touch slides along the rail and aligns the car, a front-corner
+    // hit deflects the nose and scrubs speed, and only a square hit bounces back.
     const loc2 = road.locate(this.x, this.z, loc.s, this._loc2);
     this.s = loc2.s; this.d = loc2.d; this.roadY = loc2.frame.y;
     const fr = loc2.frame;
-    const dh2 = this.yaw - fr.h;
-    const ext = Math.abs(Math.cos(dh2)) * 0.86 + Math.abs(Math.sin(dh2)) * 2.06;
     const wallL = road.wallLeft !== undefined ? road.wallLeft : COLLISION.wallLeft;
     const wallR = road.wallRight !== undefined ? road.wallRight : COLLISION.wallRight;
-    const dMin = wallL + ext;
-    const dMax = wallR - ext;
     if (this.crashCooldown > 0) this.crashCooldown -= dt;
-    this.scrape = Math.max(0, this.scrape - dt * 6);
-    if (loc2.d < dMin || loc2.d > dMax) {
-      const isLeft = loc2.d < dMin;
-      const target = isLeft ? dMin : dMax;
-      const pen = target - loc2.d;
-      const nrx = -Math.cos(fr.h), nrz = Math.sin(fr.h);
-      const tx = Math.sin(fr.h), tz = Math.cos(fr.h);
-      this.x += nrx * pen; this.z += nrz * pen;
-      const vd = this.vx * nrx + this.vz * nrz;       // lateral velocity (right +)
-      const vt = this.vx * tx + this.vz * tz;
-      const intoWall = isLeft ? vd < 0 : vd > 0;
-      const impact = Math.abs(vd);
-      if (intoWall) {
-        const e = 0.24;
-        const newVd = -vd * e;
-        const dv = newVd - vd;
-        const frictionLoss = clamp(impact * 0.052, 0, 0.40);
-        const newVt = vt * (1 - frictionLoss);
-        this.vx = nrx * newVd + tx * newVt;
-        this.vz = nrz * newVd + tz * newVt;
-        const kick = -0.115 * dv * (0.55 + 0.6 * Math.abs(Math.sin(dh2)));
-        this.yaw += clamp(kick, -1.6, 1.6);
-        if (impact > 0.8 && this.crashCooldown <= 0) {
-          this.events.push({ type: 'impact', strength: impact, side: isLeft ? -1 : 1, x: this.x + nrx * (isLeft ? -ext : ext), z: this.z + nrz * (isLeft ? -ext : ext) });
-          this.lastCollision = impact;
-          this.crashCooldown = 0.22;
+    this.scrape = Math.max(0, this.scrape - dt * 3.2);
+    {
+      const tHx = Math.sin(fr.h), tHz = Math.cos(fr.h);   // road forward
+      const rHx = -tHz, rHz = tHx;                         // road right (+d, toward the rock bank)
+      let vt = this.vx * tHx + this.vz * tHz;              // body velocity along the road
+      let vd = this.vx * rHx + this.vz * rHz;              // body velocity across the road
+      let hitClosing = 0, hitSide = 0, hitX = 0, hitZ = 0, touched = false;
+      const HL = 2.06, HW = 0.86;                          // collision box half-length / half-width
+      for (let pass = 0; pass < 2; pass++) {
+        const dhC = this.yaw - fr.h, ch = Math.cos(dhC), sh = Math.sin(dhC);
+        let any = false;
+        for (let ci = 0; ci < 4; ci++) {
+          const along = ci < 2 ? HL : -HL;
+          const side = (ci & 1) ? -HW : HW;
+          // corner offset in the road frame: a along the road, b toward +d
+          const a = along * ch + side * sh;
+          const b = -along * sh + side * ch;
+          const dc = this.d + b;
+          let sn = 0, pen = 0;
+          if (dc < wallL) { sn = 1; pen = wallL - dc; }
+          else if (dc > wallR) { sn = -1; pen = dc - wallR; }
+          if (!sn) continue;
+          any = true; touched = true;
+          // positional correction: translate the whole body out of the barrier
+          this.x += rHx * sn * pen; this.z += rHz * sn * pen; this.d += sn * pen;
+          const vdp = vd - this.omega * a;                 // corner velocity across the road
+          const closing = -sn * vdp;                       // > 0 while the corner drives into the wall
+          // world position of the contact corner (for sparks / debris)
+          const cxp = this.x + Math.sin(this.yaw) * along - Math.cos(this.yaw) * side;
+          const czp = this.z + Math.cos(this.yaw) * along + Math.sin(this.yaw) * side;
+          this.contactSide = sn > 0 ? -1 : 1;
+          this.contactX = cxp; this.contactZ = czp;
+          if (closing > 0.02) {
+            const rail = sn > 0;                           // left = springy W-beam guardrail, right = rock cut
+            const e = (rail ? 0.26 : 0.10) * smooth(0.5, 5.0, closing);
+            const mu = rail ? 0.18 : 0.32;
+            // tyres and suspension resist being pivoted by the barrier, so the body reacts a little
+            // more inertially than a bare steel box would (keeps glancing hits from snapping round)
+            const iEff = P.Izz * (rail ? 2.6 : 3.0);
+            const jn = (1 + e) * closing / (1 / MASS + (a * a) / iEff);
+            vd += sn * jn / MASS;
+            this.omega -= a * sn * jn / iEff;
+            // Coulomb friction along the wall, capped by the normal impulse
+            const vtp = vt + this.omega * b;
+            const jt = clamp(-vtp / (1 / MASS + (b * b) / iEff), -mu * jn, mu * jn);
+            vt += jt / MASS;
+            this.omega += b * jt / iEff;
+            if (closing > hitClosing) { hitClosing = closing; hitSide = sn > 0 ? -1 : 1; hitX = cxp; hitZ = czp; }
+          }
+          if (!hitSide) { hitSide = sn > 0 ? -1 : 1; hitX = cxp; hitZ = czp; }
         }
-      } else if (Math.abs(vt) > 1.5) {
-        // scraping along the barrier: sheds speed, heats the sparks and nudges the nose parallel
-        const scrub = Math.exp(-dt * (0.35 + 0.05 * impact));
-        this.vx = nrx * vd + tx * vt * scrub;
-        this.vz = nrz * vd + tz * vt * scrub;
-        this.omega *= Math.exp(-dt * 2.2);
-        this.scrape = 1;
+        if (!any) break;
+      }
+      // write the post-contact velocity back in world axes
+      this.vx = tHx * vt + rHx * vd;
+      this.vz = tHz * vt + rHz * vd;
+      this.omega = clamp(this.omega, -4.6, 4.6);
+      if (touched) {
+        this.scrape = Math.max(this.scrape, clamp(0.34 + hitClosing * 0.16, 0.34, 1));
+        this.contactX = hitX; this.contactZ = hitZ;
+      }
+      if (hitSide && hitClosing > 0.8 && this.crashCooldown <= 0) {
+        this.events.push({ type: 'impact', strength: hitClosing, side: hitSide, x: hitX, z: hitZ });
+        this.lastCollision = hitClosing;
+        this.crashCooldown = 0.22;
       }
     }
 

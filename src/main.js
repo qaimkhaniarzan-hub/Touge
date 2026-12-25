@@ -242,10 +242,12 @@ function setupReflections() {
   syncReflection(0);
 }
 
+let reflMul = 1;
 function syncReflection(dt) {
   const R = stage.reflection, P = stage.probe;
   R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
-  R.strength = MODES[activeMode].refl ?? 1.0;
+  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul;
+  R.enabled = reflMul > 0;
   shared.uReflParams.value.x = R.strength;
   if (P.enabled && P.ready) {
     P.timer += dt;
@@ -643,6 +645,20 @@ function emitEffects(dt) {
       smoke.spray(wx, y, wz, phys.vx, phys.vz, clamp(t.speed / 26, 0.3, 1.15) * (front ? 0.72 : 1));
     }
   }
+  // grinding along the guardrail / rock cut: a light steering-wheel shudder and a trail of sparks
+  if (t.scrape > 0.3 && phys.speed > 3.2 && phys.contactSide) {
+    camState.shake = Math.max(camState.shake, 0.04 + t.scrape * 0.09);
+    run.scrapeAcc = (run.scrapeAcc || 0) + dt * (16 + 30 * t.scrape);
+    const side = phys.contactSide;                      // -1 = guardrail (left), +1 = rock bank (right)
+    while (run.scrapeAcc >= 1) {
+      run.scrapeAcc -= 1;
+      const jitter = (Math.random() - 0.35) * 0.6;
+      const nx = -side * rx + fx * jitter, nz = -side * rz + fz * jitter;
+      smoke.sparkBurst(phys.contactX, phys.roadY + 0.40, phys.contactZ, nx, nz, 0.35 + t.scrape * 0.85);
+    }
+  } else {
+    run.scrapeAcc = 0;
+  }
 }
 
 function updateCar(dt, input) {
@@ -806,6 +822,7 @@ function frame(nowMs) {
   // world streaming, visuals
   world.update(phys.s);
   updateCar(dt, input);
+  smoke.floorY = phys.roadY + 0.03;
   smoke.update(paused ? dt * 0.4 : dt);
   const cameraUpdateDt = Math.max(dt, 0.0001);
   if (!camState._init) { camState._init = true; }
@@ -906,6 +923,7 @@ const api = {
     drive(inp) { debugInput = inp; },
     release() { debugInput = null; },
     pause(v) { debugPaused = !!v; },
+    setRefl(v) { reflMul = +v || 0; },
     camera(m) { camState.mode = clamp(m, 0, 2); camState.snap = true; },
     setCar(id) { setCar(id); },
     setMode(id) { applyMode(id); },

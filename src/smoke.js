@@ -71,6 +71,7 @@ export class SmokeSystem {
   constructor(scene, fogColor, fogDensity) {
     this.scene = scene;
     this.rng = rng32(2024);
+    this.floorY = 0.03;                                   // height sparks bounce on (updated to the road under the car)
     // ---------- smoke puffs
     const base = new THREE.PlaneGeometry(1, 1);
     const geo = this.geo = new THREE.InstancedBufferGeometry();
@@ -311,7 +312,9 @@ export class SmokeSystem {
       if (s.age >= s.life) { s.alive = false; arr[i * 3 + 1] = -9999; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 0; continue; }
       s.vy -= 12.5 * dt; s.vx *= 0.985; s.vz *= 0.985;
       s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
-      if (s.y < 0.03) { s.y = 0.03; s.vy = Math.abs(s.vy) * 0.35; s.vx *= 0.6; s.vz *= 0.6; }
+      // sparks bounce on the local tarmac (the pass descends well below y = 0, so the floor is set per frame)
+      const fy = this.floorY !== undefined ? this.floorY : 0.03;
+      if (s.y < fy) { s.y = fy; s.vy = Math.abs(s.vy) * 0.35; s.vx *= 0.6; s.vz *= 0.6; }
       arr[i * 3] = s.x; arr[i * 3 + 1] = s.y; arr[i * 3 + 2] = s.z;
       const k = 1 - s.age / s.life;
       const heat = k * k * s.heat;
