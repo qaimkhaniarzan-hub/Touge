@@ -73,6 +73,20 @@ The monolith `index.html` was split into `src/*.js` and bundled to `dist/app.js`
 - Credits: R34 assets (c) 2026 Diffusion Studio Inc., MIT - upstream licence kept at `assets/touge/r34/LICENSE-fuji-drift.txt`.
 - Not ported (too heavy for the GT 730M 60 fps target): Fuji Drift's temporal accumulation, motion blur, contact AO and per-car reflection probe; our PMREM sky environment covers reflections.
 
+## Visual / handling / modes pass (round 2)
+
+- `src/physics.js` rewritten as a single-track SI-unit model (grip-limited steering lock, combined-slip tyres, friction ellipse, load transfer, ATTESA front torque share on the R34, per-substep brake budget, auto-reverse, hill-hold, countersteer-only assist, barrier restitution + yaw kick, per-road wall overrides). `test/physics.test.mjs`: 26/26 checks (AE86 0-100 6.57 s, R34 4.02 s; braking 100-0 27.5/25.6 m; R34 drift capture beta 0.217 holds 0.63 s; pure-pursuit bot 420 m zero impacts).
+- `src/modes.js`: three scenery modes (`pine`, `sakura`, `fuji`) driving sky/fog/exposure/lights/rain/wetness/petals/ridge+terrain tints/grade; title-screen mode buttons (`#modeSelect`), `localStorage['tougeMode']`, `?mode=`, `Touge.setMode` / `debug.setMode`.
+- `src/render.js`: mode-driven sky (clear/glow/glow-tint), uniform-driven lens grade, `setMode`, `checkShaderErrors=false` (kills per-program info-log stalls), shadows enabled on every tier (1024/512 map) so adaptive quality never flips `USE_SHADOWMAP`.
+- `src/materials.js`: road v9 (procedural paint, ruts, puddles, rain rings, Fresnel wet sheen, tar seams, petal drifts) and terrain v8 (scanned turf/duff/ochiba/scree/rock layering, petal carpet, mode palette); blossom, sakura bark, far-blossom dome, tuft card, props and fuji vista materials; puddles softened (higher threshold, rougher water, lower additive sheen); grass green desaturated.
+- `src/world.js`: chevron boards on bends `|k| > 0.044` (outside of the turn, arrows point into the turn - direction sign fixed so left bends show `<`, right bends show `>`), white delineator posts with orange reflectors every 16 m, gutter slot drains, shoulder pebbles merged into the shared props mesh, tuft cards in spring modes, mode-aware tree mix, Fuji vista billboard, `WorldStreamer.setMode`.
+- `src/trees.js`: cherry near/mid/far builders (5-tier vertex-coloured far dome), shared firs.
+- `src/weather.js` / `src/smoke.js`: instanced petals + ground drift wrap, mode-driven rain/petal/mist amounts, fog updates, smoke `clear()`.
+- `src/main.js`: mode UI + applyMode (title click re-warms queued via `queueWarmup`, `startRun` waits for an in-flight warm), rewritten chase camera (velocity-course blend, critically damped springs, road-height lookup, FOV/shift kicks, roll/buzz), startup warm-up redesign: bind composer render target, `renderer.compile()` only on visible roots, poll `KHR_parallel_shader_compile` with loading %, no synchronous compile against the screen; `__bootLog`/`__warmLog` keep phase timings.
+- `index.html`: title-screen mode selector markup/CSS.
+- Verified: chevron arrows point into left and right bends in close-up QA shots; Fuji visible on the horizon in Fuji mode at s=150; sakura blossom canopy + petals render; low tier (q=2) first frame after START ~8 ms CPU, ~58-60 fps, ~240 calls / ~463-485k tris; boot console clean (0 errors/warnings). Cold driver cache boot ~15-40 s worst case but progress stays live (no single 30-45 s freeze); warm boot ~8 s.
+- Credits: `assets/touge/fuji/CREDITS.md` + `LICENSE-fuji-drift.txt` for the 16 Fuji Drift texture sheets.
+
 ## Git history (already done)
 
 - 93 local commits on main (38 original + 59 interleaved by timestamp)
