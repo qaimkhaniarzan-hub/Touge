@@ -33751,6 +33751,12 @@ var CAR_BLURB = {
     return `2001 <b>Nissan Skyline GT-R R34 V\xB7spec II</b> \xB7 Bayside Blue pearl, RB26DETT twin-turbo, Brembo gold calipers, carbon aero. <b>${Math.round(c && c.triCount || 0).toLocaleString()}</b> triangles loaded. <span style="opacity:.72">Model &amp; maps: Diffusion Studio \u201CFuji Drift\u201D (MIT).</span>`;
   }
 };
+var BURN_DEFAULT = { ae86: 1, r34: 0.55 };
+var burnGainOverride = {};
+function carBurnGain(id) {
+  const g = burnGainOverride[id];
+  return typeof g === "number" ? g : BURN_DEFAULT[id] ?? 0.75;
+}
 function setCar(id) {
   if (!cars || !cars[id]) return;
   activeCar = id;
@@ -33768,7 +33774,7 @@ function setCar(id) {
     }
   }
   if (studio && garageOpen) studio.switchCar(car);
-  if (stage && stage.tailBurn) stage.tailBurn.carGain = id === "ae86" ? 1 : 0.55;
+  if (stage && stage.tailBurn) stage.tailBurn.carGain = carBurnGain(id);
   const ae = document.getElementById("carAe86Btn"), r34 = document.getElementById("carR34Btn");
   if (ae) ae.classList.toggle("on", id === "ae86");
   if (r34) r34.classList.toggle("on", id === "r34");
@@ -34442,7 +34448,9 @@ var api = {
       if (stage.tailBurn) stage.tailBurn.gain = Math.max(0, +v || 0);
     },
     setCarGain(id, v) {
-      if (cars && cars[id]) cars[id].userData && (cars[id].userData.burnGain = v);
+      if (!(id in BURN_DEFAULT)) return;
+      burnGainOverride[id] = Math.max(0, +v || 0);
+      if (stage.tailBurn && activeCar === id) stage.tailBurn.carGain = burnGainOverride[id];
     },
     setRefl(v) {
       reflMul = +v || 0;
