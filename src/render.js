@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { shared } from './materials.js';
 
 export const FOG_COLOR = 0x87969a;
@@ -160,6 +161,155 @@ const GradeShader = {
   `,
 };
 
+// ------------------------------------------------------------------ tail-light screen burn-in
+// The AE86's red tail lamps leave a phosphor-like afterglow on the frame: a half-resolution HDR
+// feedback buffer extracts the saturated red (in linear light, before the grade), lets it spread
+// slowly like burn-in on an OLED panel and fades it over a couple of seconds. The glow is added
+// back to the linear frame so Bloom picks it up too, and it lives in screen space, so it lingers
+// where the lamps were even after the car slides or the camera swings round.
+const BurnExtractShader = {
+  uniforms: {
+    tScene: { value: null }, tPrev: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / 512, 1 / 256) },
+    uDecay: { value: 0.99 }, uInject: { value: 0.05 }, uSpread: { value: 1.0 }, uMix: { value: 0.16 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tScene, tPrev;
+    uniform vec2 uTexel;
+    uniform float uDecay, uInject, uSpread, uMix;
+    varying vec2 vUv;
+    vec3 extractRed(vec2 uv) {
+      vec3 c = texture2D(tScene, uv).rgb;
+      float m = max(c.g, c.b);
+      // only genuinely red, bright light counts: tail lamps, not the orange of brake discs or sky
+      float r = max(0.0, c.r - m * 2.3 - 0.30);
+      r = min(r, 3.2);
+      return vec3(r, r * 0.14, r * 0.045);
+    }
+    vec3 blur9(sampler2D t, vec2 uv, vec2 px) {
+      vec3 s = texture2D(t, uv).rgb * 0.25;
+      s += (texture2D(t, uv + vec2(px.x, 0.0)).rgb + texture2D(t, uv - vec2(px.x, 0.0)).rgb
+          + texture2D(t, uv + vec2(0.0, px.y)).rgb + texture2D(t, uv - vec2(0.0, px.y)).rgb) * 0.125;
+      s += (texture2D(t, uv + px).rgb + texture2D(t, uv - px).rgb
+          + texture2D(t, uv + vec2(px.x, -px.y)).rgb + texture2D(t, uv + vec2(-px.x, px.y)).rgb) * 0.0625;
+      return s;
+    }
+    void main() {
+      vec2 px = uTexel * uSpread;
+      vec3 prev = texture2D(tPrev, vUv).rgb;
+      vec3 blurred = blur9(tPrev, vUv, px);
+      prev = mix(prev, blurred, uMix);
+      vec3 src = extractRed(vUv) * 0.40
+        + (extractRed(vUv + vec2(uTexel.x, 0.0)) + extractRed(vUv - vec2(uTexel.x, 0.0))
+         + extractRed(vUv + vec2(0.0, uTexel.y)) + extractRed(vUv - vec2(0.0, uTexel.y))) * 0.15;
+      vec3 burn = prev * uDecay + src * uInject;
+      burn = min(burn, vec3(5.5));
+      gl_FragColor = vec4(burn, 1.0);
+    }
+  `,
+};
+const BurnCompositeShader = {
+  uniforms: {
+    tScene: { value: null }, tGlow: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / 512, 1 / 256) },
+    uStrength: { value: 0.9 }, uRadius: { value: 2.4 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tScene, tGlow;
+    uniform vec2 uTexel;
+    uniform float uStrength, uRadius;
+    varying vec2 vUv;
+    void main() {
+      vec3 c = texture2D(tScene, vUv).rgb;
+      vec2 px = uTexel * uRadius;
+      vec3 g = texture2D(tGlow, vUv).rgb * 0.36;
+      g += (texture2D(tGlow, vUv + vec2(px.x, 0.0)).rgb + texture2D(tGlow, vUv - vec2(px.x, 0.0)).rgb
+          + texture2D(tGlow, vUv + vec2(0.0, px.y)).rgb + texture2D(tGlow, vUv - vec2(0.0, px.y)).rgb) * 0.12;
+      g += (texture2D(tGlow, vUv + px).rgb + texture2D(tGlow, vUv - px).rgb
+          + texture2D(tGlow, vUv + vec2(px.x, -px.y)).rgb + texture2D(tGlow, vUv + vec2(-px.x, px.y)).rgb) * 0.04;
+      c += g * uStrength;
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `,
+};
+
+class TailBurnPass extends Pass {
+  constructor() {
+    super();
+    this.needsSwap = true;
+    this.enabled = true;
+    this.gain = 1.0;              // master multiplier (debug / pause)
+    this.carGain = 1.0;           // per-car lamp strength (AE86 1.0, R34 ~0.6)
+    this.boost = 1.0;             // transient boost while braking hard
+    this.aw = 0; this.ah = 0; this.read = 0;
+    this.accum = [null, null];
+    this.extractMat = new THREE.ShaderMaterial({ ...BurnExtractShader, depthTest: false, depthWrite: false });
+    this.compositeMat = new THREE.ShaderMaterial({ ...BurnCompositeShader, depthTest: false, depthWrite: false });
+    this.fsq = new FullScreenQuad(this.extractMat);
+    this.fsq2 = new FullScreenQuad(this.compositeMat);
+  }
+
+  setSize(w, h) {
+    const aw = Math.max(64, Math.ceil(w * 0.5)), ah = Math.max(36, Math.ceil(h * 0.5));
+    if (aw === this.aw && ah === this.ah && this.accum[0]) return;
+    for (let i = 0; i < 2; i++) {
+      if (this.accum[i]) this.accum[i].dispose();
+      this.accum[i] = new THREE.WebGLRenderTarget(aw, ah, {
+        type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+      });
+      this.accum[i].texture.name = 'tailBurn' + i;
+    }
+    this.aw = aw; this.ah = ah; this.read = 0;
+    const inv = new THREE.Vector2(1 / aw, 1 / ah);
+    this.extractMat.uniforms.uTexel.value.copy(inv);
+    this.compositeMat.uniforms.uTexel.value.copy(inv);
+  }
+
+  render(renderer, writeBuffer, readBuffer, deltaTime) {
+    if (!this.accum[0]) this.setSize(readBuffer.width, readBuffer.height);
+    const dt = Math.min(Math.max(deltaTime || 0.016, 0.001), 0.1);
+    const a = this.accum[this.read], b = this.accum[1 - this.read];
+    // slow phosphor decay (≈2.4 s time constant) with a much quicker build-up (≈0.3 s) so brakes
+    // light the halo immediately while the afterglow hangs around for a few seconds afterwards
+    const tauDecay = 2.4, tauBuild = 0.30;
+    const decay = Math.exp(-dt / tauDecay);
+    // steady state = src * inject / (1 - decay) = src * gain when inject = gain * (1 - decay) * tauDecay / tauBuild
+    const gain = this.gain * this.carGain * this.boost;
+    const eu = this.extractMat.uniforms;
+    eu.tScene.value = readBuffer.texture; eu.tPrev.value = a.texture;
+    eu.uDecay.value = decay;
+    eu.uInject.value = gain * (1 - decay) * (tauDecay / tauBuild);
+    eu.uMix.value = 0.16;
+    eu.uSpread.value = 1.0;
+    this.fsq.material = this.extractMat;
+    renderer.setRenderTarget(b);
+    this.fsq.render(renderer);
+    const cu = this.compositeMat.uniforms;
+    cu.tScene.value = readBuffer.texture; cu.tGlow.value = b.texture;
+    cu.uStrength.value = 0.72;
+    cu.uRadius.value = 2.4;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fsq2.material = this.compositeMat;
+    this.fsq2.render(renderer);
+    this.read = 1 - this.read;
+  }
+
+  dispose() {
+    for (let i = 0; i < 2; i++) if (this.accum[i]) { this.accum[i].dispose(); this.accum[i] = null; }
+    this.extractMat.dispose(); this.compositeMat.dispose();
+  }
+}
+
 export class StageRenderer {
   constructor(container) {
     this.container = container;
@@ -218,6 +368,7 @@ export class StageRenderer {
     this.hemi = hemi;
 
     this.grade = new ShaderPass(GradeShader);
+    this.tailBurn = new TailBurnPass();
     this.composer = null;
     this.bloomPass = null;
     this.smaaPass = null;
@@ -269,6 +420,7 @@ export class StageRenderer {
     composer.setPixelRatio(this.pixelRatio);
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, this.camera));
+    if (this.tailBurn) composer.addPass(this.tailBurn);
     const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.5, 0.95);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());

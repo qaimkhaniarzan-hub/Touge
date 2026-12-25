@@ -19573,6 +19573,23 @@ var SphereGeometry = class _SphereGeometry extends BufferGeometry {
     return new _SphereGeometry(data.radius, data.widthSegments, data.heightSegments, data.phiStart, data.phiLength, data.thetaStart, data.thetaLength);
   }
 };
+var ShadowMaterial = class extends Material {
+  constructor(parameters) {
+    super();
+    this.isShadowMaterial = true;
+    this.type = "ShadowMaterial";
+    this.color = new Color(0);
+    this.transparent = true;
+    this.fog = true;
+    this.setValues(parameters);
+  }
+  copy(source) {
+    super.copy(source);
+    this.color.copy(source.color);
+    this.fog = source.fog;
+    return this;
+  }
+};
 var RawShaderMaterial = class extends ShaderMaterial {
   constructor(parameters) {
     super(parameters);
@@ -24292,6 +24309,173 @@ var GradeShader = {
   `
   )
 };
+var BurnExtractShader = {
+  uniforms: {
+    tScene: { value: null },
+    tPrev: { value: null },
+    uTexel: { value: new Vector2(1 / 512, 1 / 256) },
+    uDecay: { value: 0.99 },
+    uInject: { value: 0.05 },
+    uSpread: { value: 1 },
+    uMix: { value: 0.16 }
+  },
+  vertexShader: (
+    /* glsl */
+    `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `
+  ),
+  fragmentShader: (
+    /* glsl */
+    `
+    uniform sampler2D tScene, tPrev;
+    uniform vec2 uTexel;
+    uniform float uDecay, uInject, uSpread, uMix;
+    varying vec2 vUv;
+    vec3 extractRed(vec2 uv) {
+      vec3 c = texture2D(tScene, uv).rgb;
+      float m = max(c.g, c.b);
+      // only genuinely red, bright light counts: tail lamps, not the orange of brake discs or sky
+      float r = max(0.0, c.r - m * 2.3 - 0.30);
+      r = min(r, 3.2);
+      return vec3(r, r * 0.14, r * 0.045);
+    }
+    vec3 blur9(sampler2D t, vec2 uv, vec2 px) {
+      vec3 s = texture2D(t, uv).rgb * 0.25;
+      s += (texture2D(t, uv + vec2(px.x, 0.0)).rgb + texture2D(t, uv - vec2(px.x, 0.0)).rgb
+          + texture2D(t, uv + vec2(0.0, px.y)).rgb + texture2D(t, uv - vec2(0.0, px.y)).rgb) * 0.125;
+      s += (texture2D(t, uv + px).rgb + texture2D(t, uv - px).rgb
+          + texture2D(t, uv + vec2(px.x, -px.y)).rgb + texture2D(t, uv + vec2(-px.x, px.y)).rgb) * 0.0625;
+      return s;
+    }
+    void main() {
+      vec2 px = uTexel * uSpread;
+      vec3 prev = texture2D(tPrev, vUv).rgb;
+      vec3 blurred = blur9(tPrev, vUv, px);
+      prev = mix(prev, blurred, uMix);
+      vec3 src = extractRed(vUv) * 0.40
+        + (extractRed(vUv + vec2(uTexel.x, 0.0)) + extractRed(vUv - vec2(uTexel.x, 0.0))
+         + extractRed(vUv + vec2(0.0, uTexel.y)) + extractRed(vUv - vec2(0.0, uTexel.y))) * 0.15;
+      vec3 burn = prev * uDecay + src * uInject;
+      burn = min(burn, vec3(5.5));
+      gl_FragColor = vec4(burn, 1.0);
+    }
+  `
+  )
+};
+var BurnCompositeShader = {
+  uniforms: {
+    tScene: { value: null },
+    tGlow: { value: null },
+    uTexel: { value: new Vector2(1 / 512, 1 / 256) },
+    uStrength: { value: 0.9 },
+    uRadius: { value: 2.4 }
+  },
+  vertexShader: (
+    /* glsl */
+    `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `
+  ),
+  fragmentShader: (
+    /* glsl */
+    `
+    uniform sampler2D tScene, tGlow;
+    uniform vec2 uTexel;
+    uniform float uStrength, uRadius;
+    varying vec2 vUv;
+    void main() {
+      vec3 c = texture2D(tScene, vUv).rgb;
+      vec2 px = uTexel * uRadius;
+      vec3 g = texture2D(tGlow, vUv).rgb * 0.36;
+      g += (texture2D(tGlow, vUv + vec2(px.x, 0.0)).rgb + texture2D(tGlow, vUv - vec2(px.x, 0.0)).rgb
+          + texture2D(tGlow, vUv + vec2(0.0, px.y)).rgb + texture2D(tGlow, vUv - vec2(0.0, px.y)).rgb) * 0.12;
+      g += (texture2D(tGlow, vUv + px).rgb + texture2D(tGlow, vUv - px).rgb
+          + texture2D(tGlow, vUv + vec2(px.x, -px.y)).rgb + texture2D(tGlow, vUv + vec2(-px.x, px.y)).rgb) * 0.04;
+      c += g * uStrength;
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `
+  )
+};
+var TailBurnPass = class extends Pass {
+  constructor() {
+    super();
+    this.needsSwap = true;
+    this.enabled = true;
+    this.gain = 1;
+    this.carGain = 1;
+    this.boost = 1;
+    this.aw = 0;
+    this.ah = 0;
+    this.read = 0;
+    this.accum = [null, null];
+    this.extractMat = new ShaderMaterial({ ...BurnExtractShader, depthTest: false, depthWrite: false });
+    this.compositeMat = new ShaderMaterial({ ...BurnCompositeShader, depthTest: false, depthWrite: false });
+    this.fsq = new FullScreenQuad(this.extractMat);
+    this.fsq2 = new FullScreenQuad(this.compositeMat);
+  }
+  setSize(w, h) {
+    const aw = Math.max(64, Math.ceil(w * 0.5)), ah = Math.max(36, Math.ceil(h * 0.5));
+    if (aw === this.aw && ah === this.ah && this.accum[0]) return;
+    for (let i = 0; i < 2; i++) {
+      if (this.accum[i]) this.accum[i].dispose();
+      this.accum[i] = new WebGLRenderTarget(aw, ah, {
+        type: HalfFloatType,
+        format: RGBAFormat,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: false
+      });
+      this.accum[i].texture.name = "tailBurn" + i;
+    }
+    this.aw = aw;
+    this.ah = ah;
+    this.read = 0;
+    const inv = new Vector2(1 / aw, 1 / ah);
+    this.extractMat.uniforms.uTexel.value.copy(inv);
+    this.compositeMat.uniforms.uTexel.value.copy(inv);
+  }
+  render(renderer, writeBuffer, readBuffer, deltaTime) {
+    if (!this.accum[0]) this.setSize(readBuffer.width, readBuffer.height);
+    const dt = Math.min(Math.max(deltaTime || 0.016, 1e-3), 0.1);
+    const a = this.accum[this.read], b = this.accum[1 - this.read];
+    const tauDecay = 2.4, tauBuild = 0.3;
+    const decay = Math.exp(-dt / tauDecay);
+    const gain = this.gain * this.carGain * this.boost;
+    const eu = this.extractMat.uniforms;
+    eu.tScene.value = readBuffer.texture;
+    eu.tPrev.value = a.texture;
+    eu.uDecay.value = decay;
+    eu.uInject.value = gain * (1 - decay) * (tauDecay / tauBuild);
+    eu.uMix.value = 0.16;
+    eu.uSpread.value = 1;
+    this.fsq.material = this.extractMat;
+    renderer.setRenderTarget(b);
+    this.fsq.render(renderer);
+    const cu = this.compositeMat.uniforms;
+    cu.tScene.value = readBuffer.texture;
+    cu.tGlow.value = b.texture;
+    cu.uStrength.value = 0.72;
+    cu.uRadius.value = 2.4;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fsq2.material = this.compositeMat;
+    this.fsq2.render(renderer);
+    this.read = 1 - this.read;
+  }
+  dispose() {
+    for (let i = 0; i < 2; i++) if (this.accum[i]) {
+      this.accum[i].dispose();
+      this.accum[i] = null;
+    }
+    this.extractMat.dispose();
+    this.compositeMat.dispose();
+  }
+};
 var StageRenderer = class {
   constructor(container) {
     this.container = container;
@@ -24357,6 +24541,7 @@ var StageRenderer = class {
     this.sunOffset = new Vector3(-17, 52, 15);
     this.hemi = hemi;
     this.grade = new ShaderPass(GradeShader);
+    this.tailBurn = new TailBurnPass();
     this.composer = null;
     this.bloomPass = null;
     this.smaaPass = null;
@@ -24427,6 +24612,7 @@ var StageRenderer = class {
     composer.setPixelRatio(this.pixelRatio);
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, this.camera));
+    if (this.tailBurn) composer.addPass(this.tailBurn);
     const bloom = this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.18, 0.5, 0.95);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
@@ -27348,159 +27534,165 @@ function mulberry32(seed) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
+var DEG = Math.PI / 180;
+var clamp2 = (v, a, b) => v < a ? a : v > b ? b : v;
+var smoothstep2 = (a, b, x) => {
+  const t = clamp2((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 var ROAD_DEFAULTS = {
   ds: 0.5,
   leadIn: 46,
   // straight lead-in before the first bend (start line sits on it)
-  headingLimit: 0.98,
-  // keep the pass heading generally downhill (+Z) so switchbacks never intersect
-  minGrade: 0.052,
-  maxGrade: 0.092
+  startGrade: 0.1,
+  minGrade: 0.08,
+  maxGrade: 0.14,
+  firstLeg: 132,
+  // long opening traverse: feeds speed into the first hairpin
+  legMin: 56,
+  legMax: 102,
+  legDeltaMin: 24 * DEG,
+  legDeltaMax: 32 * DEG,
+  hairpinRMin: 10,
+  hairpinRMax: 13.5,
+  approachRMin: 28,
+  approachRMax: 34,
+  // natural mountainside reference plane the road is benched into
+  slope: 0.15,
+  // falls with +Z (fall line)
+  tilt: 0.018
+  // rises gently toward +X (valley falls away to the left)
 };
+var KIND = { lead: 0, approach: 1, leg: 2, hairpin: 3 };
+var CELL = 24;
+var GRID_STRIDE = 2;
+var ROADBED_HALF = 5.2;
+var ROADBED_DROP = 0.08;
+var _near = {};
 var RoadPath = class {
   constructor(seed = 19860708, opts = {}) {
     this.seed = seed >>> 0;
     this.opt = Object.assign({}, ROAD_DEFAULTS, opts);
     this.ds = this.opt.ds;
     this.rng = mulberry32(this.seed);
+    this._nx = this.rng() * 200 - 100;
+    this._nz = this.rng() * 200 - 100;
     this.x = [0];
     this.z = [0];
     this.y = [0];
     this.h = [0];
     this.k = [0];
-    this.g = [0];
+    this.g = [this.opt.startGrade];
+    this.kind = [KIND.lead];
+    this.vscore = [0];
+    this.vside = [1];
+    this._vs = 1;
     this._h = 0;
     this._x = 0;
     this._z = 0;
     this._y = 0;
     this._s = 0;
     this._k = 0;
-    this._grade = 0.07;
-    this._segLeft = 0;
-    this._prevGrade = 0.07;
-    this._segGrade = 0.07;
-    this._segGradeT = 0;
     this._count = 0;
-    this._firstTurnDone = false;
-    this._startSegment(0, this.opt.leadIn, 0.066);
+    this._plan = [];
+    this._planH = 0;
+    this._deltaCur = 28 * DEG;
+    this._planned = false;
+    this._target = this.opt.startGrade;
+    this._segFrom = this.opt.startGrade;
+    this._easeT = 0;
+    this._easeLen = 1;
+    this._segLeft = 0;
+    this._curKind = 0;
+    this._grid = /* @__PURE__ */ new Map();
+    this._gridAdd(0);
+    this._planInitial();
+    this._beginNext();
     this.ensure(260);
   }
   get length() {
     return this._s;
   }
+  // ------------------------------------------------------------------ planning
+  _pushPiece(kind, k, len, h0, h1) {
+    const o = this.opt;
+    let dxds, dzds;
+    if (Math.abs(k) < 1e-9) {
+      dxds = Math.sin(h0);
+      dzds = Math.cos(h0);
+    } else {
+      dxds = (Math.cos(h0) - Math.cos(h1)) / (k * len);
+      dzds = (Math.sin(h1) - Math.sin(h0)) / (k * len);
+    }
+    const rate = clamp2(o.slope * dzds - o.tilt * dxds, 0.03, 0.22);
+    let bias;
+    if (kind === "lead") bias = -0.022;
+    else if (kind === "approach") bias = -0.012;
+    else if (kind === "hairpin") bias = (this.rng() - 0.55) * 0.03;
+    else bias = (this.rng() - 0.5) * 0.034 + 4e-3;
+    const grade = clamp2(rate + bias, o.minGrade, o.maxGrade);
+    this._plan.push({ kind: KIND[kind], k, len, grade });
+    this._planH = h1;
+  }
+  _planInitial() {
+    const o = this.opt, rng = this.rng;
+    this._pushPiece("lead", 0, o.leadIn, 0, 0);
+    this._deltaCur = o.legDeltaMin + rng() * (o.legDeltaMax - o.legDeltaMin);
+    const hL = Math.PI / 2 - this._deltaCur;
+    const R0 = o.approachRMin + rng() * (o.approachRMax - o.approachRMin);
+    this._pushPiece("approach", -1 / R0, hL * R0, 0, -hL);
+    this._pushPiece("leg", 0, o.firstLeg, -hL, -hL);
+    this._planned = true;
+  }
+  _planNext() {
+    const o = this.opt, rng = this.rng;
+    const curH = this._planH;
+    const turnDir = -Math.sign(curH) || 1;
+    const deltaNext = o.legDeltaMin + rng() * (o.legDeltaMax - o.legDeltaMin);
+    const sweep = Math.PI - this._deltaCur - deltaNext;
+    const R = o.hairpinRMin + rng() * (o.hairpinRMax - o.hairpinRMin);
+    const h1 = curH + turnDir * sweep;
+    this._pushPiece("hairpin", turnDir / R, sweep * R, curH, h1);
+    const L = o.legMin + rng() * (o.legMax - o.legMin);
+    this._pushPiece("leg", 0, L, h1, h1);
+    this._deltaCur = deltaNext;
+  }
+  _beginNext() {
+    if (!this._plan.length) this._planNext();
+    const p = this._plan.shift();
+    this._k = p.k;
+    this._segLeft = p.len;
+    this._curKind = p.kind;
+    this._segFrom = this._target;
+    this._target = p.grade;
+    this._easeT = 0;
+    this._easeLen = Math.min(14, p.len * 0.5);
+    if (p.kind === KIND.lead) this.g[0] = this._segFrom;
+  }
+  // ------------------------------------------------------------------ stepping
   ensure(sMax) {
     while (this._s < sMax) {
-      if (this._segLeft <= 0) this._chooseSegment();
+      if (this._segLeft <= 1e-9) this._beginNext();
       this._advance();
     }
-  }
-  _startSegment(k, len, grade) {
-    this._k = k;
-    this._segLeft = len;
-    this._segGrade = grade;
-    this._prevGrade = grade;
-    this._segGradeT = 0;
-    this._segDur = len;
-  }
-  _chooseSegment() {
-    const rng = this.rng, lim = this.opt.headingLimit;
-    const h = this._h, ah = Math.abs(h);
-    const t = this._s;
-    let k = 0, len = 0;
-    const r = rng();
-    if (ah > 0.58) {
-      const dir = -Math.sign(h);
-      if (ah > 0.88 || r < 0.42) {
-        const R = 11.2 + rng() * 4.8;
-        k = dir / R;
-        const endH = -dir * (0.16 + rng() * 0.36);
-        len = Math.abs(endH - h) / Math.abs(k);
-      } else {
-        const R = 24 + rng() * 22;
-        k = dir / R;
-        const endH = -dir * (0.05 + rng() * 0.45);
-        len = Math.abs(endH - h) * R;
-        if (rng() < 0.35) {
-          k = 0;
-          len = 22 + rng() * 30;
-        }
-      }
-    } else if (r < 0.21 && t > 96) {
-      const R = 12.5 + rng() * 6.5;
-      let dir = rng() < 0.5 ? 1 : -1;
-      if (ah > 0.34 && Math.sign(h) === dir) dir = -dir;
-      k = dir / R;
-      let sweep = (68 + rng() * 52) * Math.PI / 180;
-      if (h * dir + sweep > lim) sweep = Math.max(0.3, lim - h * dir);
-      len = sweep * R;
-    } else if (r < 0.56) {
-      let dir = rng() < 0.5 ? 1 : -1;
-      if (ah > 0.3 && Math.sign(h) === dir) dir = -dir;
-      const R = 26 + rng() * 34;
-      k = dir / R;
-      let sweep = (24 + rng() * 44) * Math.PI / 180;
-      if (h * dir + sweep > lim) sweep = Math.max(0.12, lim - h * dir);
-      len = sweep * R;
-    } else if (r < 0.82) {
-      k = 0;
-      len = 28 + rng() * 44;
-    } else if (r < 0.93) {
-      let dir = rng() < 0.5 ? 1 : -1;
-      if (ah > 0.42 && Math.sign(h) === dir) dir = -dir;
-      const R = 70 + rng() * 60;
-      k = dir / R;
-      let sweep = (20 + rng() * 26) * Math.PI / 180;
-      if (h * dir + sweep > lim) sweep = Math.max(0.1, lim - h * dir);
-      len = sweep * R;
-    } else {
-      const dir = rng() < 0.5 ? 1 : -1;
-      const R = 20 + rng() * 12;
-      k = ah > 0.4 && Math.sign(h) === dir ? -dir / R : dir / R;
-      len = 14 + rng() * 14;
-    }
-    if (k !== 0) {
-      const kmax = lim - k > 0 ? 1e9 : 1e9;
-      const endH = h + k * len;
-      if (Math.abs(endH) > lim) {
-        const lenLim = (Math.sign(k) * lim - h) / k;
-        if (lenLim < 2.5 || !(lenLim > 0)) {
-          k = 0;
-          len = 24 + rng() * 26;
-        } else len = Math.min(len, lenLim);
-      }
-    }
-    if (len > 240) len = 240;
-    if (!(len > 2.5)) {
-      k = 0;
-      len = 24;
-    }
-    const grade = this.opt.minGrade + rng() * (this.opt.maxGrade - this.opt.minGrade);
-    this._prevGrade = this._grade;
-    this._segGrade = grade;
-    this._segDur = Math.min(len, 16);
-    this._segGradeT = 0;
-    this._k = k;
-    this._segLeft = len;
   }
   _advance() {
     const ds = this.ds;
     let remaining = ds;
-    const y0 = this._y;
     while (remaining > 1e-9) {
-      if (this._segLeft <= 1e-9) this._chooseSegment();
+      if (this._segLeft <= 1e-9) this._beginNext();
       const step = Math.min(remaining, this._segLeft);
       const k = this._k;
       const hm = this._h + k * step * 0.5;
       this._x += Math.sin(hm) * step;
       this._z += Math.cos(hm) * step;
-      let grade = this._segGrade;
-      if (this._segGradeT < this._segDur) {
-        const t = Math.min(1, (this._segGradeT + step) / this._segDur);
-        grade = this._prevGrade + (this._segGrade - this._prevGrade) * (t * t * (3 - 2 * t));
-        this._segGradeT += step;
-        if (t >= 1) grade = this._segGrade;
+      let grade = this._target;
+      if (this._easeT < this._easeLen) {
+        const t = Math.min(1, (this._easeT + step) / this._easeLen);
+        grade = this._segFrom + (this._target - this._segFrom) * (t * t * (3 - 2 * t));
+        this._easeT += step;
+        if (t >= 1) grade = this._target;
       }
-      this._grade = grade;
       this._y -= grade * step;
       this._h += k * step;
       this._s += step;
@@ -27513,13 +27705,44 @@ var RoadPath = class {
     this.y.push(this._y);
     this.h.push(this._h);
     this.k.push(this._k);
-    this.g.push(this._grade);
+    this.g.push(this._target);
+    this.kind.push(this._curKind);
+    const i = this._count;
+    const rx = -Math.cos(this._h), rz = Math.sin(this._h);
+    const raw = this.naturalHeight(this._x + rx * 9, this._z + rz * 9) - this.naturalHeight(this._x - rx * 9, this._z - rz * 9);
+    const sc = this.vscore[i - 1] + 0.07 * (raw - this.vscore[i - 1]);
+    if (sc > 1.1) this._vs = -1;
+    else if (sc < -1.1) this._vs = 1;
+    this.vscore.push(sc);
+    this.vside.push(this._vs);
+    if (i % GRID_STRIDE === 0) this._gridAdd(i);
   }
+  // +1 when the driver's right is the valley (ground falls away), -1 when the left is.
+  valleySide(s) {
+    this.ensure(s + 1);
+    let i = Math.round(s / this.ds);
+    if (i < 0) i = 0;
+    else if (i >= this.vside.length) i = this.vside.length - 1;
+    return this.vside[i];
+  }
+  _gridAdd(i) {
+    const key = this._cellKey(Math.floor(this.x[i] / CELL), Math.floor(this.z[i] / CELL));
+    let arr = this._grid.get(key);
+    if (!arr) {
+      arr = [];
+      this._grid.set(key, arr);
+    }
+    arr.push(i);
+  }
+  _cellKey(cx, cz) {
+    return (cx + 4096) * 16384 + (cz + 4096);
+  }
+  // ------------------------------------------------------------------ frames
   // Interpolated frame at distance s. out is reused object.
   frameAt(s, out = {}) {
     const ds = this.ds;
     if (s < 0) {
-      const h0 = this.h[0], g0 = this.g[0];
+      const h0 = 0, g0 = this.g[0];
       const tx = Math.sin(h0), tz = Math.cos(h0);
       out.x = this.x[0] + tx * s;
       out.z = this.z[0] + tz * s;
@@ -27572,6 +27795,103 @@ var RoadPath = class {
     out.z = f.z;
     out.y = f.y;
     out.h = f.h;
+    return out;
+  }
+  // ------------------------------------------------------------------ terrain heightfield
+  _vn2(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const h = (a2, b2) => {
+      let n = Math.imul(a2, 374761393) + Math.imul(b2, 668265263) + Math.imul(this.seed | 1, 1442695041);
+      n = Math.imul(n ^ n >>> 13, 1274126177);
+      return ((n ^ n >>> 16) >>> 0) / 4294967296;
+    };
+    const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  // Natural mountain face (world y) before the road is benched into it.
+  naturalHeight(x, z) {
+    const o = this.opt;
+    const nx = x + this._nx, nz = z + this._nz;
+    let h = -o.slope * z + o.tilt * x;
+    h += (this._vn2(nx * 0.011 + 11.3, nz * 0.011 + 4.7) - 0.5) * 13;
+    h += (this._vn2(nx * 0.031 + 3.3, nz * 0.031 + 8.1) - 0.5) * 4.2;
+    h += (this._vn2(nx * 0.09 + 1.7, nz * 0.09 + 2.2) - 0.5) * 0.85;
+    return h;
+  }
+  // Nearest road sample within a 16 m radius (spatial hash, 3x3 cells). Returns null if none.
+  nearest(x, z, out = _near) {
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+    let best = -1, bd2 = 1e9;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
+        if (!arr) continue;
+        for (let n = 0; n < arr.length; n++) {
+          const i = arr[n];
+          const ddx = this.x[i] - x, ddz = this.z[i] - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < bd2) {
+            bd2 = d2;
+            best = i;
+          }
+        }
+      }
+    }
+    if (best < 0) return null;
+    const s = best * this.ds;
+    const h = this.h[best], ch = Math.cos(h), sh = Math.sin(h);
+    const d = (x - this.x[best]) * -ch + (z - this.z[best]) * sh;
+    const along = (x - this.x[best]) * sh + (z - this.z[best]) * ch;
+    out.s = s;
+    out.x = this.x[best];
+    out.z = this.z[best];
+    out.y = this.y[best] - this.g[best] * along;
+    out.h = h;
+    out.k = this.k[best];
+    out.d = d;
+    out.dist = Math.abs(d);
+    return out;
+  }
+  // World terrain height at (x, z): road shoulder profile near the pass, natural mountain face
+  // elsewhere. out = { y, near, s, d, roadY, k, h }.
+  terrainAt(x, z, out = {}) {
+    const hn = this.naturalHeight(x, z);
+    const n = this.nearest(x, z, _near);
+    out.hn = hn;
+    if (!n) {
+      out.y = hn;
+      out.near = false;
+      out.s = -1;
+      out.d = 1e6;
+      out.dist = 1e6;
+      out.roadY = hn;
+      out.dy = 0;
+      out.k = 0;
+      out.h = 0;
+      return out;
+    }
+    const e = n.dist;
+    const dy = hn - n.y;
+    out.near = true;
+    out.s = n.s;
+    out.d = n.d;
+    out.dist = e;
+    out.roadY = n.y;
+    out.dy = dy;
+    out.k = n.k;
+    out.h = n.h;
+    if (e <= ROADBED_HALF) {
+      out.y = n.y - ROADBED_DROP;
+      return out;
+    }
+    const t = e - ROADBED_HALF;
+    let edge;
+    if (dy >= 0) edge = n.y - ROADBED_DROP + Math.min(dy + ROADBED_DROP, 3.4 * (1 - Math.exp(-t / 2)));
+    else edge = n.y - ROADBED_DROP - Math.min(-dy - ROADBED_DROP, 4.4 * (1 - Math.exp(-t / 2.3)));
+    const w = smoothstep2(1.2, 8.6, t);
+    out.y = edge + (hn - edge) * w;
     return out;
   }
 };
@@ -27817,14 +28137,14 @@ function hash2(x, y) {
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
-function smoothstep2(a, b, x) {
+function smoothstep3(a, b, x) {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 }
 function lerp2(a, b, t) {
   return a + (b - a) * t;
 }
-function clamp2(x, a, b) {
+function clamp3(x, a, b) {
   return Math.min(b, Math.max(a, x));
 }
 
@@ -28264,46 +28584,29 @@ function buildShrubCard() {
 // src/world.js
 var ROAD_HALF = 4.3;
 var BANK_EDGE = 4.5;
-var GUARD_LAT = -4.27;
 var CHUNK = 32;
 var AHEAD = 8 * CHUNK;
-var TERRAIN_STEP = 2;
 var START_S = 48;
-var RIGHT_T = [0, 0.55, 1.3, 2.2, 3.3, 4.5, 5.8, 7.4, 9.4, 11.8, 14.8, 18.5, 23, 28.5, 35, 43, 53, 66, 82, 102, 128, 160, 198];
-var LEFT_T = [0, 0.55, 1.3, 2.2, 3.4, 4.8, 6.5, 8.6, 11, 14, 17.6, 22, 27, 33, 40, 48, 58, 70, 86, 104, 126, 152, 186, 230];
+var TILE = 64;
+var TSTEP = 2;
+var NEAR_RADIUS = 54;
+var FAR_TILE = 128;
+var FSTEP = 8;
+var FAR_RADIUS = 384;
+var tileKey = (tx, tz) => (tx + 4096) * 16384 + (tz + 4096);
+var tileTX = (key) => Math.floor(key / 16384) - 4096;
+var tileTZ = (key) => key % 16384 - 4096;
+function aabbDist2(x0, z0, size, px, pz) {
+  const dx = px < x0 ? x0 - px : px > x0 + size ? px - x0 - size : 0;
+  const dz = pz < z0 ? z0 - pz : pz > z0 + size ? pz - z0 - size : 0;
+  return dx * dx + dz * dz;
+}
 function n2(x, y) {
   const xi = Math.floor(x), yi = Math.floor(y);
   const fx = x - xi, fy = y - yi;
   const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
   const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-function groundOffset(d, s) {
-  if (d >= -BANK_EDGE && d <= BANK_EDGE) return -0.075;
-  if (d > BANK_EDGE) {
-    const t2 = d - BANK_EDGE;
-    let h2 = 38 * (1 - Math.exp(-t2 / 58)) + 2.6 * (1 - Math.exp(-t2 / 2.2));
-    h2 += smoothstep2(0, 12, t2) * (n2(s * 0.027 + 3.1, 1.3) - 0.35) * 3.6;
-    h2 += smoothstep2(2, 8, t2) * (n2(s * 0.11, t2 * 0.33 + 5.7) - 0.5) * 1.5;
-    return h2;
-  }
-  const t = -d - BANK_EDGE;
-  let h = -(32 * (1 - Math.exp(-t / 42)) + 2.2 * (1 - Math.exp(-t / 2)));
-  h += smoothstep2(0, 12, t) * (n2(s * 0.03 + 7.1, 2.7) - 0.42) * 4;
-  h += smoothstep2(1.5, 6, t) * (n2(s * 0.1 + 2.2, t * 0.34) - 0.5) * 1.4;
-  if (t > 60) h += smoothstep2(60, 230, t) * 18 * (0.35 + 0.65 * n2(s * 0.018 + 4.4, 8.3));
-  return h;
-}
-function rockiness(d, s, slope) {
-  if (d >= -BANK_EDGE && d <= BANK_EDGE) return 0;
-  let r = clamp2((slope - 1.15) / 1.15, 0, 1) * 0.3;
-  const n = n2(s * 0.075 + 31, d * 0.11 + 7);
-  r += smoothstep2(0.62, 0.9, n) * 0.44;
-  if (d > BANK_EDGE) {
-    const t = d - BANK_EDGE;
-    r += (1 - smoothstep2(0.5, 3.6, t)) * 0.4;
-  }
-  return clamp2(r, 0, 1);
 }
 async function loadPropAssets(manager) {
   const loader = new GLTFLoader(manager);
@@ -28356,7 +28659,7 @@ function buildRidgeLayer(radius, hBase, hAmp, colLowHex, colHighHex, seed, segs 
     const ia = i % segs;
     const a = ia / segs * Math.PI * 2;
     let p = 0.52 + 0.3 * Math.sin(a * 2 + seed * 1.3) + 0.22 * Math.sin(a * 5 + seed * 0.71) + 0.34 * (n2(Math.cos(a) * 2.6 + seed * 3.1 + 10, Math.sin(a) * 2.6 + seed * 1.7 + 5) - 0.5) + 0.1 * (n2(a * 9 + seed, seed * 2.3) - 0.5);
-    p = clamp2(p, 0.14, 1.34);
+    p = clamp3(p, 0.14, 1.34);
     const treeLine = (n2(ia * 1.37 + seed * 7, 3.7) - 0.5) * 0.045 + (n2(ia * 3.9 + seed * 2, 8.3) - 0.5) * 0.055;
     const crest = hBase + hAmp * p + treeLine * radius * 0.15;
     const sx = Math.sin(a) * radius, sz = Math.cos(a) * radius;
@@ -28559,6 +28862,8 @@ var WorldStreamer = class {
     this.quality = { treeChance: 1, fernChance: 1 };
     this.buildCount = 0;
     this.buildMs = 0;
+    this._tileMs = 0;
+    this._initTerrain();
     this.ridges = new Group();
     this.ridges.name = "ridges";
     scene.add(this.ridges);
@@ -28623,33 +28928,48 @@ var WorldStreamer = class {
   setSeed(seed, startS = START_S) {
     this.seed = seed >>> 0;
     this.road = new RoadPath(this.seed);
-    this.road.ensure(AHEAD + startS + 256);
+    this.road.ensure(AHEAD + startS + 420);
     for (const ch of this.chunks.values()) this._disposeChunk(ch);
     this.chunks.clear();
     this.queue.length = 0;
+    this._clearTerrain();
+    this._tileMs = 0;
     const ci0 = Math.floor(startS / CHUNK);
-    const all = [];
-    for (let ci = Math.max(0, ci0 - 2); ci <= ci0 + Math.ceil(AHEAD / CHUNK) + 1; ci++) all.push(ci);
-    for (const ci of all) this._buildChunk(ci);
+    const lo = Math.max(0, ci0 - 2), hi = ci0 + Math.ceil(AHEAD / CHUNK) + 1;
+    for (let ci = lo; ci <= hi; ci++) this._buildChunk(ci);
+    this._syncTiles(Math.max(0, lo * CHUNK - 16), (hi + 1) * CHUNK + 16, false);
+    this._terrainRange = [Math.floor((startS - 82) / CHUNK), Math.floor((startS + AHEAD) / CHUNK) + 1];
     this.updateLOD(startS, true);
   }
   update(playerS, cameraS) {
     if (!this.road) return;
+    let changed = false;
     const wantTo = Math.floor((playerS + AHEAD) / CHUNK) + 1;
     for (let ci = Math.max(0, Math.floor(playerS / CHUNK)); ci <= wantTo; ci++) {
       if (!this.chunks.has(ci) && !this.queue.includes(ci)) this.queue.push(ci);
     }
     if (this.queue.length) {
       const ci = this.queue.shift();
-      if (!this.chunks.has(ci)) this._buildChunk(ci);
+      if (!this.chunks.has(ci)) {
+        this._buildChunk(ci);
+        changed = true;
+      }
     }
     const behindCi = Math.floor((playerS - 82) / CHUNK);
     for (const [ci, ch] of this.chunks) {
       if (ci < behindCi || ci > wantTo + 2) {
         this._disposeChunk(ch);
         this.chunks.delete(ci);
+        changed = true;
       }
     }
+    const tr = this._terrainRange;
+    if (changed || !tr || tr[0] !== behindCi || tr[1] !== wantTo) {
+      this._terrainRange = [behindCi, wantTo];
+      this.road.ensure((wantTo + 3) * CHUNK + 240);
+      this._syncTiles(Math.max(0, behindCi * CHUNK - 16), (wantTo + 2) * CHUNK + 16, false);
+    }
+    for (let i = 0; i < 2; i++) if (!this._pumpTile()) break;
     this.updateLOD(playerS, false);
   }
   updateLOD(playerS) {
@@ -28688,6 +29008,259 @@ var WorldStreamer = class {
   }
   _frameAt(s, out) {
     return this.road.frameAt(s, out);
+  }
+  // ------------------------------------------------------------ terrain tiles (world-space heightfield)
+  _initTerrain() {
+    this.terrainGroup = new Group();
+    this.terrainGroup.name = "terrainTiles";
+    this.group.add(this.terrainGroup);
+    this.tiles = /* @__PURE__ */ new Map();
+    this._farQueue = [];
+    this._terrainRange = null;
+  }
+  _disposeTile(key) {
+    const t = this.tiles.get(key);
+    if (!t) return;
+    this.terrainGroup.remove(t.mesh);
+    t.mesh.geometry.dispose();
+    this.tiles.delete(key);
+  }
+  _clearTerrain() {
+    for (const key of [...this.tiles.keys()]) this._disposeTile(key);
+    this._farQueue.length = 0;
+  }
+  _snapFor(tx, tz, near) {
+    return {
+      l: !near.has(tileKey(tx - 1, tz)),
+      r: !near.has(tileKey(tx + 1, tz)),
+      b: !near.has(tileKey(tx, tz - 1)),
+      t: !near.has(tileKey(tx, tz + 1))
+    };
+  }
+  // High-resolution benched corridor tile: 64 m tile, 2 m grid, sampled from road.terrainAt().
+  // A one-cell skirt feeds continuous normals; edges facing a far tile are snapped to the far
+  // grid's 8 m chords (both tiers then describe the same straight edges and no cracks can open).
+  _buildNearTile(tx, tz, snap) {
+    const t0 = performance.now();
+    const road = this.road, q = {};
+    const cs = TILE / TSTEP;
+    const V = cs + 3;
+    const ox = tx * TILE, oz = tz * TILE;
+    const hs = new Float32Array(V * V);
+    const rocks = new Float32Array(V * V), hollows = new Float32Array(V * V), signs = new Float32Array(V * V);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * TSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const t = road.terrainAt(wx, wz, q);
+        const k = r * V + c;
+        hs[k] = t.y;
+        if (t.near) {
+          signs[k] = t.dy >= 0 ? t.dist : -t.dist;
+          const tE = t.dist - 5.2;
+          if (tE > 0) {
+            if (t.dy > 0) rocks[k] = (1 - smoothstep3(0.6, 4.6, tE)) * 0.4;
+            else hollows[k] = smoothstep3(0.4, 2.6, -t.dy) * (1 - smoothstep3(0.8, 7.5, tE)) * 0.5;
+          }
+        } else signs[k] = 1e3;
+      }
+    }
+    if (snap.b || snap.t) {
+      const rr = snap.b ? 1 : cs + 1;
+      const wz = oz + (rr - 1) * TSTEP;
+      for (let c = 1; c <= cs + 1; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const x0 = Math.floor(wx / FSTEP) * FSTEP, fr = (wx - x0) / FSTEP;
+        if (fr > 1e-9 && fr < 1 - 1e-9) {
+          hs[rr * V + c] = road.naturalHeight(x0, wz) * (1 - fr) + road.naturalHeight(x0 + FSTEP, wz) * fr;
+        }
+      }
+    }
+    if (snap.l || snap.r) {
+      const cc = snap.l ? 1 : cs + 1;
+      const wx = ox + (cc - 1) * TSTEP;
+      for (let r = 1; r <= cs + 1; r++) {
+        const wz = oz + (r - 1) * TSTEP;
+        const z0 = Math.floor(wz / FSTEP) * FSTEP, fr = (wz - z0) / FSTEP;
+        if (fr > 1e-9 && fr < 1 - 1e-9) {
+          hs[r * V + cc] = road.naturalHeight(wx, z0) * (1 - fr) + road.naturalHeight(wx, z0 + FSTEP) * fr;
+        }
+      }
+    }
+    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), aMix = new Float32Array(V * V * 3);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * TSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * TSTEP;
+        const k = r * V + c;
+        pos[k * 3] = wx;
+        pos[k * 3 + 1] = hs[k];
+        pos[k * 3 + 2] = wz;
+        uv[k * 2] = wx * 0.3;
+        uv[k * 2 + 1] = wz * 0.3;
+        const r0 = r > 0 ? r - 1 : r, r1 = r < V - 1 ? r + 1 : r;
+        const c0 = c > 0 ? c - 1 : c, c1 = c < V - 1 ? c + 1 : c;
+        const sx = (hs[r * V + c1] - hs[r * V + c0]) / ((c1 - c0) * TSTEP);
+        const sz = (hs[r1 * V + c] - hs[r0 * V + c]) / ((r1 - r0) * TSTEP);
+        const slope = Math.hypot(sx, sz);
+        const rock = clamp3((slope - 0.85) / 1.2, 0, 1) * 0.34 + smoothstep3(0.62, 0.9, n2(wx * 0.075 + 31, wz * 0.075 + 7)) * 0.44;
+        let ri = r < 1 ? 1 : r > cs + 1 ? cs + 1 : r, ci = c < 1 ? 1 : c > cs + 1 ? cs + 1 : c;
+        const ki = ri * V + ci;
+        aMix[k * 3] = clamp3(rock + rocks[ki], 0, 1);
+        aMix[k * 3 + 1] = hollows[ki];
+        aMix[k * 3 + 2] = signs[ki];
+      }
+    }
+    const idx = new Uint16Array(cs * cs * 6);
+    let ii = 0;
+    for (let r = 1; r <= cs; r++) for (let c = 1; c <= cs; c++) {
+      const a = r * V + c, b = a + 1, c2 = a + V, d = c2 + 1;
+      idx[ii++] = a;
+      idx[ii++] = c2;
+      idx[ii++] = b;
+      idx[ii++] = b;
+      idx[ii++] = c2;
+      idx[ii++] = d;
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(pos, 3));
+    g.setAttribute("uv", new BufferAttribute(uv, 2));
+    g.setAttribute("aMix", new BufferAttribute(aMix, 3));
+    g.setIndex(new BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const mesh = new Mesh(g, this.kit.terrainMat);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.name = "terrain";
+    this.terrainGroup.add(mesh);
+    this._tileMs += performance.now() - t0;
+    return { kind: "near", tx, tz, mesh, snap };
+  }
+  // Coarse natural mountainside tile: 128 m tile, 8 m grid (+1 skirt cell for continuous normals).
+  _buildFarTile(tx, tz) {
+    const t0 = performance.now();
+    const road = this.road;
+    const cs = FAR_TILE / FSTEP;
+    const V = cs + 3;
+    const ox = tx * FAR_TILE, oz = tz * FAR_TILE;
+    const hs = new Float32Array(V * V);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * FSTEP;
+      for (let c = 0; c < V; c++) hs[r * V + c] = road.naturalHeight(ox + (c - 1) * FSTEP, wz);
+    }
+    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), aMix = new Float32Array(V * V * 3);
+    for (let r = 0; r < V; r++) {
+      const wz = oz + (r - 1) * FSTEP;
+      for (let c = 0; c < V; c++) {
+        const wx = ox + (c - 1) * FSTEP, k = r * V + c;
+        pos[k * 3] = wx;
+        pos[k * 3 + 1] = hs[k];
+        pos[k * 3 + 2] = wz;
+        uv[k * 2] = wx * 0.3;
+        uv[k * 2 + 1] = wz * 0.3;
+        const r0 = r > 0 ? r - 1 : r, r1 = r < V - 1 ? r + 1 : r;
+        const c0 = c > 0 ? c - 1 : c, c1 = c < V - 1 ? c + 1 : c;
+        const sx = (hs[r * V + c1] - hs[r * V + c0]) / ((c1 - c0) * FSTEP);
+        const sz = (hs[r1 * V + c] - hs[r0 * V + c]) / ((r1 - r0) * FSTEP);
+        const slope = Math.hypot(sx, sz);
+        const rock = clamp3((slope - 0.8) / 1.2, 0, 1) * 0.42 + smoothstep3(0.6, 0.9, n2(wx * 0.075 + 31, wz * 0.075 + 7)) * 0.5;
+        aMix[k * 3] = clamp3(rock, 0, 1);
+        aMix[k * 3 + 1] = 0;
+        aMix[k * 3 + 2] = 1e3;
+      }
+    }
+    const idx = new Uint16Array(cs * cs * 6);
+    let ii = 0;
+    for (let r = 1; r <= cs; r++) for (let c = 1; c <= cs; c++) {
+      const a = r * V + c, b = a + 1, c2 = a + V, d = c2 + 1;
+      idx[ii++] = a;
+      idx[ii++] = c2;
+      idx[ii++] = b;
+      idx[ii++] = b;
+      idx[ii++] = c2;
+      idx[ii++] = d;
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(pos, 3));
+    g.setAttribute("uv", new BufferAttribute(uv, 2));
+    g.setAttribute("aMix", new BufferAttribute(aMix, 3));
+    g.setIndex(new BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const mesh = new Mesh(g, this.kit.terrainMat);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.name = "terrainFar";
+    this.terrainGroup.add(mesh);
+    this._tileMs += performance.now() - t0;
+    return { kind: "far", tx, tz, mesh };
+  }
+  // Work out which tiles cover the streamed road stretch; build/drop/upgrade as needed.
+  _syncTiles(sMin, sMax, immediate) {
+    const road = this.road;
+    const near = /* @__PURE__ */ new Set(), far = /* @__PURE__ */ new Set();
+    const nf = {};
+    for (let s = sMin; s <= sMax + 0.01; s += 3) {
+      road.frameAt(s, nf);
+      let x0 = Math.floor((nf.x - FAR_RADIUS) / FAR_TILE), x1 = Math.floor((nf.x + FAR_RADIUS) / FAR_TILE);
+      let z0 = Math.floor((nf.z - FAR_RADIUS) / FAR_TILE), z1 = Math.floor((nf.z + FAR_RADIUS) / FAR_TILE);
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) {
+        const k = tileKey(tx, tz);
+        if (far.has(k)) continue;
+        if (aabbDist2(tx * FAR_TILE, tz * FAR_TILE, FAR_TILE, nf.x, nf.z) <= FAR_RADIUS * FAR_RADIUS) far.add(k);
+      }
+      x0 = Math.floor((nf.x - NEAR_RADIUS) / TILE);
+      x1 = Math.floor((nf.x + NEAR_RADIUS) / TILE);
+      z0 = Math.floor((nf.z - NEAR_RADIUS) / TILE);
+      z1 = Math.floor((nf.z + NEAR_RADIUS) / TILE);
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) {
+        const k = tileKey(tx, tz);
+        if (near.has(k)) continue;
+        if (aabbDist2(tx * TILE, tz * TILE, TILE, nf.x, nf.z) <= NEAR_RADIUS * NEAR_RADIUS) near.add(k);
+      }
+    }
+    for (const [k, t] of [...this.tiles]) {
+      if (t.kind === "near") {
+        if (!near.has(k)) {
+          this._disposeTile(k);
+          continue;
+        }
+        const want = this._snapFor(t.tx, t.tz, near);
+        if (want.l !== t.snap.l || want.r !== t.snap.r || want.b !== t.snap.b || want.t !== t.snap.t) this._disposeTile(k);
+      } else if (!far.has(k) || near.has(k)) this._disposeTile(k);
+    }
+    for (const k of near) {
+      if (this.tiles.has(k)) continue;
+      const tx = tileTX(k), tz = tileTZ(k);
+      this.tiles.set(k, this._buildNearTile(tx, tz, this._snapFor(tx, tz, near)));
+    }
+    const q = this._farQueue;
+    q.length = 0;
+    const mid = (sMin + sMax) * 0.5;
+    road.frameAt(mid, nf);
+    for (const k of far) {
+      if (near.has(k) || this.tiles.has(k)) continue;
+      q.push(k);
+    }
+    const fx = nf.x, fz = nf.z;
+    const d2 = (k) => {
+      const cx = (tileTX(k) + 0.5) * FAR_TILE - fx, cz = (tileTZ(k) + 0.5) * FAR_TILE - fz;
+      return cx * cx + cz * cz;
+    };
+    q.sort((a, b) => d2(b) - d2(a));
+    if (immediate) while (this._pumpTile()) {
+    }
+  }
+  _pumpTile() {
+    const q = this._farQueue;
+    while (q.length) {
+      const k = q.pop();
+      if (this.tiles.has(k)) continue;
+      this.tiles.set(k, this._buildFarTile(tileTX(k), tileTZ(k)));
+      return true;
+    }
+    return false;
   }
   _disposeChunk(ch) {
     this.group.remove(ch.group);
@@ -28758,10 +29331,24 @@ var WorldStreamer = class {
     const nearOnly = [];
     const lods = [];
     const rng = rng32((this.seed ^ 2654435769) + Math.imul(ci + 1, 2246822507) >>> 0);
-    road.ensure(c1 + 8);
+    road.ensure(c1 + 240);
     const mode = this.mode;
     const sakuraMode = mode === "sakura";
     const fujiMode = mode === "fuji";
+    const tq = {};
+    const gnd = { x: 0, y: 0, z: 0, dist: 0, dy: 0, near: false };
+    const sampleGround = (d, fr) => {
+      const x = fr.x + fr.rx * d, z = fr.z + fr.rz * d;
+      const t = road.terrainAt(x, z, tq);
+      gnd.x = x;
+      gnd.z = z;
+      gnd.y = t.y;
+      gnd.dist = t.near ? t.dist : 1e9;
+      gnd.dy = t.dy;
+      gnd.near = t.near;
+      return gnd;
+    };
+    const upSide = (s) => -road.valleySide(s);
     {
       const STEP = 1.6, rows = Math.ceil(CHUNK / STEP);
       const lat = [-ROAD_HALF, -ROAD_HALF * 0.74, -ROAD_HALF * 0.38, 0, ROAD_HALF * 0.38, ROAD_HALF * 0.74, ROAD_HALF];
@@ -28811,18 +29398,28 @@ var WorldStreamer = class {
         for (let r = 0; r < nR; r++) {
           const s = c0 + (r - 1) * STEP;
           road.frameAt(s, f);
-          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.42;
-          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.8;
-          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, BANK_EDGE + 0.22 + j2, BANK_EDGE + 0.6 + j3];
+          const j2 = (n2(s * 0.37 + side * 7.1, 3.3) - 0.5) * 0.3;
+          const j3 = (n2(s * 0.23 + side * 2.9, 8.7) - 0.5) * 0.5;
+          const dList = [ROAD_HALF - 0.02, ROAD_HALF + 0.15, 5.02 + j2, 5.66 + j3 + j2 * 0.6];
           const uList = [0, 0.17, 0.42, 0.86];
           for (let j = 0; j < 4; j++) {
             const d = side * dList[j];
-            let y;
-            if (j === 0) y = 0.012 - Math.abs(d) * 6e-3 - 2e-3;
-            else if (j === 1) y = -0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02;
-            else if (j === 2) y = groundOffset(d, s) + 0.035;
-            else y = groundOffset(d, s) - 0.03;
-            pos.push(f.x + f.rx * d, f.y + y, f.z + f.rz * d);
+            let px, py, pz;
+            if (j === 0) {
+              px = f.x + f.rx * d;
+              pz = f.z + f.rz * d;
+              py = f.y + 0.012 - Math.abs(d) * 6e-3 - 2e-3;
+            } else if (j === 1) {
+              px = f.x + f.rx * d;
+              pz = f.z + f.rz * d;
+              py = f.y - 0.028 + (n2(s * 1.1, side * 4.4) - 0.5) * 0.02;
+            } else {
+              const g2 = sampleGround(d, f);
+              px = g2.x;
+              pz = g2.z;
+              py = Math.max(g2.y + 0.045, f.y - 0.105);
+            }
+            pos.push(px, py, pz);
             uv.push(uList[j] * 1.25, s * 0.95);
           }
         }
@@ -28844,68 +29441,13 @@ var WorldStreamer = class {
     }
     lap("shoulder");
     {
-      const rows = Math.ceil(CHUNK / TERRAIN_STEP);
-      const f = {};
-      const cols = [];
-      for (let i = LEFT_T.length - 1; i >= 0; i--) cols.push({ side: -1, t: LEFT_T[i], d: -(BANK_EDGE + LEFT_T[i]) });
-      for (let i = 0; i < RIGHT_T.length; i++) cols.push({ side: 1, t: RIGHT_T[i], d: BANK_EDGE + RIGHT_T[i] });
-      const nCols = cols.length;
-      {
-        let acc2 = 0;
-        let prevH = 0, prevD = cols[0].d;
-        for (let j = 0; j < nCols; j++) {
-          const c = cols[j];
-          const h = groundOffset(c.d, c0 + CHUNK * 0.5);
-          if (j > 0) acc2 += Math.hypot(c.d - prevD, h - prevH);
-          c.u = acc2;
-          c.h0 = h;
-          prevH = h;
-          prevD = c.d;
-        }
+      const GUARD_MAG = 4.27;
+      const railSide = road.valleySide(c0 + CHUNK * 0.5) || 1;
+      if (!kit.metalDS) {
+        kit.metalDS = kit.metalMat.clone();
+        kit.metalDS.side = DoubleSide;
+        kit.metalDS.envMap = kit.metalMat.envMap;
       }
-      const rowList = [];
-      for (let r = -1; r <= rows + 1; r++) rowList.push(c0 + r * TERRAIN_STEP);
-      const nRows = rowList.length;
-      const pos = new Float32Array(nRows * nCols * 3), uv = new Float32Array(nRows * nCols * 2), aMix = new Float32Array(nRows * nCols * 3);
-      const idx = [];
-      for (let r = 0; r < nRows; r++) {
-        const s = rowList[r];
-        road.frameAt(s, f);
-        for (let j = 0; j < nCols; j++) {
-          const c = cols[j];
-          const h = groundOffset(c.d, s);
-          const k = r * nCols + j;
-          pos[k * 3] = f.x + f.rx * c.d;
-          pos[k * 3 + 1] = f.y + h;
-          pos[k * 3 + 2] = f.z + f.rz * c.d;
-          uv[k * 2] = c.u * 0.3;
-          uv[k * 2 + 1] = s * 0.3;
-          const slope = Math.abs(groundOffset(c.d + 0.6, s) - groundOffset(c.d - 0.6, s)) / 1.2;
-          const rock = rockiness(c.d, s, slope);
-          const hollow = c.d < -BANK_EDGE ? smoothstep2(6, 36, -c.d - BANK_EDGE) * 0.42 : 0;
-          aMix[k * 3] = rock;
-          aMix[k * 3 + 1] = hollow;
-          aMix[k * 3 + 2] = c.d;
-        }
-      }
-      for (let r = 0; r < nRows - 1; r++) for (let j = 0; j < nCols - 1; j++) {
-        const a = r * nCols + j, b = a + 1, c = a + nCols, d = c + 1;
-        idx.push(a, b, c, b, d, c);
-      }
-      const g = new BufferGeometry();
-      g.setAttribute("position", new BufferAttribute(pos, 3));
-      g.setAttribute("uv", new BufferAttribute(uv, 2));
-      g.setAttribute("aMix", new BufferAttribute(aMix, 3));
-      g.setIndex(idx);
-      g.computeVertexNormals();
-      const mesh = new Mesh(g, kit.terrainMat);
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      mesh.name = "terrain";
-      group.add(mesh);
-    }
-    lap("terrain");
-    {
       const prof = [[0, 0], [0.08, 0.05], [0.22, 0.082], [0.36, 0.058], [0.5, 0.014], [0.64, 0.058], [0.78, 0.082], [0.92, 0.05], [1, 0]];
       const stepS = 1;
       const rows = Math.ceil(CHUNK / stepS);
@@ -28920,7 +29462,7 @@ var WorldStreamer = class {
         road.frameAt(s, f);
         for (let j = 0; j < nC; j++) {
           const fy = prof[j][0], bulge = prof[j][1];
-          const d = GUARD_LAT + bulge;
+          const d = railSide * (GUARD_MAG - bulge);
           const y = 0.4 + fy * 0.33;
           const k = r * nC + j;
           pos[k * 3] = f.x + f.rx * d;
@@ -28932,14 +29474,15 @@ var WorldStreamer = class {
       }
       for (let r = 0; r < nR - 1; r++) for (let j = 0; j < nC - 1; j++) {
         const a = r * nC + j, b = a + 1, c = a + nC, d = c + 1;
-        idx.push(a, b, c, b, d, c);
+        if (railSide < 0) idx.push(a, b, c, b, d, c);
+        else idx.push(a, c, b, b, c, d);
       }
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(pos, 3));
       g.setAttribute("uv", new BufferAttribute(uv, 2));
       g.setIndex(idx);
       g.computeVertexNormals();
-      const rail = new Mesh(g, kit.metalMat);
+      const rail = new Mesh(g, kit.metalDS);
       rail.castShadow = true;
       rail.receiveShadow = true;
       rail.name = "guardrail";
@@ -28951,7 +29494,7 @@ var WorldStreamer = class {
       for (let k = 0; k < nPost; k++) {
         const s = c0 + 1.3 + k * 4;
         road.frameAt(s, f);
-        const d = GUARD_LAT - 0.075;
+        const d = railSide * (GUARD_MAG + 0.075);
         const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(0, f.h, 0));
         m.compose(this._v.set(fx, f.y + 0.27, fz), this._q, this._s.set(1, 1, 1));
@@ -28967,9 +29510,9 @@ var WorldStreamer = class {
       const nRefl = Math.floor(CHUNK / 16);
       const refl = new InstancedMesh(reflGeo, kit.reflMat, nRefl);
       for (let k = 0; k < nRefl; k++) {
-        const s = c0 + 5.3 + k * 16;
+        const s = c0 + 3.1 + k * 16;
         road.frameAt(s, f);
-        const d = GUARD_LAT + 0.085;
+        const d = railSide * (GUARD_MAG - 0.085);
         const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(0, f.h, 0));
         m.compose(this._v.set(fx, f.y + 0.62, fz), this._q, this._s.set(1, 1, 1));
@@ -29006,9 +29549,10 @@ var WorldStreamer = class {
         lastBoardS = s;
         const turnLeft = f.k > 0;
         const side = turnLeft ? 1 : -1;
-        const d = side > 0 ? BANK_EDGE + 0.62 : -(BANK_EDGE + 0.22);
-        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
-        const wy = f.y + (side > 0 ? 1.04 : 1.16);
+        const d = side * 5.45;
+        const g = sampleGround(d, f);
+        const wx = g.x, wz = g.z;
+        const wy = Math.max(g.y, f.y - 0.09) + 1.16;
         addLocal(f, wx, wy, wz, 0, 0, 0, 0.98, 0.52, 0.05, 0, [0.78, 0.78, 0.74]);
         addLocal(f, wx, wy, wz, -0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.3, 0.31, 0.32]);
         addLocal(f, wx, wy, wz, 0.33, -0.55, -0.02, 0.06, 1.35, 0.06, 0, [0.3, 0.31, 0.32]);
@@ -29024,9 +29568,10 @@ var WorldStreamer = class {
       for (let k = 0; k < Math.ceil(CHUNK / 16); k++) {
         const s = c0 + 6 + k * 16;
         road.frameAt(s, f);
-        const d = BANK_EDGE + 0.3;
-        const gy = f.y + groundOffset(d, s);
-        const wx = f.x + f.rx * d, wz = f.z + f.rz * d;
+        const d = upSide(s) * 4.86;
+        const g = sampleGround(d, f);
+        const gy = Math.max(g.y, f.y - 0.09);
+        const wx = g.x, wz = g.z;
         addLocal(f, wx, gy + 0.33, wz, 0, 0, 0, 0.075, 0.86, 0.075, 0, [0.8, 0.81, 0.78]);
         addLocal(f, wx, gy + 0.6, wz, 0, 0, 0.04, 0.078, 0.1, 0.012, 0, [1, 0.3, 0.02]);
         addLocal(f, wx, gy + 0.6, wz, 0, 0, 0, 0.08, 0.03, 0.082, 0, [0.1, 0.1, 0.1]);
@@ -29034,20 +29579,21 @@ var WorldStreamer = class {
       for (let k = 0; k < 4; k++) {
         const s = c0 + 3.2 + k * 9 + (rng() - 0.5) * 1.5;
         road.frameAt(s, f);
-        const d = 3.94, wx = f.x + f.rx * d, wz = f.z + f.rz * d, wy = roadSurfaceY(f, d) + 8e-3;
+        const d = upSide(s) * 3.94, wx = f.x + f.rx * d, wz = f.z + f.rz * d, wy = roadSurfaceY(f, d) + 8e-3;
         addLocal(f, wx, wy, wz, 0, 0, 0, 0.46, 0.016, 0.32, 0, [0.16, 0.165, 0.175]);
         for (let j = 0; j < 4; j++) addLocal(f, wx, wy, wz, 0, 0.01, -0.105 + j * 0.07, 0.36, 0.01, 0.032, 0, [0.025, 0.027, 0.03]);
       }
       for (let i = 0; i < 15; i++) {
         const s = c0 + rng() * CHUNK;
-        const side = rng() < 0.66 ? 1 : -1;
+        const side = rng() < 0.64 ? upSide(s) : -upSide(s);
         const t = 0.14 + rng() * rng() * 1.15;
         const d = side * (ROAD_HALF + t * 0.55);
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s) - 5e-3 + (t < 0.35 ? 0.03 : 0);
+        const g0 = sampleGround(d, f);
+        const gy = Math.max(g0.y, f.y - 0.1) - 5e-3 + (t < 0.35 ? 0.03 : 0);
         const sc = 0.045 + rng() * rng() * 0.13;
         this._q.setFromEuler(this._e.set(rng() * 6.28, rng() * 6.28, rng() * 6.28));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy, f.z + f.rz * d), this._q, this._s.set(sc, sc * (0.55 + rng() * 0.35), sc * (0.8 + rng() * 0.4)));
+        this._m.compose(this._v.set(g0.x, gy, g0.z), this._q, this._s.set(sc, sc * (0.55 + rng() * 0.35), sc * (0.8 + rng() * 0.4)));
         const g = 0.2 + rng() * 0.26;
         appendProp(props, PEBBLE_GEOS[i % 3], this._m, g * 1.06, g, g * 0.9);
       }
@@ -29068,51 +29614,59 @@ var WorldStreamer = class {
     {
       const lists = /* @__PURE__ */ new Map();
       const f = {};
-      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink) => {
+      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink, minDist, minDy) => {
+        road.frameAt(s, f);
+        const g0 = sampleGround(d, f);
+        if (g0.dist < minDist) return false;
+        if (minDy !== void 0 && g0.dy < minDy) return false;
         const set = this.assets.rockSets[setIdx];
         const base = set.variants[variantIdx % set.variants.length];
-        road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
-        const x = f.x + f.rx * d, z = f.z + f.rz * d;
         this._q.setFromEuler(this._e.set(tiltX, rotY, tiltZ, "YXZ"));
-        this._m.compose(this._v.set(x, gy - sink, z), this._q, this._s.set(scale, scale * (0.85 + 0.3 * rng()), scale));
+        this._m.compose(this._v.set(g0.x, g0.y - sink, g0.z), this._q, this._s.set(scale, scale * (0.85 + 0.3 * rng()), scale));
         const g = base.clone().applyMatrix4(this._m);
         g.userData = {};
         if (!lists.has(set.mat)) lists.set(set.mat, []);
         lists.get(set.mat).push(g);
+        return true;
       };
       const nOut = rng() < 0.72 ? 1 : 2;
       for (let i = 0; i < nOut; i++) {
         const s = c0 + 2 + rng() * (CHUNK - 4);
+        const up = upSide(s);
         const t = 1.4 + rng() * 5.4;
         const setIdx = rng() < 0.6 ? 0 : 1;
         const v = setIdx === 0 ? rng() < 0.62 ? 2 : 1 : rng() < 0.5 ? 1 : 3;
-        place(setIdx, v, s, BANK_EDGE + t, 2 + rng() * 2.8, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55);
+        const sc = 2 + rng() * 2.8;
+        place(setIdx, v, s, up * (BANK_EDGE + t), sc, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55 + sc * 0.12, 5.7, 0.2);
       }
-      if (rng() < 0.3) {
+      if (rng() < 0.34) {
         const s = c0 + 8 + rng() * (CHUNK - 16);
         const setIdx = 2;
         const set = this.assets.rockSets[setIdx];
         road.frameAt(s, f);
-        const d = BANK_EDGE + 3.4;
-        const scale = 4.2 + rng() * 3.2;
-        const gy = f.y + groundOffset(d, s);
-        this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.25, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, "YXZ"));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy - scale * 0.34, f.z + f.rz * d), this._q, this._s.set(scale * 1.15, scale, scale * 0.8));
-        const g = set.variants[0].clone().applyMatrix4(this._m);
-        if (!lists.has(set.mat)) lists.set(set.mat, []);
-        lists.get(set.mat).push(g);
+        const up = upSide(s);
+        const d = up * (BANK_EDGE + 3.4);
+        const g0 = sampleGround(d, f);
+        if (g0.dist > 6.4 && g0.dy > 0.9) {
+          const scale = 4.2 + rng() * 3.2;
+          this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.25, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, "YXZ"));
+          this._m.compose(this._v.set(g0.x, g0.y - scale * 0.34, g0.z), this._q, this._s.set(scale * 1.15, scale, scale * 0.8));
+          const g = set.variants[0].clone().applyMatrix4(this._m);
+          if (!lists.has(set.mat)) lists.set(set.mat, []);
+          lists.get(set.mat).push(g);
+        }
       }
       const nB = 3 + Math.floor(rng() * 2);
       for (let i = 0; i < nB; i++) {
         const s = c0 + rng() * CHUNK;
-        const right = rng() < 0.76;
-        const t = right ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
-        const d = right ? BANK_EDGE + t : -(BANK_EDGE + t);
+        const up = upSide(s);
+        const bank = rng() < 0.7;
+        const t = bank ? 0.45 + rng() * 7.5 : 0.8 + rng() * 4.5;
+        const d = bank ? up * (BANK_EDGE + t) : -up * (BANK_EDGE + t);
         const sc = 0.5 + rng() * rng() * 1.9;
         const setIdx = rng() < 0.55 ? 0 : 1;
         const v = setIdx === 0 ? 2 : rng() < 0.5 ? 1 : 3;
-        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22);
+        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22, 5.4);
       }
       for (const [mat, glist] of lists) {
         const merged = mergeGeos(glist);
@@ -29136,17 +29690,20 @@ var WorldStreamer = class {
         for (let i = 0; i < count; i++) {
           const s = c0 + rng() * CHUNK;
           const band = bands[Math.floor(rng() * bands.length)];
-          const side = rng() < 0.62 ? 1 : -1;
+          const up = upSide(s);
+          const side = rng() < 0.62 ? up : -up;
           const jitter = (rng() - 0.5) * 2.6;
           const t = Math.max(0.25, band + jitter * 0.5 + 0.2);
           const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.92);
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s);
-          const lean = side > 0 ? -0.25 - rng() * 0.25 : 0.18 + rng() * 0.25;
+          const g0 = sampleGround(d, f);
           const scale = sScale * (0.7 + rng() * 0.7) * spread;
           const base = pool[Math.floor(rng() * pool.length)];
-          this._q.setFromEuler(this._e.set(lean * (side > 0 ? 1 : -1) * 0.8, rng() * 6.28, lean * 0.5, "YXZ"));
-          this._m.compose(this._v.set(f.x + f.rx * d, gy - 0.04, f.z + f.rz * d), this._q, this._s.set(scale, scale, scale));
+          const yaw = rng() * 6.28;
+          const lean = side === up ? -0.25 - rng() * 0.25 : 0.18 + rng() * 0.25;
+          if (g0.dist < 5.35 || Math.abs(g0.y - f.y) > 7) continue;
+          this._q.setFromEuler(this._e.set(lean * 0.8, yaw, lean * 0.5, "YXZ"));
+          this._m.compose(this._v.set(g0.x, g0.y - 0.04, g0.z), this._q, this._s.set(scale, scale, scale));
           glist.push(base.clone().applyMatrix4(this._m));
         }
         const merged = mergeGeos(glist);
@@ -29167,14 +29724,17 @@ var WorldStreamer = class {
       const sList = [];
       for (let i = 0; i < nShrub; i++) {
         const s = c0 + rng() * CHUNK;
-        const side = rng() < 0.66 ? 1 : -1;
+        const up = upSide(s);
+        const side = rng() < 0.66 ? up : -up;
         const t = 0.3 + rng() * 1.8;
         const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
+        const g0 = sampleGround(d, f);
         const sc = 0.8 + rng() * 1.1;
-        this._q.setFromEuler(this._e.set(0, rng() * 6.28, (rng() - 0.5) * 0.3, "YXZ"));
-        this._m.compose(this._v.set(f.x + f.rx * d, gy - 0.06, f.z + f.rz * d), this._q, this._s.set(sc, sc, sc));
+        const yaw = rng() * 6.28, tilt = (rng() - 0.5) * 0.3;
+        if (g0.dist < 5.25) continue;
+        this._q.setFromEuler(this._e.set(0, yaw, tilt, "YXZ"));
+        this._m.compose(this._v.set(g0.x, g0.y - 0.06, g0.z), this._q, this._s.set(sc, sc, sc));
         sList.push(kit.shrub.clone().applyMatrix4(this._m));
       }
       const mergedShrub = mergeGeos(sList);
@@ -29193,17 +29753,20 @@ var WorldStreamer = class {
         const nT = sakuraMode ? 16 : Math.round(9 + rng() * 4);
         for (let i = 0; i < nT; i++) {
           const s = c0 + rng() * CHUNK;
-          const side = rng() < 0.7 ? 1 : -1;
+          const side = rng() < 0.7 ? upSide(s) : -upSide(s);
           const t = 0.35 + rng() * rng() * 4.4;
           const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.9);
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s) - 0.03;
+          const g0 = sampleGround(d, f);
+          const gy = g0.y - 0.03;
           const h = 0.55 + rng() * 0.5;
           const reg = regs[Math.floor(rng() * regs.length)];
           const yaw0 = rng() * 6.28;
+          if (g0.dist < 5.3) continue;
+          const gx = g0.x, gz = g0.z;
           for (let c = 0; c < 2; c++) {
             const yaw = yaw0 + c * 1.5708;
-            tmp.makeTranslation(f.x + f.rx * d, gy, f.z + f.rz * d);
+            tmp.makeTranslation(gx, gy, gz);
             rot.makeRotationY(yaw);
             tmp.multiply(rot);
             nrm.set(Math.sin(yaw) * 0.25, 0.92, Math.cos(yaw) * 0.25).normalize();
@@ -29230,47 +29793,48 @@ var WorldStreamer = class {
       const trees = [];
       const addTree = (s, d, height, widthMul = 1) => {
         road.frameAt(s, f);
-        const gy = f.y + groundOffset(d, s);
-        const x = f.x + f.rx * d, z = f.z + f.rz * d;
-        trees.push({ x, y: gy - 0.15, z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
+        const g0 = sampleGround(d, f);
+        if (g0.dist < 6.4) return false;
+        trees.push({ x: g0.x, y: g0.y - 0.28, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
+        return true;
       };
       const tc = this.quality.treeChance;
       if (!sakuraMode) {
-        const nRight = Math.round((fujiMode ? 22 : 25) * tc);
-        for (let i = 0; i < nRight; i++) {
+        const nUp = Math.round((fujiMode ? 22 : 25) * tc);
+        for (let i = 0; i < nUp; i++) {
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
           const t = 3.1 + Math.pow(rng(), 1.5) * 68;
-          const d = BANK_EDGE + t;
-          const height = 11.5 + rng() * 10 + smoothstep2(14, 55, t) * 2.5;
-          addTree(s, d, height, 1 + rng() * 0.28);
+          const height = 11.5 + rng() * 10 + smoothstep3(14, 55, t) * 2.5;
+          addTree(s, up * (BANK_EDGE + t), height, 1 + rng() * 0.28);
         }
-        const nLeft = Math.round((fujiMode ? 20 : 27) * tc);
-        for (let i = 0; i < nLeft; i++) {
+        const nVal = Math.round((fujiMode ? 20 : 27) * tc);
+        for (let i = 0; i < nVal; i++) {
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
           const t = 3 + Math.pow(rng(), 1.42) * 112;
-          const d = -(BANK_EDGE + t);
-          const deep = smoothstep2(8, 46, t);
+          const deep = smoothstep3(8, 46, t);
           const height = 15 + rng() * 11 + deep * 8;
-          addTree(s, d, height, 1 + rng() * 0.28);
+          addTree(s, -up * (BANK_EDGE + t), height, 1 + rng() * 0.28);
         }
         for (let i = 0; i < 3; i++) {
-          const side = i < 2 ? 1 : -1;
           const s = c0 + rng() * CHUNK;
+          const up = upSide(s);
+          const side = i < 2 ? up : -up;
           const t = 2.8 + rng() * 4.2;
-          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t);
-          addTree(s, d, 13 + rng() * 8, 1.05 + rng() * 0.25);
+          addTree(s, side * (BANK_EDGE + t), 13 + rng() * 8, 1.05 + rng() * 0.25);
         }
       } else {
-        const nR = Math.round(8 * tc), nL = Math.round(7 * tc);
-        for (let i = 0; i < nR; i++) {
+        const nUp = Math.round(8 * tc), nVal = Math.round(7 * tc);
+        for (let i = 0; i < nUp; i++) {
           const s = c0 + rng() * CHUNK;
           const t = 6.5 + Math.pow(rng(), 1.3) * 62;
-          addTree(s, BANK_EDGE + t, 12 + rng() * 9, 1 + rng() * 0.24);
+          addTree(s, upSide(s) * (BANK_EDGE + t), 12 + rng() * 9, 1 + rng() * 0.24);
         }
-        for (let i = 0; i < nL; i++) {
+        for (let i = 0; i < nVal; i++) {
           const s = c0 + rng() * CHUNK;
           const t = 9 + Math.pow(rng(), 1.35) * 104;
-          addTree(s, -(BANK_EDGE + t), 16 + rng() * 11 + smoothstep2(10, 46, t) * 6, 1 + rng() * 0.24);
+          addTree(s, -upSide(s) * (BANK_EDGE + t), 16 + rng() * 11 + smoothstep3(10, 46, t) * 6, 1 + rng() * 0.24);
         }
       }
       const coniferLod = this._addTreeSet(group, trees, {
@@ -29284,39 +29848,46 @@ var WorldStreamer = class {
         const sk = [];
         const addSakura = (s, d, height, widthMul = 1) => {
           road.frameAt(s, f);
-          const gy = f.y + groundOffset(d, s);
-          sk.push({ x: f.x + f.rx * d, y: gy - 0.12, z: f.z + f.rz * d, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
+          const g0 = sampleGround(d, f);
+          if (g0.dist < 6.15) return false;
+          sk.push({ x: g0.x, y: g0.y - 0.14, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
+          return true;
         };
         if (sakuraMode) {
-          const nR = Math.round(21 * tc), nL = Math.round(23 * tc);
-          for (let i = 0; i < nR; i++) {
+          const nUp = Math.round(21 * tc), nVal = Math.round(23 * tc);
+          for (let i = 0; i < nUp; i++) {
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
             const t = 2.5 + Math.pow(rng(), 1.45) * 54;
-            addSakura(s, BANK_EDGE + t, 7.2 + rng() * 4.2 + smoothstep2(12, 50, t) * 1.8, 0.92 + rng() * 0.32);
+            addSakura(s, up * (BANK_EDGE + t), 7.2 + rng() * 4.2 + smoothstep3(12, 50, t) * 1.8, 0.92 + rng() * 0.32);
           }
-          for (let i = 0; i < nL; i++) {
+          for (let i = 0; i < nVal; i++) {
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
             const t = 2.3 + Math.pow(rng(), 1.4) * 92;
-            addSakura(s, -(BANK_EDGE + t), 8.4 + rng() * 4.6 + smoothstep2(8, 46, t) * 3.4, 0.92 + rng() * 0.32);
+            addSakura(s, -up * (BANK_EDGE + t), 8.4 + rng() * 4.6 + smoothstep3(8, 46, t) * 3.4, 0.92 + rng() * 0.32);
           }
           for (let i = 0; i < 4; i++) {
-            const side = i < 3 ? -1 : 1;
             const s = c0 + (i + 0.22 + rng() * 0.6) * (CHUNK / 4.2);
+            const up = upSide(s);
+            const side = i < 3 ? -up : up;
             const t = 1.75 + rng() * 2.1;
-            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 8.6 + rng() * 2.6, 1.02 + rng() * 0.24);
+            addSakura(s, side * (BANK_EDGE + t), 8.6 + rng() * 2.6, 1.02 + rng() * 0.24);
           }
         } else {
           for (let i = 0; i < 6; i++) {
             const s = c0 + rng() * CHUNK;
-            const right = i < 4;
-            const t = 2.4 + rng() * (right ? 24 : 42);
-            addSakura(s, right ? BANK_EDGE + t : -(BANK_EDGE + t), 6.8 + rng() * 3.6, 0.9 + rng() * 0.28);
+            const up = upSide(s);
+            const bankSide = i < 4;
+            const t = 2.4 + rng() * (bankSide ? 24 : 42);
+            addSakura(s, bankSide ? up * (BANK_EDGE + t) : -up * (BANK_EDGE + t), 6.8 + rng() * 3.6, 0.9 + rng() * 0.28);
           }
           for (let i = 0; i < 2; i++) {
-            const side = i === 0 ? 1 : -1;
             const s = c0 + rng() * CHUNK;
+            const up = upSide(s);
+            const side = i === 0 ? up : -up;
             const t = 2 + rng() * 2.2;
-            addSakura(s, side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t), 7.6 + rng() * 2.4, 1 + rng() * 0.22);
+            addSakura(s, side * (BANK_EDGE + t), 7.6 + rng() * 2.4, 1 + rng() * 0.22);
           }
         }
         const sakuraLod = this._addTreeSet(group, sk, {
@@ -30152,7 +30723,7 @@ function updateR34Visual(car2, dt, st) {
 
 // src/physics.js
 var G = 9.81;
-var clamp3 = (v, a, b) => v < a ? a : v > b ? b : v;
+var clamp4 = (v, a, b) => v < a ? a : v > b ? b : v;
 var lerp3 = (a, b, t) => a + (b - a) * t;
 var TQ_AE86 = [[900, 84], [1500, 98], [2500, 114], [3800, 132], [4800, 149], [5600, 154], [6400, 142], [7200, 120], [7800, 92], [8200, 58]];
 var TQ_R34 = [[900, 210], [1800, 300], [2600, 372], [3200, 404], [4400, 410], [5600, 398], [6500, 360], [7200, 300], [7800, 215], [8e3, 140]];
@@ -30277,7 +30848,7 @@ function magic(a, B, C, E) {
   return Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
 }
 function smooth(a, b, x) {
-  const t = clamp3((x - a) / (b - a), 0, 1);
+  const t = clamp4((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 }
 var COLLISION = { wallLeft: -4.03, wallRight: 4.3 };
@@ -30346,6 +30917,9 @@ var CarPhysics = class {
     this.crashCooldown = 0;
     this.lastCollision = 0;
     this.scrape = 0;
+    this.contactX = this.x;
+    this.contactZ = this.z;
+    this.contactSide = -1;
     this.shifting = 0;
     this.revCut = 0;
     this.awd = this.profile.awdBase;
@@ -30375,29 +30949,29 @@ var CarPhysics = class {
     const vLong = this.vx * fx + this.vz * fz;
     const vLat = this.vx * rxv + this.vz * rzv;
     const speed = Math.hypot(this.vx, this.vz);
-    const dirS = clamp3(vLong / 2.2, -1, 1);
+    const dirS = clamp4(vLong / 2.2, -1, 1);
     const betaPrev = Math.abs(vLong) > 1.2 ? Math.atan2(vLat, Math.abs(vLong)) : 0;
-    const slidingPrev = clamp3((Math.abs(betaPrev) - 0.05) / 0.22, 0, 1);
+    const slidingPrev = clamp4((Math.abs(betaPrev) - 0.05) / 0.22, 0, 1);
     const fast = smooth(1, 4.2, speed);
-    const inSteer = clamp3(input.steer || 0, -1, 1);
+    const inSteer = clamp4(input.steer || 0, -1, 1);
     const absSpeed = Math.abs(vLong);
     const lockGrip = P.steerGain * P.ayRef * L / (absSpeed * absSpeed + 1.2);
     let lock = 1 / Math.sqrt(1 / (P.maxSteer * P.maxSteer) + 1 / (lockGrip * lockGrip));
-    const slipN = clamp3((Math.abs(betaPrev) - 0.05) / 0.2, 0, 1);
-    const opp = Math.max(0, Math.sign(inSteer) * Math.sign(betaPrev)) * slipN * clamp3(speed / 6, 0, 1);
+    const slipN = clamp4((Math.abs(betaPrev) - 0.05) / 0.2, 0, 1);
+    const opp = Math.max(0, Math.sign(inSteer) * Math.sign(betaPrev)) * slipN * clamp4(speed / 6, 0, 1);
     lock = Math.min(P.maxSteer, lock * (1 + 1.9 * opp) + 0.02 * opp);
     let sRate = inSteer === 0 ? P.steerReturn : inSteer * this.steerIn < 0 ? P.counterRate : Math.abs(inSteer) > Math.abs(this.steerIn) ? P.steerRate : P.steerRate * 1.3;
-    sRate *= lerp3(1, 0.78, clamp3(speed / 38, 0, 1));
+    sRate *= lerp3(1, 0.78, clamp4(speed / 38, 0, 1));
     const dsIn = inSteer - this.steerIn;
     const maxDs = sRate * dt;
-    this.steerIn += clamp3(dsIn, -maxDs, maxDs);
+    this.steerIn += clamp4(dsIn, -maxDs, maxDs);
     this.steerLimit = lock;
     const delta = lock * this.steerIn;
     this.steer = delta;
     this.steerTarget = inSteer * lock;
-    const thr = clamp3(input.throttle || 0, 0, 1);
-    const brk = clamp3(input.brake || 0, 0, 1);
-    const hand = clamp3(input.hand || 0, 0, 1);
+    const thr = clamp4(input.throttle || 0, 0, 1);
+    const brk = clamp4(input.brake || 0, 0, 1);
+    const hand = clamp4(input.hand || 0, 0, 1);
     const wheelRps = Math.abs(vLong) / (2 * Math.PI * WR);
     const gearCount = P.gears.length;
     if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
@@ -30449,7 +31023,7 @@ var CarPhysics = class {
       rpmTarget = rpmRaw;
       if (shifting) rpmTarget = Math.min(rpmRaw, P.redline);
     }
-    rpmTarget = clamp3(rpmTarget, P.idle, P.redline + 60);
+    rpmTarget = clamp4(rpmTarget, P.idle, P.redline + 60);
     this.rpm += (rpmTarget - this.rpm) * Math.min(1, dt * (shifting ? 20 : 16));
     if (!this.reverse && rpmRaw >= P.redline) {
       this._limT = (this._limT || 0) + dt;
@@ -30474,19 +31048,19 @@ var CarPhysics = class {
       if (thr > 0.02) driveF = engineF;
       if (brk > 0.02 && vLong > -0.2) brakeDemand += brk * P.brakeForce;
       if (thr < 0.05 && vLong > 0.8) {
-        const eb = P.engBrake * (0.35 + 0.65 * clamp3(this.rpm / P.redline, 0, 1)) * P.gears[this.gear - 1];
+        const eb = P.engBrake * (0.35 + 0.65 * clamp4(this.rpm / P.redline, 0, 1)) * P.gears[this.gear - 1];
         driveF -= eb;
       }
     }
     const handOn = hand > 0.05 && Math.abs(vLong) > 1.2;
-    const handAmt = handOn ? clamp3((hand - 0.05) / 0.95, 0, 1) : 0;
-    const axEst = clamp3(driveF / MASS, -12, 12);
-    const dFzT = clamp3(MASS * this.axFilt * P.hcg / L, -0.3 * MASS * G, 0.3 * MASS * G);
+    const handAmt = handOn ? clamp4((hand - 0.05) / 0.95, 0, 1) : 0;
+    const axEst = clamp4(driveF / MASS, -12, 12);
+    const dFzT = clamp4(MASS * this.axFilt * P.hcg / L, -0.3 * MASS * G, 0.3 * MASS * G);
     const FzF = Math.max(500, MASS * G * (P.B / L) - dFzT);
     const FzR = Math.max(500, MASS * G * (P.A / L) + dFzT);
     const loadRef = MASS * G * 0.5;
-    const senF = clamp3(1.04 - 0.15 * (FzF / loadRef - 1), 0.82, 1.14);
-    const senR = clamp3(1.04 - 0.15 * (FzR / loadRef - 1), 0.82, 1.14);
+    const senF = clamp4(1.04 - 0.15 * (FzF / loadRef - 1), 0.82, 1.14);
+    const senR = clamp4(1.04 - 0.15 * (FzR / loadRef - 1), 0.82, 1.14);
     const Df = P.muF * senF * FzF;
     let Dr = P.muR * senR * FzR;
     const vRef = Math.max(Math.abs(vLong), 2.6);
@@ -30501,9 +31075,9 @@ var CarPhysics = class {
     const alphaF = lerp3(alphaFraw, this.alphaFLag, 0.78);
     const alphaR = lerp3(alphaRraw, this.alphaRLag, 0.78);
     const rearDriveEst = Math.max(0, driveF) * (1 - this.awd);
-    const rearExcess = clamp3((rearDriveEst - Dr * 0.86) / Math.max(Dr * 0.3, 1), 0, 1);
+    const rearExcess = clamp4((rearDriveEst - Dr * 0.86) / Math.max(Dr * 0.3, 1), 0, 1);
     const awdNeed = Math.max(slidingPrev * 0.75, Math.max(0, -alphaRraw) * 1.1, rearExcess);
-    const awdTarget = this.reverse ? 0 : clamp3(P.awdBase + P.awdMax * clamp3(awdNeed, 0, 1), 0, P.awdMax);
+    const awdTarget = this.reverse ? 0 : clamp4(P.awdBase + P.awdMax * clamp4(awdNeed, 0, 1), 0, P.awdMax);
     this.awd += (awdTarget - this.awd) * (1 - Math.exp(-dt * P.awdRate));
     const frontDriveDemand = Math.max(0, driveF) * this.awd;
     const rearDriveDemand = driveF - frontDriveDemand;
@@ -30518,16 +31092,16 @@ var CarPhysics = class {
       FxR = -dirV * Math.min(lockF + bRear, stopCap * 0.92);
       if (rearDriveDemand > 0 && handAmt < 0.5) FxR += Math.min(rearDriveDemand, rearCap * 0.35);
     } else {
-      FxR = clamp3(rearDriveDemand - dirV * bRear, -rearCap, rearCap);
+      FxR = clamp4(rearDriveDemand - dirV * bRear, -rearCap, rearCap);
     }
     const frontCap = Df;
-    const FxF = clamp3(frontDriveDemand - dirV * bFront, -frontCap, frontCap);
-    const useR = clamp3(Math.abs(FxR) / Math.max(rearCap, 1), 0, 1);
-    const useF = clamp3(Math.abs(FxF) / Math.max(frontCap, 1), 0, 1);
+    const FxF = clamp4(frontDriveDemand - dirV * bFront, -frontCap, frontCap);
+    const useR = clamp4(Math.abs(FxR) / Math.max(rearCap, 1), 0, 1);
+    const useF = clamp4(Math.abs(FxF) / Math.max(frontCap, 1), 0, 1);
     let latR = Math.sqrt(Math.max(0.015, 1 - P.longGrip * useR * useR));
     latR *= 1 - P.handGrip * handAmt;
     const latF = Math.sqrt(Math.max(0.02, 1 - 0.86 * useF * useF));
-    const rearSteer = P.rearSteer ? -clamp3(this.omega * Math.abs(vLong) * 22e-4, -1, 1) * P.rearSteer * dirS : 0;
+    const rearSteer = P.rearSteer ? -clamp4(this.omega * Math.abs(vLong) * 22e-4, -1, 1) * P.rearSteer * dirS : 0;
     const FyF = -magic(alphaF, P.BF, P.CF, P.EF) * Df * latF;
     const FyR = -magic(alphaR + rearSteer, P.BR, P.CR, P.ER) * Dr * latR;
     const cD = Math.cos(delta), sD = Math.sin(delta);
@@ -30569,7 +31143,7 @@ var CarPhysics = class {
     if (canAssist) {
       const dir = Math.sign(betaPrev);
       const into = -inSteer * dir;
-      const power = clamp3((thr - 0.12) / 0.55, 0, 1);
+      const power = clamp4((thr - 0.12) / 0.55, 0, 1);
       const throttled = power > 0.02;
       let tgt;
       if (into >= 0) tgt = throttled ? (0.16 + 0.26 * into) * (0.5 + 0.5 * power) : 0.07 + 0.05 * into;
@@ -30578,16 +31152,16 @@ var CarPhysics = class {
       tgt = Math.max(0, tgt);
       const bT = dir * tgt;
       const err = betaPrev - bT;
-      const omegaCmd = clamp3(-(Fy / MASS) / Math.max(vLong, 4) - err * 4.6, -2.4, 2.4);
+      const omegaCmd = clamp4(-(Fy / MASS) / Math.max(vLong, 4) - err * 4.6, -2.4, 2.4);
       const gain = this.assist * (throttled ? 1 : 0.72) * (into < 0 ? 1.55 : 1);
-      const engage = clamp3((Math.abs(betaPrev) - 0.075) / 0.07, 0, 1);
+      const engage = clamp4((Math.abs(betaPrev) - 0.075) / 0.07, 0, 1);
       const resp = (1 - Math.exp(-dt * (4.4 + 3.2 * slidingPrev) * gain)) * engage;
       omega += (omegaCmd - omega) * resp;
       dbgOmegaCmd = omegaCmd;
       dbgBT = bT;
       dbgInto = into;
     }
-    this.omega = clamp3(omega, -4.6, 4.6);
+    this.omega = clamp4(omega, -4.6, 4.6);
     this.yaw += this.omega * dt;
     this.vx += axW * dt;
     this.vz += azW * dt;
@@ -30607,47 +31181,86 @@ var CarPhysics = class {
     this.d = loc2.d;
     this.roadY = loc2.frame.y;
     const fr = loc2.frame;
-    const dh2 = this.yaw - fr.h;
-    const ext = Math.abs(Math.cos(dh2)) * 0.86 + Math.abs(Math.sin(dh2)) * 2.06;
     const wallL = road.wallLeft !== void 0 ? road.wallLeft : COLLISION.wallLeft;
     const wallR = road.wallRight !== void 0 ? road.wallRight : COLLISION.wallRight;
-    const dMin = wallL + ext;
-    const dMax = wallR - ext;
     if (this.crashCooldown > 0) this.crashCooldown -= dt;
-    this.scrape = Math.max(0, this.scrape - dt * 6);
-    if (loc2.d < dMin || loc2.d > dMax) {
-      const isLeft = loc2.d < dMin;
-      const target = isLeft ? dMin : dMax;
-      const pen = target - loc2.d;
-      const nrx = -Math.cos(fr.h), nrz = Math.sin(fr.h);
-      const tx = Math.sin(fr.h), tz = Math.cos(fr.h);
-      this.x += nrx * pen;
-      this.z += nrz * pen;
-      const vd = this.vx * nrx + this.vz * nrz;
-      const vt = this.vx * tx + this.vz * tz;
-      const intoWall = isLeft ? vd < 0 : vd > 0;
-      const impact = Math.abs(vd);
-      if (intoWall) {
-        const e = 0.24;
-        const newVd = -vd * e;
-        const dv = newVd - vd;
-        const frictionLoss = clamp3(impact * 0.052, 0, 0.4);
-        const newVt = vt * (1 - frictionLoss);
-        this.vx = nrx * newVd + tx * newVt;
-        this.vz = nrz * newVd + tz * newVt;
-        const kick = -0.115 * dv * (0.55 + 0.6 * Math.abs(Math.sin(dh2)));
-        this.yaw += clamp3(kick, -1.6, 1.6);
-        if (impact > 0.8 && this.crashCooldown <= 0) {
-          this.events.push({ type: "impact", strength: impact, side: isLeft ? -1 : 1, x: this.x + nrx * (isLeft ? -ext : ext), z: this.z + nrz * (isLeft ? -ext : ext) });
-          this.lastCollision = impact;
-          this.crashCooldown = 0.22;
+    this.scrape = Math.max(0, this.scrape - dt * 3.2);
+    {
+      const tHx = Math.sin(fr.h), tHz = Math.cos(fr.h);
+      const rHx = -tHz, rHz = tHx;
+      let vt = this.vx * tHx + this.vz * tHz;
+      let vd = this.vx * rHx + this.vz * rHz;
+      let hitClosing = 0, hitSide = 0, hitX = 0, hitZ = 0, touched = false;
+      const HL = 2.06, HW = 0.86;
+      for (let pass = 0; pass < 2; pass++) {
+        const dhC = this.yaw - fr.h, ch2 = Math.cos(dhC), sh2 = Math.sin(dhC);
+        let any = false;
+        for (let ci = 0; ci < 4; ci++) {
+          const along = ci < 2 ? HL : -HL;
+          const side = ci & 1 ? -HW : HW;
+          const a = along * ch2 + side * sh2;
+          const b = -along * sh2 + side * ch2;
+          const dc = this.d + b;
+          let sn = 0, pen = 0;
+          if (dc < wallL) {
+            sn = 1;
+            pen = wallL - dc;
+          } else if (dc > wallR) {
+            sn = -1;
+            pen = dc - wallR;
+          }
+          if (!sn) continue;
+          any = true;
+          touched = true;
+          this.x += rHx * sn * pen;
+          this.z += rHz * sn * pen;
+          this.d += sn * pen;
+          const vdp = vd - this.omega * a;
+          const closing = -sn * vdp;
+          const cxp = this.x + Math.sin(this.yaw) * along - Math.cos(this.yaw) * side;
+          const czp = this.z + Math.cos(this.yaw) * along + Math.sin(this.yaw) * side;
+          this.contactSide = sn > 0 ? -1 : 1;
+          this.contactX = cxp;
+          this.contactZ = czp;
+          if (closing > 0.02) {
+            const rail = sn > 0;
+            const e = (rail ? 0.26 : 0.1) * smooth(0.5, 5, closing);
+            const mu = rail ? 0.18 : 0.32;
+            const iEff = P.Izz * (rail ? 2.6 : 3);
+            const jn = (1 + e) * closing / (1 / MASS + a * a / iEff);
+            vd += sn * jn / MASS;
+            this.omega -= a * sn * jn / iEff;
+            const vtp = vt + this.omega * b;
+            const jt = clamp4(-vtp / (1 / MASS + b * b / iEff), -mu * jn, mu * jn);
+            vt += jt / MASS;
+            this.omega += b * jt / iEff;
+            if (closing > hitClosing) {
+              hitClosing = closing;
+              hitSide = sn > 0 ? -1 : 1;
+              hitX = cxp;
+              hitZ = czp;
+            }
+          }
+          if (!hitSide) {
+            hitSide = sn > 0 ? -1 : 1;
+            hitX = cxp;
+            hitZ = czp;
+          }
         }
-      } else if (Math.abs(vt) > 1.5) {
-        const scrub = Math.exp(-dt * (0.35 + 0.05 * impact));
-        this.vx = nrx * vd + tx * vt * scrub;
-        this.vz = nrz * vd + tz * vt * scrub;
-        this.omega *= Math.exp(-dt * 2.2);
-        this.scrape = 1;
+        if (!any) break;
+      }
+      this.vx = tHx * vt + rHx * vd;
+      this.vz = tHz * vt + rHz * vd;
+      this.omega = clamp4(this.omega, -4.6, 4.6);
+      if (touched) {
+        this.scrape = Math.max(this.scrape, clamp4(0.34 + hitClosing * 0.16, 0.34, 1));
+        this.contactX = hitX;
+        this.contactZ = hitZ;
+      }
+      if (hitSide && hitClosing > 0.8 && this.crashCooldown <= 0) {
+        this.events.push({ type: "impact", strength: hitClosing, side: hitSide, x: hitX, z: hitZ });
+        this.lastCollision = hitClosing;
+        this.crashCooldown = 0.22;
       }
     }
     const yaw2 = this.yaw;
@@ -30656,17 +31269,17 @@ var CarPhysics = class {
     const nLat = this.vx * r2x + this.vz * r2z;
     const axInst = axF;
     const ayInst = ayR;
-    this.axFilt += (clamp3(axInst, -14, 14) - this.axFilt) * Math.min(1, dt * 11);
-    this.ayFilt += (clamp3(ayInst, -16, 16) - this.ayFilt) * Math.min(1, dt * 9);
+    this.axFilt += (clamp4(axInst, -14, 14) - this.axFilt) * Math.min(1, dt * 11);
+    this.ayFilt += (clamp4(ayInst, -16, 16) - this.ayFilt) * Math.min(1, dt * 9);
     const S = this.susp;
-    const pitchT = clamp3(-this.axFilt * 48e-4, -0.046, 0.04);
-    const rollT = clamp3(-this.ayFilt * 48e-4, -0.072, 0.072);
+    const pitchT = clamp4(-this.axFilt * 48e-4, -0.046, 0.04);
+    const rollT = clamp4(-this.ayFilt * 48e-4, -0.072, 0.072);
     const sC = this.s, dC = this.d, ch = Math.cos(yaw2 - fr.h), sh = Math.sin(yaw2 - fr.h);
     const Lh = P.A + P.B, tr = 0.8;
     const rel = (along, out) => this._relief(sC + along * ch - out * sh, dC + along * sh + out * ch);
     const rHeave = (rel(P.A * 0.9, -tr) + rel(P.A * 0.9, tr) + rel(-P.B * 0.9, -tr) + rel(-P.B * 0.9, tr)) * 0.25 * this.profile.relief;
     const rRake = (rel(P.A * 0.9, -tr) + rel(P.A * 0.9, tr) - (rel(-P.B * 0.9, -tr) + rel(-P.B * 0.9, tr))) / (2 * Lh) * this.profile.relief;
-    const spdFade = clamp3(speed / 16, 0, 1);
+    const spdFade = clamp4(speed / 16, 0, 1);
     S.heaveT = rHeave * spdFade;
     const kSprH = 168, cSprH = 20;
     const kSprP = 190, cSprP = 21;
@@ -30678,9 +31291,9 @@ var CarPhysics = class {
     S.rollV += (kSprR * (rollT - S.roll) - cSprR * S.rollV) * dt;
     S.roll += S.rollV * dt;
     this.heave = S.heave;
-    this.pitch = clamp3(S.pitch, -0.09, 0.09);
-    this.roll = clamp3(S.roll, -0.11, 0.11);
-    this.bump = clamp3(rRake * spdFade * 60 + S.heaveV * 0.35, -1, 1);
+    this.pitch = clamp4(S.pitch, -0.09, 0.09);
+    this.roll = clamp4(S.roll, -0.11, 0.11);
+    this.bump = clamp4(rRake * spdFade * 60 + S.heaveV * 0.35, -1, 1);
     this.vLong = nLong;
     this.vLat = nLat;
     this.speed = Math.hypot(this.vx, this.vz);
@@ -30688,9 +31301,9 @@ var CarPhysics = class {
     this.alphaF = alphaF;
     this.alphaR = alphaR;
     const spinDemand = Math.max(0, rearDriveDemand - rearCap) / (rearCap + 1);
-    this.wheelSpin = clamp3(spinDemand * 2.2 + (launch ? thr * 0.55 * (1 - this.awd) : 0) + (Math.abs(nLong) < 2.5 && thr > 0.6 ? thr * 0.35 * (1 - this.awd) : 0), -1, 3);
-    this.ax = clamp3(axInst, -14, 14);
-    this.ay = clamp3(ayInst, -16, 16);
+    this.wheelSpin = clamp4(spinDemand * 2.2 + (launch ? thr * 0.55 * (1 - this.awd) : 0) + (Math.abs(nLong) < 2.5 && thr > 0.6 ? thr * 0.35 * (1 - this.awd) : 0), -1, 3);
+    this.ax = clamp4(axInst, -14, 14);
+    this.ay = clamp4(ayInst, -16, 16);
     this.driveF = driveF;
     this.Dr = rearCap;
     this.Df = Df;
@@ -31225,6 +31838,7 @@ var SmokeSystem = class {
   constructor(scene, fogColor, fogDensity) {
     this.scene = scene;
     this.rng = rng32(2024);
+    this.floorY = 0.03;
     const base = new PlaneGeometry(1, 1);
     const geo = this.geo = new InstancedBufferGeometry();
     geo.index = base.index;
@@ -31572,8 +32186,9 @@ var SmokeSystem = class {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.z += s.vz * dt;
-      if (s.y < 0.03) {
-        s.y = 0.03;
+      const fy = this.floorY !== void 0 ? this.floorY : 0.03;
+      if (s.y < fy) {
+        s.y = fy;
         s.vy = Math.abs(s.vy) * 0.35;
         s.vx *= 0.6;
         s.vz *= 0.6;
@@ -31757,7 +32372,7 @@ var GameAudio = class {
     this.started = true;
   }
   setVolume(v) {
-    this.volume = clamp2(v, 0, 1);
+    this.volume = clamp3(v, 0, 1);
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
   }
   setMuted(m) {
@@ -31771,10 +32386,10 @@ var GameAudio = class {
   update(s, dt) {
     if (!this.ready || !this.started || this.ctx.state !== "running") return;
     const t = this.ctx.currentTime;
-    const rpm = clamp2(s.rpm || 900, 700, 8600);
-    const thr = clamp2(s.throttle || 0, 0, 1);
-    const speed = clamp2(s.speed || 0, 0, 80);
-    const slip = clamp2(s.slip || 0, 0, 1.4);
+    const rpm = clamp3(s.rpm || 900, 700, 8600);
+    const thr = clamp3(s.throttle || 0, 0, 1);
+    const speed = clamp3(s.speed || 0, 0, 80);
+    const slip = clamp3(s.slip || 0, 0, 1.4);
     const f = rpm / 30;
     const wob = 1 + Math.sin(t * 7) * 4e-3;
     for (const o of this.oscs) o.o.frequency.setTargetAtTime(f * o.mult * wob, t, 0.035);
@@ -31782,11 +32397,11 @@ var GameAudio = class {
     this.engOut.gain.setTargetAtTime(engGain * (s.reverse ? 0.8 : 1), t, 0.045);
     this.engFilter.frequency.setTargetAtTime(420 + rpm * 0.36 + thr * 1500 + slip * 600, t, 0.05);
     this.exhBp.frequency.setTargetAtTime(120 + rpm * 0.045, t, 0.06);
-    const scr = clamp2(slip, 0, 1.25);
+    const scr = clamp3(slip, 0, 1.25);
     this.scG.gain.setTargetAtTime(scr * 0.16 * (0.7 + 0.3 * Math.sin(t * 31) * 0.2 + 0.15), t, 0.05);
     this.scBp.frequency.setTargetAtTime(1050 + speed * 22 + scr * 420, t, 0.08);
-    this.wG.gain.setTargetAtTime(clamp2(speed / 42, 0, 1.2) * 0.11, t, 0.08);
-    this.sG.gain.setTargetAtTime(clamp2(speed / 30, 0, 1.1) * 0.075 + scr * 0.04, t, 0.06);
+    this.wG.gain.setTargetAtTime(clamp3(speed / 42, 0, 1.2) * 0.11, t, 0.08);
+    this.sG.gain.setTargetAtTime(clamp3(speed / 30, 0, 1.1) * 0.075 + scr * 0.04, t, 0.06);
     this.levels = { engine: engGain, screech: scr, wind: speed };
   }
   // ---------------- soundtrack element
@@ -31902,7 +32517,29 @@ var UI = class {
       "finalScore",
       "finalBest",
       "finalTime",
-      "finalSpeed"
+      "finalSpeed",
+      "pauseScreen",
+      "pauseModes",
+      "pauseModeName",
+      "pauseModeSub",
+      "pauseMuteBtn",
+      "studioTag",
+      "studioTitle",
+      "specYear",
+      "specName",
+      "specChassis",
+      "specEngine",
+      "specPower",
+      "specWeight",
+      "specZero",
+      "specTop",
+      "specTorque",
+      "specDrive",
+      "specGear",
+      "specBarPower",
+      "specBarGrip",
+      "specBarDrift",
+      "specBarWeight"
     ]) {
       this.el[id] = $(id);
     }
@@ -31924,10 +32561,6 @@ var UI = class {
     this._toastTimer = 0;
     if (this.el.grain) this.el.grain.style.display = "none";
     if (this.el.vignette) this.el.vignette.style.display = "none";
-    window.addEventListener("pointermove", (e) => {
-      const x = (e.clientX / window.innerWidth - 0.5) * 2;
-      if (this.el.titleBackdrop) this.el.titleBackdrop.style.setProperty("--title-x", x.toFixed(3));
-    }, { passive: true });
   }
   setLoading(text) {
     if (this.el.loadStatus) this.el.loadStatus.textContent = text;
@@ -31939,11 +32572,38 @@ var UI = class {
   }
   setTitleMode(on) {
     document.body.classList.toggle("title-mode", on);
-    if (this.el.titleBackdrop) this.el.titleBackdrop.style.opacity = on ? "" : "0";
   }
   showScreen(name, on) {
-    const el = this.el[name];
+    const el = this.el[name] || $(name);
     if (el) el.classList.toggle("is-hidden", !on);
+  }
+  // Fill the garage spec sheet + studio caption for the selected car.
+  setStudioSpecs(id, s) {
+    if (!s) return;
+    const e = this.el;
+    const set = (k, v) => {
+      if (e[k]) e[k].textContent = v;
+    };
+    set("specYear", s.year);
+    set("specName", s.name);
+    set("specChassis", s.chassis);
+    set("specEngine", s.engine);
+    set("specPower", s.power);
+    set("specWeight", s.weight);
+    set("specZero", s.zero.toFixed(2));
+    set("specTop", s.top);
+    set("specTorque", s.torque);
+    set("specDrive", s.drive);
+    set("specGear", s.gearbox);
+    set("studioTag", s.tag || "");
+    set("studioTitle", s.title || s.code || "");
+    const w = s.weights || {};
+    const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
+    if (e.specBarPower) e.specBarPower.style.width = pct(Math.max(w.power || 0, (w.zero || 0) * 0.82));
+    if (e.specBarGrip) e.specBarGrip.style.width = pct(w.grip);
+    if (e.specBarDrift) e.specBarDrift.style.width = pct(w.drift);
+    if (e.specBarWeight) e.specBarWeight.style.width = pct(w.weight);
+    document.body.dataset.car = id;
   }
   _setRpm(rpm, throttle) {
     const lit = Math.ceil(Math.min(1, Math.max(0, (rpm - 800) / 7300)) * this.N);
@@ -31992,10 +32652,10 @@ var UI = class {
   showMessage(title, sub = "", kind = "", duration = 1.8) {
     const m = this.el.centerMessage;
     if (!m) return;
+    clearTimeout(this._msgTimer);
     this.el.centerTitle.textContent = title;
     this.el.centerSub.textContent = sub;
     m.className = "show " + kind;
-    clearTimeout(this._msgTimer);
     this._msgTimer = setTimeout(() => {
       m.className = kind;
     }, duration * 1e3);
@@ -32032,8 +32692,405 @@ var UI = class {
     this.el.finalScore.textContent = String(Math.round(data.score));
     this.el.finalBest.textContent = String(Math.round(data.best));
     this.el.finalTime.textContent = formatRunTime(data.time).replace(/:/g, ".");
-    this.el.finalSpeed.textContent = String(Math.round(data.topSpeed));
+    this.el.finalSpeed.innerHTML = `${String(Math.round(data.topSpeed))} <small>KM/H</small>`;
     this.showScreen("resultsScreen", true);
+  }
+};
+
+// node_modules/three/examples/jsm/environments/RoomEnvironment.js
+var RoomEnvironment = class extends Scene {
+  constructor(renderer = null) {
+    super();
+    const geometry = new BoxGeometry();
+    geometry.deleteAttribute("uv");
+    const roomMaterial = new MeshStandardMaterial({ side: BackSide });
+    const boxMaterial = new MeshStandardMaterial();
+    let intensity = 5;
+    if (renderer !== null && renderer._useLegacyLights === false) intensity = 900;
+    const mainLight = new PointLight(16777215, intensity, 28, 2);
+    mainLight.position.set(0.418, 16.199, 0.3);
+    this.add(mainLight);
+    const room = new Mesh(geometry, roomMaterial);
+    room.position.set(-0.757, 13.219, 0.717);
+    room.scale.set(31.713, 28.305, 28.591);
+    this.add(room);
+    const box1 = new Mesh(geometry, boxMaterial);
+    box1.position.set(-10.906, 2.009, 1.846);
+    box1.rotation.set(0, -0.195, 0);
+    box1.scale.set(2.328, 7.905, 4.651);
+    this.add(box1);
+    const box2 = new Mesh(geometry, boxMaterial);
+    box2.position.set(-5.607, -0.754, -0.758);
+    box2.rotation.set(0, 0.994, 0);
+    box2.scale.set(1.97, 1.534, 3.955);
+    this.add(box2);
+    const box3 = new Mesh(geometry, boxMaterial);
+    box3.position.set(6.167, 0.857, 7.803);
+    box3.rotation.set(0, 0.561, 0);
+    box3.scale.set(3.927, 6.285, 3.687);
+    this.add(box3);
+    const box4 = new Mesh(geometry, boxMaterial);
+    box4.position.set(-2.017, 0.018, 6.124);
+    box4.rotation.set(0, 0.333, 0);
+    box4.scale.set(2.002, 4.566, 2.064);
+    this.add(box4);
+    const box5 = new Mesh(geometry, boxMaterial);
+    box5.position.set(2.291, -0.756, -2.621);
+    box5.rotation.set(0, -0.286, 0);
+    box5.scale.set(1.546, 1.552, 1.496);
+    this.add(box5);
+    const box6 = new Mesh(geometry, boxMaterial);
+    box6.position.set(-2.193, -0.369, -5.547);
+    box6.rotation.set(0, 0.516, 0);
+    box6.scale.set(3.875, 3.487, 2.986);
+    this.add(box6);
+    const light1 = new Mesh(geometry, createAreaLightMaterial(50));
+    light1.position.set(-16.116, 14.37, 8.208);
+    light1.scale.set(0.1, 2.428, 2.739);
+    this.add(light1);
+    const light2 = new Mesh(geometry, createAreaLightMaterial(50));
+    light2.position.set(-16.109, 18.021, -8.207);
+    light2.scale.set(0.1, 2.425, 2.751);
+    this.add(light2);
+    const light3 = new Mesh(geometry, createAreaLightMaterial(17));
+    light3.position.set(14.904, 12.198, -1.832);
+    light3.scale.set(0.15, 4.265, 6.331);
+    this.add(light3);
+    const light4 = new Mesh(geometry, createAreaLightMaterial(43));
+    light4.position.set(-0.462, 8.89, 14.52);
+    light4.scale.set(4.38, 5.441, 0.088);
+    this.add(light4);
+    const light5 = new Mesh(geometry, createAreaLightMaterial(20));
+    light5.position.set(3.235, 11.486, -12.541);
+    light5.scale.set(2.5, 2, 0.1);
+    this.add(light5);
+    const light6 = new Mesh(geometry, createAreaLightMaterial(100));
+    light6.position.set(0, 20, 0);
+    light6.scale.set(1, 0.1, 1);
+    this.add(light6);
+  }
+  dispose() {
+    const resources = /* @__PURE__ */ new Set();
+    this.traverse((object) => {
+      if (object.isMesh) {
+        resources.add(object.geometry);
+        resources.add(object.material);
+      }
+    });
+    for (const resource of resources) {
+      resource.dispose();
+    }
+  }
+};
+function createAreaLightMaterial(intensity) {
+  const material = new MeshBasicMaterial();
+  material.color.setScalar(intensity);
+  return material;
+}
+
+// src/studio.js
+var SPECS = {
+  ae86: {
+    name: "SPRINTER TRUENO AE86",
+    title: "TRUENO AE86",
+    year: "1985",
+    code: "AE86",
+    chassis: "GT-APEX \xB7 3-door liftback",
+    power: 128,
+    torque: 149,
+    weight: 940,
+    zero: 6.57,
+    top: 198,
+    drive: "RWD",
+    gearbox: "5MT",
+    engine: "4A-GE 1.6L NA \xB7 16V DOHC",
+    livery: "Panda / High-Tech Two-Tone",
+    tag: "THE PASS ORIGINAL",
+    blurb: "Featherweight notchback with a welded rear diff and a 7,600 rpm 4A-GE. Slow in a straight line, untouchable in the hairpins: lift, flick, hold the slide with the throttle and countersteer.",
+    weights: { power: 0.42, zero: 0.5, grip: 0.72, drift: 0.94, weight: 1 }
+  },
+  r34: {
+    name: "SKYLINE GT-R R34 V\xB7spec II",
+    title: "SKYLINE GT-R R34",
+    year: "2001",
+    code: "BNR34",
+    chassis: "V\xB7spec II \xB7 Bayside Blue",
+    power: 328,
+    torque: 392,
+    weight: 1570,
+    zero: 4.02,
+    top: 256,
+    drive: "AWD ATTESA E-TS",
+    gearbox: "6MT",
+    engine: "RB26DETT 2.6L Twin-Turbo I6",
+    livery: "Bayside Blue Pearl",
+    tag: "TWIN-TURBO HEAVYWEIGHT",
+    blurb: "Twin-turbo straight-six, Super HICAS rear steer and ATTESA torque split. Far more power and grip than the hatchback: it pulls out of the hairpins like a slingshot, but it is 630 kg heavier and needs a firmer hand to break traction.",
+    weights: { power: 0.92, zero: 0.88, grip: 0.86, drift: 0.66, weight: 0.56 }
+  }
+};
+function contactShadowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+  grad.addColorStop(0, "rgba(10, 12, 16, 0.62)");
+  grad.addColorStop(0.42, "rgba(10, 12, 16, 0.42)");
+  grad.addColorStop(0.74, "rgba(10, 12, 16, 0.13)");
+  grad.addColorStop(1, "rgba(10, 12, 16, 0.0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+var CarStudio = class {
+  constructor(renderer, stageScene, domElement) {
+    this.renderer = renderer;
+    this.stageScene = stageScene;
+    this.dom = domElement;
+    this.active = false;
+    this.car = null;
+    this.kind = "ae86";
+    this.scene = new Scene();
+    this.camera = new PerspectiveCamera(29, 16 / 9, 0.1, 160);
+    this.scene.add(this.camera);
+    const pmrem = new PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    this.envRT = pmrem.fromScene(room, 0.035);
+    this.envTex = this.envRT.texture;
+    this.envTex.name = "studioEnv";
+    pmrem.dispose();
+    room.traverse?.((o) => {
+      if (o.geometry) o.geometry.dispose?.();
+      if (o.material) o.material.dispose?.();
+    });
+    this.hemi = new HemisphereLight(16777215, 13618116, 0.62);
+    this.scene.add(this.hemi);
+    this.key = new DirectionalLight(16775407, 2.35);
+    this.key.position.set(4.2, 6.4, 5.2);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(1024, 1024);
+    const sc = this.key.shadow.camera;
+    sc.near = 1;
+    sc.far = 26;
+    sc.left = -5.2;
+    sc.right = 5.2;
+    sc.top = 5.2;
+    sc.bottom = -5.2;
+    this.key.shadow.bias = -9e-4;
+    this.key.shadow.normalBias = 0.03;
+    this.key.shadow.radius = 5;
+    this.scene.add(this.key);
+    this.scene.add(this.key.target);
+    this.fill = new DirectionalLight(14674431, 0.85);
+    this.fill.position.set(-6, 3.8, 3.2);
+    this.scene.add(this.fill);
+    this.rim = new DirectionalLight(16777215, 2.9);
+    this.rim.position.set(-2.4, 4.6, -6.2);
+    this.scene.add(this.rim);
+    this.low = new DirectionalLight(16774114, 0.42);
+    this.low.position.set(3.2, 0.7, 2);
+    this.scene.add(this.low);
+    const floor = new Mesh(new PlaneGeometry(40, 40), new ShadowMaterial({ opacity: 0.17 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    floor.name = "studioFloor";
+    this.scene.add(floor);
+    this.contact = new Mesh(
+      new PlaneGeometry(3.6, 6.2),
+      new MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, depthWrite: false, opacity: 0.72, fog: false, toneMapped: false })
+    );
+    this.contact.rotation.x = -Math.PI / 2;
+    this.contact.position.y = 3e-3;
+    this.contact.renderOrder = 1;
+    this.scene.add(this.contact);
+    this.orbit = { yaw: 0.62, pitch: 0.215, zoom: 1, idle: 0, dragging: false, lx: 0, ly: 0 };
+    this.view = { dist: 10.9, ty: 0.52, phone: 0 };
+    this.autoRotate = 0.17;
+    this.resetView(true);
+    this.dom.addEventListener("pointerdown", (e) => {
+      if (!this.active || e.button !== 0) return;
+      this.orbit.dragging = true;
+      this.orbit.lx = e.clientX;
+      this.orbit.ly = e.clientY;
+      this.orbit.idle = 0;
+      this.dom.style.cursor = "grabbing";
+      try {
+        this.dom.setPointerCapture(e.pointerId);
+      } catch (err) {
+      }
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!this.orbit.dragging) return;
+      const dx = e.clientX - this.orbit.lx, dy = e.clientY - this.orbit.ly;
+      this.orbit.lx = e.clientX;
+      this.orbit.ly = e.clientY;
+      this.orbit.idle = 0;
+      this.orbit.yaw -= dx * 62e-4;
+      this.orbit.pitch = clamp3(this.orbit.pitch + dy * 32e-4, 0.035, 0.62);
+    });
+    const endDrag = () => {
+      if (this.orbit.dragging) {
+        this.orbit.dragging = false;
+        this.dom.style.cursor = "";
+      }
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    this.dom.addEventListener("wheel", (e) => {
+      if (!this.active) return;
+      e.preventDefault();
+      this.orbit.zoom = clamp3(this.orbit.zoom * (1 + e.deltaY * 85e-5), 0.72, 1.5);
+      this.orbit.idle = 0;
+    }, { passive: false });
+  }
+  resetView(snap = false) {
+    const v = this.kind === "r34" ? { dist: 11.8, ty: 0.58 } : { dist: 10.9, ty: 0.52 };
+    this.view.dist = v.dist;
+    this.view.ty = v.ty;
+    this.orbit.yaw = 0.66;
+    this.orbit.pitch = 0.215;
+    this.orbit.zoom = 1;
+    this.orbit.idle = 0;
+    if (snap) this.orbit.idle = 1;
+  }
+  setView(yaw, pitch, zoom = 1) {
+    if (yaw !== void 0) this.orbit.yaw = yaw;
+    if (pitch !== void 0) this.orbit.pitch = pitch;
+    this.orbit.zoom = zoom;
+    this.orbit.idle = 0;
+  }
+  _studioize(car2) {
+    this.car = car2;
+    this.kind = car2.kind === "r34" ? "r34" : "ae86";
+    this.envStates = [];
+    this.hidden = [];
+    car2.root.getWorldPosition?.(new Vector3());
+    this.scene.add(car2.root);
+    car2.root.position.set(0, 0, 0);
+    car2.root.rotation.set(0, 0, 0);
+    car2.root.visible = true;
+    if (car2.model) {
+      car2.model.rotation.set(0, 0, 0);
+      car2.model.position.set(0, 0, 0);
+      car2.model.rotation.y = 0;
+    }
+    if (car2.blob) {
+      this.hidden.push([car2.blob, car2.blob.visible]);
+      car2.blob.visible = false;
+    }
+    car2.root.traverse((o) => {
+      if (o.isSprite || o.isLight) {
+        this.hidden.push([o, o.visible]);
+        o.visible = false;
+        return;
+      }
+      if (o.isMesh && o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if (m.blending === AdditiveBlending) {
+            this.hidden.push([o, o.visible]);
+            o.visible = false;
+            continue;
+          }
+          if (m.isMeshStandardMaterial && !this.envStates.some((s) => s.m === m)) {
+            this.envStates.push({ m, envMap: m.envMap, envMapIntensity: m.envMapIntensity });
+            m.envMap = this.envTex;
+            m.envMapIntensity = (m.userData.baseEnvIntensity ?? m.envMapIntensity ?? 1) * 0.86;
+            m.needsUpdate = true;
+          }
+        }
+      }
+    });
+    for (const k of ["FL", "FR", "RL", "RR"]) {
+      const w = car2.wheels && car2.wheels[k];
+      if (!w) continue;
+      if (w.steer) w.steer.rotation.y = 0;
+      if (w.spin) w.spin.rotation.x = 0;
+    }
+    this.contact.scale.set(this.kind === "r34" ? 1.1 : 1, this.kind === "r34" ? 1.08 : 1, 1);
+    this.resetView(false);
+  }
+  _restore() {
+    const car2 = this.car;
+    if (!car2) return;
+    for (const s of this.envStates || []) {
+      s.m.envMap = s.envMap;
+      s.m.envMapIntensity = s.envMapIntensity;
+      s.m.needsUpdate = true;
+    }
+    for (const [o, v] of this.hidden || []) o.visible = v;
+    this.envStates = [];
+    this.hidden = [];
+    this.stageScene.add(car2.root);
+    car2.root.visible = false;
+    if (car2.blob) car2.blob.visible = true;
+    this.car = null;
+  }
+  // Show `car` in the studio (call when the garage opens or the selected car changes).
+  show(car2) {
+    if (!car2) return;
+    if (this.active && this.car === car2) return;
+    if (this.active) this._restore();
+    this.active = true;
+    this._studioize(car2);
+  }
+  hide() {
+    if (!this.active) return;
+    this._restore();
+    this.active = false;
+    this.orbit.dragging = false;
+    this.dom.style.cursor = "";
+  }
+  switchCar(car2) {
+    if (!this.active || !car2) return;
+    if (this.car === car2) return;
+    this._restore();
+    this._studioize(car2);
+  }
+  update(dt) {
+    if (!this.active) return;
+    const o = this.orbit;
+    o.idle += dt;
+    if (!o.dragging && o.idle > 2.6) o.yaw += this.autoRotate * dt;
+  }
+  render() {
+    if (!this.active) return;
+    const r = this.renderer, cam = this.camera, o = this.orbit;
+    const size = r.getSize(new Vector2());
+    const vw = Math.max(1, size.x), vh = Math.max(1, size.y);
+    cam.aspect = vw / vh;
+    cam.fov = vh < 560 ? 36 : 31;
+    cam.updateProjectionMatrix();
+    const panelW = Math.min(410, vw * 0.94);
+    const panelFrac = clamp3(vw > 720 ? panelW / vw : 0, 0, 0.5);
+    const dist = this.view.dist * o.zoom * (vw < 760 ? 1.32 : 1);
+    const cp = Math.cos(o.pitch), sp = Math.sin(o.pitch);
+    const cx = Math.sin(o.yaw) * cp * dist, cz = Math.cos(o.yaw) * cp * dist, cy = this.view.ty + sp * dist;
+    cam.position.set(cx, cy, cz);
+    const rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw);
+    const halfW = Math.tan(cam.fov * Math.PI / 180 * 0.5) * cam.aspect * dist;
+    const tx = panelFrac * halfW * 1 * rx;
+    const tz = panelFrac * halfW * 1 * rz;
+    cam.lookAt(tx, this.view.ty - 0.04, tz);
+    this.key.target.position.set(tx * 0.35, this.view.ty * 0.6, tz * 0.35);
+    const prevTarget = r.getRenderTarget();
+    const prevAutoClear = r.autoClear;
+    const prevShadowAuto = r.shadowMap.autoUpdate;
+    r.getClearColor(this._cc || (this._cc = new Color()));
+    const prevAlpha = r.getClearAlpha();
+    r.setRenderTarget(null);
+    r.autoClear = true;
+    r.shadowMap.autoUpdate = true;
+    r.setClearColor(16777215, 1);
+    r.info.reset();
+    r.render(this.scene, cam);
+    r.setClearColor(this._cc, prevAlpha);
+    r.autoClear = prevAutoClear;
+    r.shadowMap.autoUpdate = prevShadowAuto;
+    r.setRenderTarget(prevTarget);
   }
 };
 
@@ -32047,6 +33104,10 @@ var ready = false;
 var state = "title";
 var garageOpen = false;
 var debugPaused = false;
+var pausedGame = false;
+var studio = null;
+var camShift = null;
+var titleTime = 0;
 var world;
 var weather;
 var smoke;
@@ -32058,6 +33119,7 @@ var phys;
 var debugInput = null;
 var activeMode = "pine";
 var camLoc = {};
+var IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 var keys = /* @__PURE__ */ Object.create(null);
 var CAMS = [
   { back: 5.45, height: 1.98, look: 5, lookUp: 0.86, fov: 59, side: 1.15, fovAdd: 9 },
@@ -32080,6 +33142,70 @@ var camState = {
 var camSpring = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0 };
 function angDiff(a, b) {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
+}
+var HERO = { theta: 0.63, radius: 7.05, height: 1.42, lookAhead: 0.35, lookSide: 0.95, lookUp: 0.62, fov: 38 };
+var _hcam = { px: 0, py: 0, pz: 0, lx: 0, ly: 0, lz: 0, fov: HERO.fov };
+function heroPose(t, out) {
+  const yaw = phys.yaw;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const rx = -Math.cos(yaw), rz = Math.sin(yaw);
+  const base = phys.roadY;
+  const wide = car && car.kind === "r34" ? 1 : 0;
+  const theta = HERO.theta + Math.sin(t * 0.23) * 0.14 + Math.sin(t * 0.11 + 1.2) * 0.05;
+  const radius = HERO.radius + wide * 0.5 + Math.sin(t * 0.17 + 0.4) * 0.22;
+  const height = HERO.height + wide * 0.06 + Math.sin(t * 0.29) * 0.045;
+  const ahead = Math.cos(theta) * radius, side = Math.sin(theta) * radius;
+  out.px = phys.x + fx * ahead + rx * side;
+  out.pz = phys.z + fz * ahead + rz * side;
+  out.py = base + height;
+  const ls = HERO.lookSide + wide * 0.08;
+  out.lx = phys.x + fx * HERO.lookAhead + rx * ls;
+  out.lz = phys.z + fz * HERO.lookAhead + rz * ls;
+  out.ly = base + HERO.lookUp;
+  out.fov = HERO.fov;
+  return out;
+}
+function applyHeroCamera(t) {
+  const hp = heroPose(t, _hcam), cam = stage.camera;
+  cam.position.set(hp.px, hp.py, hp.pz);
+  cam.lookAt(hp.lx, hp.ly, hp.lz);
+  if (Math.abs(cam.fov - hp.fov) > 0.01) {
+    cam.fov = hp.fov;
+    cam.updateProjectionMatrix();
+  }
+}
+function renderTitle(dt) {
+  titleTime += dt;
+  updateCar(dt, IDLE_INPUT);
+  applyHeroCamera(titleTime);
+  const cam = stage.camera;
+  world.update(phys.s);
+  weather.update(dt, cam, world.road, phys.s);
+  world.updateBackdrop(cam);
+  smoke.update(dt * 0.5);
+  stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+  syncReflection(dt);
+  shared.uTime.value = performance.now() * 1e-3;
+  const gu = stage.grade.uniforms;
+  gu.uSpeed.value = 0;
+  gu.uTime.value = shared.uTime.value;
+  const blur = gu.uFlash;
+  blur.value = Math.max(0, blur.value - dt * 2.6);
+  if (stage.tailBurn) {
+    stage.tailBurn.boost = 1;
+  }
+  stage.render(dt);
+}
+function startHeroCamShift() {
+  const hp = heroPose(titleTime, _hcam);
+  const yaw = phys.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
+  const dx = hp.px - phys.x, dz = hp.pz - phys.z;
+  let th0 = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+  if (th0 < 0) th0 += Math.PI * 2;
+  camShift = { t: 0, dur: 1.8, theta0: th0, r0: Math.hypot(dx, dz), h0: hp.py - phys.roadY, fov0: hp.fov };
+  camState.snap = true;
+  camState.camYaw = phys.yaw;
+  camState.fov = hp.fov;
 }
 var run = {
   seed: 1,
@@ -32157,29 +33283,47 @@ async function boot() {
   world.setMode(initialMode);
   newRun(initialSeed);
   applyMode(initialMode, { rebuild: false, silent: true });
-  updateCamera(0.016);
+  applyHeroCamera(0);
   wireUi();
   setupReflections();
+  studio = new CarStudio(stage.renderer, stage.scene, stage.renderer.domElement);
+  ui.setStudioSpecs(activeCar, SPECS[activeCar]);
   bootLog.world = Math.round(performance.now() - bootT0);
   ui.setLoading("WARMING THE ENGINE");
   await warmupRender();
   stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
   stage.probe.timer = 0;
-  updateCamera(0.016);
+  applyHeroCamera(0);
+  try {
+    studio.show(cars[activeCar]);
+    studio.render();
+    studio.hide();
+    if (cars[activeCar]) cars[activeCar].root.visible = true;
+  } catch (e) {
+    console.warn("studio warm", e);
+    try {
+      studio.hide();
+    } catch (e2) {
+    }
+  }
   bootLog.warm = Math.round(performance.now() - bootT0);
   window.Touge = api;
   window.__touge = api.debug;
   stage.resize(window.innerWidth, window.innerHeight);
+  applyHeroCamera(0);
+  titleTime = 0;
   ui.setLoading("READY");
   ui.showScreen("loadingScreen", false);
   ui.setTitleMode(true);
   ui.showScreen("startScreen", true);
   ui.showHud(false);
-  document.getElementById("garageAudioStatus").textContent = "No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.";
+  const audioStatus = document.getElementById("garageAudioStatus");
+  if (audioStatus) audioStatus.textContent = "No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.";
   ready = true;
   api.ready = true;
   window.TOUGE_READY = true;
   state = "title";
+  lastTime = performance.now() / 1e3;
   requestAnimationFrame(frame);
 }
 async function warmupRender() {
@@ -32195,8 +33339,7 @@ async function warmupRender() {
     }
   };
   try {
-    stage.camera.position.set(phys.x, phys.roadY + 2.4, phys.z - 7);
-    stage.camera.lookAt(phys.x, phys.roadY + 1, phys.z);
+    applyHeroCamera(0);
     world.updateLOD(phys.s, true);
     const hidden = [];
     stage.scene.traverse((o) => {
@@ -32247,8 +33390,11 @@ async function warmupRender() {
     r.setRenderTarget(null);
     mark("linked");
     ui.setLoading("LIGHTING THE PIT LANE");
+    applyHeroCamera(0);
     stage.render(0.016);
+    document.body.classList.add("hero-live");
     mark("render1");
+    applyHeroCamera(0.4);
     stage.render(0.016);
     mark("render2");
   } catch (e) {
@@ -32261,17 +33407,9 @@ async function warmupRender() {
   for (const [p, o] of detached) p.add(o);
   world.updateLOD(phys.s, true);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
-  updateCamera(0.016);
+  applyHeroCamera(0);
 }
 var warmActive = null;
-function queueWarmup() {
-  const prev = warmActive || Promise.resolve();
-  const p = prev.then(() => state === "title" && ready ? warmupRender() : null).finally(() => {
-    if (warmActive === p) warmActive = null;
-  });
-  warmActive = p;
-  return p;
-}
 function applyProbeToCars(tex) {
   for (const id of ["ae86", "r34"]) {
     const c = cars[id];
@@ -32328,28 +33466,30 @@ function syncReflection(dt) {
   }
 }
 function buildModeButtons() {
-  const box = document.getElementById("modeSelect");
-  if (!box) return;
-  box.innerHTML = "";
-  for (const id of MODE_ORDER) {
-    const m = MODES[id];
-    const b = document.createElement("button");
-    b.className = "mode-btn" + (id === activeMode ? " is-active" : "");
-    b.dataset.mode = id;
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", id === activeMode ? "true" : "false");
-    b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.desc}</span>`;
-    b.addEventListener("click", () => {
-      applyMode(id);
-      b.blur();
-    });
-    box.appendChild(b);
+  for (const boxId of ["modeSelect", "pauseModes"]) {
+    const box = document.getElementById(boxId);
+    if (!box) continue;
+    box.innerHTML = "";
+    for (const id of MODE_ORDER) {
+      const m = MODES[id];
+      const b = document.createElement("button");
+      b.className = "mode-btn" + (id === activeMode ? " is-active" : "");
+      b.dataset.mode = id;
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", id === activeMode ? "true" : "false");
+      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.desc}</span>`;
+      b.addEventListener("click", () => {
+        applyMode(id);
+        b.blur();
+      });
+      box.appendChild(b);
+    }
   }
 }
 function syncModeUi() {
   const m = MODES[activeMode];
-  const box = document.getElementById("modeSelect");
-  if (box) for (const b of box.querySelectorAll(".mode-btn")) {
+  for (const b of document.querySelectorAll(".mode-btn")) {
     const on = b.dataset.mode === activeMode;
     b.classList.toggle("is-active", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
@@ -32360,6 +33500,10 @@ function syncModeUi() {
   if (sub) sub.textContent = m.sub;
   const foot = document.querySelector("#startScreen .start-footer .meta");
   if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
+  const pm = document.getElementById("pauseModeName");
+  if (pm) pm.textContent = `${m.name} \xB7 ${m.short}`;
+  const pose = document.getElementById("pauseModeSub");
+  if (pose) pose.textContent = m.desc;
 }
 function applyMode(id, opts = {}) {
   if (!MODES[id]) return;
@@ -32384,8 +33528,7 @@ function applyMode(id, opts = {}) {
     localStorage.setItem("tougeMode", id);
   } catch (e) {
   }
-  if (changed && state === "title" && ready && opts.rebuild !== false) queueWarmup();
-  if (changed && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
+  if (changed && state !== "title" && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
 }
 function newRun(seed) {
   run.seed = seed >>> 0 || 1;
@@ -32433,11 +33576,16 @@ function startRun() {
     });
     return;
   }
+  if (state !== "title") return;
+  if (garageOpen) toggleGarage(false);
+  if (pausedGame) setPaused(false);
+  startHeroCamShift();
   ui.setTitleMode(false);
   ui.showScreen("startScreen", false);
   ui.showScreen("resultsScreen", false);
   ui.showHud(true);
   state = "playing";
+  syncAudioMute();
   acc = 0;
   lastTime = performance.now() / 1e3;
   fpsEMA = 16.7;
@@ -32446,12 +33594,55 @@ function startRun() {
   const mm = MODES[activeMode].message;
   ui.showMessage(mm[0], `DESCENT ${run.seedLabel}  \xB7  ${mm[1]}`, "", 2.3);
 }
+function setPaused(on) {
+  if (!ready) return;
+  on = !!on && state === "playing" && !garageOpen;
+  if (pausedGame === on) return;
+  pausedGame = on;
+  document.body.classList.toggle("is-paused", on);
+  ui.showScreen("pauseScreen", on);
+  syncAudioMute();
+  lastTime = performance.now() / 1e3;
+  if (on) ui.toast("PAUSED", false, 0.9);
+}
+function quitToTitle() {
+  if (!ready) return;
+  if (garageOpen) toggleGarage(false);
+  pausedGame = false;
+  document.body.classList.remove("is-paused");
+  ui.showScreen("pauseScreen", false);
+  ui.showScreen("resultsScreen", false);
+  hideResults();
+  state = "title";
+  newRun(run.seed);
+  camShift = null;
+  titleTime = 0;
+  ui.setTitleMode(true);
+  ui.showHud(false);
+  ui.showScreen("startScreen", true);
+  applyHeroCamera(0);
+  syncAudioMute();
+  lastTime = performance.now() / 1e3;
+}
+function hideResults() {
+  if (resultsTimer) {
+    clearTimeout(resultsTimer);
+    resultsTimer = null;
+  }
+}
+var resultsTimer = null;
 function restartRun() {
   audio.start();
+  if (pausedGame) setPaused(false);
+  if (garageOpen) toggleGarage(false);
   newRun(Math.random() * 4294967295 >>> 0);
   ui.showScreen("resultsScreen", false);
+  ui.showScreen("pauseScreen", false);
   ui.showHud(true);
   state = "playing";
+  syncAudioMute();
+  if (camShift) camShift = null;
+  camState.snap = true;
   acc = 0;
   lastTime = performance.now() / 1e3;
   fpsEMA = 16.7;
@@ -32460,8 +33651,8 @@ function restartRun() {
   ui.showMessage("NEW DESCENT", `DESCENT ${run.seedLabel}  \xB7  ${MODES[activeMode].short}`, "", 2);
 }
 function resetToCheckpoint() {
-  if (state !== "playing" || !ready) return;
-  const s = clamp2(phys.s, START_S - 16, phys.s + 0.01);
+  if (state !== "playing" || !ready || pausedGame) return;
+  const s = clamp3(phys.s, START_S - 16, phys.s + 0.01);
   const f = world.road.frameAt(s, {});
   phys.resetOnRoad(f, 0);
   camState.camYaw = phys.yaw;
@@ -32478,10 +33669,10 @@ function resetToCheckpoint() {
 function getInput() {
   if (debugInput) {
     return {
-      throttle: clamp2(debugInput.throttle || 0, 0, 1),
-      brake: clamp2(debugInput.brake || 0, 0, 1),
-      hand: clamp2(debugInput.hand || 0, 0, 1),
-      steer: clamp2(debugInput.steer || 0, -1, 1)
+      throttle: clamp3(debugInput.throttle || 0, 0, 1),
+      brake: clamp3(debugInput.brake || 0, 0, 1),
+      hand: clamp3(debugInput.hand || 0, 0, 1),
+      steer: clamp3(debugInput.steer || 0, -1, 1)
     };
   }
   const up = keys.KeyW || keys.ArrowUp, down = keys.KeyS || keys.ArrowDown;
@@ -32500,17 +33691,36 @@ window.addEventListener("keydown", (e) => {
     if (state !== "title" || e.code === "Space") e.preventDefault();
   }
   if (e.repeat) return;
-  if (e.code === "Enter" && state === "title") {
+  if (e.code === "Enter" && state === "title" && !garageOpen) {
     startRun();
     return;
   }
+  if (e.code === "Escape") {
+    if (garageOpen) {
+      toggleGarage(false);
+      return;
+    }
+    if (pausedGame) {
+      setPaused(false);
+      return;
+    }
+    if (state === "playing") {
+      setPaused(true);
+      return;
+    }
+    return;
+  }
+  if (e.code === "KeyP") {
+    if (garageOpen || state !== "playing") return;
+    setPaused(!pausedGame);
+    return;
+  }
+  if (state !== "playing" || pausedGame) return;
   if (e.code === "KeyR") {
-    if (garageOpen) return;
     resetToCheckpoint();
     return;
   }
   if (e.code === "KeyC") {
-    if (state !== "playing") return;
     camState.mode = (camState.mode + 1) % CAMS.length;
     camState.snap = true;
     ui.toast(["CHASE CAM", "LOW CHASE CAM", "BUMPER CAM"][camState.mode], false, 1.1);
@@ -32522,10 +33732,6 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyG") {
     toggleGarage();
-    return;
-  }
-  if (e.code === "Escape") {
-    if (garageOpen) toggleGarage(false);
     return;
   }
 });
@@ -32561,11 +33767,15 @@ function setCar(id) {
       cars[k].pitchS = 0;
     }
   }
+  if (studio && garageOpen) studio.switchCar(car);
+  if (stage && stage.tailBurn) stage.tailBurn.carGain = id === "ae86" ? 1 : 0.55;
   const ae = document.getElementById("carAe86Btn"), r34 = document.getElementById("carR34Btn");
   if (ae) ae.classList.toggle("on", id === "ae86");
   if (r34) r34.classList.toggle("on", id === "r34");
+  document.body.classList.toggle("car-r34", id === "r34");
   const st = document.getElementById("garageCarStatus");
   if (st) st.innerHTML = CAR_BLURB[id]();
+  if (ui && ui.setStudioSpecs && SPECS[id]) ui.setStudioSpecs(id, SPECS[id]);
   camState.snap = true;
   if (stage.probe && stage.probe.ready) stage.probe.timer = 1e9;
   try {
@@ -32574,20 +33784,40 @@ function setCar(id) {
   }
 }
 var muted = false;
+function syncAudioMute() {
+  const silent = muted || garageOpen || pausedGame || state === "title";
+  if (audio) audio.setMuted(silent);
+  const label = muted ? "UNMUTE AUDIO" : "MUTE AUDIO";
+  const b = document.getElementById("garageMuteBtn");
+  if (b) b.textContent = muted ? "AUDIO MUTED \xB7 UNMUTE" : label;
+  const pm = document.getElementById("pauseMuteBtn");
+  if (pm) pm.textContent = muted ? "AUDIO OFF" : "AUDIO ON";
+}
 function toggleMute() {
   muted = !muted;
-  audio.setMuted(muted);
-  const b = document.getElementById("garageMuteBtn");
-  if (b) b.textContent = muted ? "UNMUTE AUDIO" : "MUTE AUDIO";
+  syncAudioMute();
   ui.toast(muted ? "AUDIO MUTED" : "AUDIO ON", false, 1.1);
 }
 function toggleGarage(force) {
   if (!ready) return;
   const on = force === void 0 ? !garageOpen : !!force;
+  if (garageOpen === on) return;
+  if (on) ui.showScreen("resultsScreen", false);
   garageOpen = on;
+  document.body.classList.toggle("garage-open", on);
   ui.openGarage(on);
-  if (on) audio.setMuted(true);
-  else audio.setMuted(muted);
+  if (on) {
+    if (pausedGame) ui.showScreen("pauseScreen", false);
+    if (studio) studio.show(car);
+    if (ui.setStudioSpecs && SPECS[activeCar]) ui.setStudioSpecs(activeCar, SPECS[activeCar]);
+  } else {
+    if (studio) studio.hide();
+    if (car) car.root.visible = true;
+    camState.snap = true;
+    acc = 0;
+    if (state === "playing" && pausedGame) ui.showScreen("pauseScreen", true);
+  }
+  syncAudioMute();
 }
 function wireUi() {
   const on = (id, ev, fn) => {
@@ -32595,8 +33825,16 @@ function wireUi() {
     if (el) el.addEventListener(ev, fn);
   };
   on("startBtn", "click", () => startRun());
+  on("titleGarageBtn", "click", () => toggleGarage(true));
   on("restartBtn", "click", () => restartRun());
   on("resetBtn", "click", () => resetToCheckpoint());
+  on("pauseResumeBtn", "click", () => setPaused(false));
+  on("pauseGarageBtn", "click", () => {
+    if (pausedGame) toggleGarage(true);
+  });
+  on("pauseRestartBtn", "click", () => restartRun());
+  on("pauseQuitBtn", "click", () => quitToTitle());
+  on("pauseMuteBtn", "click", () => toggleMute());
   on("garageResetBtn", "click", () => {
     toggleGarage(false);
     resetToCheckpoint();
@@ -32712,7 +33950,7 @@ function handleImpactEvents() {
     if (ev.type !== "impact") continue;
     const s = ev.strength;
     camState.shake = Math.min(1.4, Math.max(camState.shake, 0.18 + s * 0.075));
-    ui.flash(clamp2(s / 8, 0.12, 1));
+    ui.flash(clamp3(s / 8, 0.12, 1));
     const yaw = phys.yaw;
     const rx = -Math.cos(yaw), rz = Math.sin(yaw);
     const nx = ev.side < 0 ? rx : -rx, nz = ev.side < 0 ? rz : -rz;
@@ -32757,7 +33995,7 @@ function scoreUpdate(dt) {
   run.wasDrifting = drifting;
   if (drifting) {
     const angle = Math.min(1.05, Math.abs(t.beta));
-    const spd = clamp2(t.speed, 0, 46);
+    const spd = clamp3(t.speed, 0, 46);
     run.chain += spd * angle * 36 * dt;
     run.chainTimer = run.chainMax;
     run.comboTimer = 0;
@@ -32780,7 +34018,7 @@ function emitEffects(dt) {
   const lockSlide = t.hand > 0.1 && t.speed > 3.2;
   const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
   if (driftSmoke) {
-    const strength = clamp2(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
+    const strength = clamp3(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
     const rate = 14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1);
     run.smokeAcc += rate * dt;
     let guard = 0;
@@ -32798,7 +34036,7 @@ function emitEffects(dt) {
     run.smokeAcc = Math.min(run.smokeAcc, 0.5);
   }
   if (t.speed > 7.5 && t.vLong > 4) {
-    const sprayRate = clamp2((t.speed - 6) * 0.11, 0, 1.05) * 34;
+    const sprayRate = clamp3((t.speed - 6) * 0.11, 0, 1.05) * 34;
     run.sprayAcc = (run.sprayAcc || 0) + sprayRate * dt;
     while (run.sprayAcc >= 1) {
       run.sprayAcc -= 1;
@@ -32807,8 +34045,21 @@ function emitEffects(dt) {
       const lz = front ? 1.27 : -1.16;
       const wx = phys.x + fx * lz + rx * (side * 0.7);
       const wz = phys.z + fz * lz + rz * (side * 0.7);
-      smoke.spray(wx, y, wz, phys.vx, phys.vz, clamp2(t.speed / 26, 0.3, 1.15) * (front ? 0.72 : 1));
+      smoke.spray(wx, y, wz, phys.vx, phys.vz, clamp3(t.speed / 26, 0.3, 1.15) * (front ? 0.72 : 1));
     }
+  }
+  if (t.scrape > 0.3 && phys.speed > 3.2 && phys.contactSide) {
+    camState.shake = Math.max(camState.shake, 0.04 + t.scrape * 0.09);
+    run.scrapeAcc = (run.scrapeAcc || 0) + dt * (16 + 30 * t.scrape);
+    const side = phys.contactSide;
+    while (run.scrapeAcc >= 1) {
+      run.scrapeAcc -= 1;
+      const jitter = (Math.random() - 0.35) * 0.6;
+      const nx = -side * rx + fx * jitter, nz = -side * rz + fz * jitter;
+      smoke.sparkBurst(phys.contactX, phys.roadY + 0.4, phys.contactZ, nx, nz, 0.35 + t.scrape * 0.85);
+    }
+  } else {
+    run.scrapeAcc = 0;
   }
 }
 function updateCar(dt, input) {
@@ -32816,13 +34067,13 @@ function updateCar(dt, input) {
   const y = phys.roadY + 0.028;
   car.root.position.set(phys.x, y, phys.z);
   car.root.rotation.y = phys.yaw;
-  const heave = clamp2(phys.heave || 0, -0.05, 0.05);
+  const heave = clamp3(phys.heave || 0, -0.05, 0.05);
   car.rollS = phys.roll || 0;
   car.pitchS = phys.pitch || 0;
   car.model.rotation.z = car.rollS;
   car.model.rotation.x = car.pitchS;
   car.model.position.y = heave + Math.sin(run.time * 10.7) * 22e-4 + Math.sin(run.time * 17.3) * 1e-3;
-  car.rearSpin = (car.rearSpin || 0) + clamp2(phys.wheelSpin, 0, 2.2) * 22 * dt;
+  car.rearSpin = (car.rearSpin || 0) + clamp3(phys.wheelSpin, 0, 2.2) * 22 * dt;
   const vis = { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true };
   if (car.kind === "r34") updateR34Visual(car, dt, vis);
   else updateCarVisual(car, dt, vis);
@@ -32834,14 +34085,14 @@ function updateCamera(dt) {
   const yaw = phys.yaw;
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
   const speed = phys.speed;
-  const sn = clamp2(speed / 40, 0, 1);
+  const sn = clamp3(speed / 40, 0, 1);
   const baseY = phys.roadY;
   const tt = performance.now() * 1e-3;
-  const beta = clamp2(t.beta || 0, -1.05, 1.05);
-  const slide = clamp2(Math.abs(beta) / 0.45, 0, 1);
+  const beta = clamp3(t.beta || 0, -1.05, 1.05);
+  const slide = clamp3(Math.abs(beta) / 0.45, 0, 1);
   let courseYaw = yaw;
   if (t.vLong > 2.2 && !phys.reverse) courseYaw = Math.atan2(phys.vx, phys.vz);
-  const slideBlend = clamp2(slide * 1.15, 0, 1);
+  const slideBlend = clamp3(slide * 1.15, 0, 1);
   const targetYaw = yaw + angDiff(courseYaw, yaw) * (0.16 + 0.42 * slideBlend);
   if (cs.snap) cs.camYaw = targetYaw;
   const yawRate = cs.mode === 0 ? 4.6 : 6.2;
@@ -32874,10 +34125,10 @@ function updateCamera(dt) {
       cs.look.y += (ly - cs.look.y) * kl;
       cs.look.z += (lz - cs.look.z) * kl;
     }
-    cs.rollCam = lerp2(cs.rollCam, clamp2((phys.roll || 0) * 1.35, -0.075, 0.075), 1 - Math.exp(-dt * 8));
+    cs.rollCam = lerp2(cs.rollCam, clamp3((phys.roll || 0) * 1.35, -0.075, 0.075), 1 - Math.exp(-dt * 8));
     cs.fov = lerp2(cs.fov, mode.fov + sn * mode.fovAdd * 0.85 + slideBlend * 3.2 + cs.fovKick, 1 - Math.exp(-dt * 3.4));
   } else {
-    const sideLag = clamp2(beta * 1.25, -0.62, 0.62);
+    const sideLag = clamp3(beta * 1.25, -0.62, 0.62);
     const distBack = mode.back + sn * 0.95 + slideBlend * 0.42;
     const px = phys.x - Math.sin(cs.camYaw) * distBack + crx * sideLag * mode.side * 0.72;
     const pz = phys.z - Math.cos(cs.camYaw) * distBack + crz * sideLag * mode.side * 0.72;
@@ -32886,7 +34137,7 @@ function updateCamera(dt) {
       const loc = world.road.locate(px, pz, phys.s, camLoc);
       if (loc && loc.frame) camBase = loc.frame.y;
     }
-    const groundLift = clamp2(camBase - baseY, -2.2, 2.2);
+    const groundLift = clamp3(camBase - baseY, -2.2, 2.2);
     const py = camBase + mode.height + sn * 0.1 - groundLift * 0.22 + (phys.heave || 0) * 0.35 + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
     const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.55;
     const lookDist = mode.look + sn * 2.6;
@@ -32919,7 +34170,7 @@ function updateCamera(dt) {
       cs.look.z += (lz - cs.look.z) * kl;
       cs.look.y += (ly - cs.look.y) * kly;
     }
-    cs.rollCam = lerp2(cs.rollCam, clamp2((phys.roll || 0) * 0.42 + beta * 0.035, -0.05, 0.05), 1 - Math.exp(-dt * 6));
+    cs.rollCam = lerp2(cs.rollCam, clamp3((phys.roll || 0) * 0.42 + beta * 0.035, -0.05, 0.05), 1 - Math.exp(-dt * 6));
     cs.fov = lerp2(cs.fov, mode.fov + sn * mode.fovAdd + slideBlend * 4.4 + cs.fovKick, 1 - Math.exp(-dt * 3));
   }
   cs.shake = Math.max(0, cs.shake - dt * 2.4);
@@ -32930,6 +34181,37 @@ function updateCamera(dt) {
   cam.position.set(cs.pos.x + crx * ox * 0.55, cs.pos.y + oy, cs.pos.z + crz * ox * 0.55);
   cam.lookAt(cs.look.x + ox * 0.55, cs.look.y + oy * 0.8, cs.look.z);
   if (Math.abs(cs.rollCam) > 1e-4) cam.rotateZ(cs.rollCam);
+  if (camShift) {
+    camShift.t += Math.min(dt, 0.05);
+    const s = clamp3(camShift.t / camShift.dur, 0, 1);
+    const e = s * s * s * (s * (s * 6 - 15) + 10);
+    const yaw2 = phys.yaw, fx2 = Math.sin(yaw2), fz2 = Math.cos(yaw2), rx2 = -Math.cos(yaw2), rz2 = Math.sin(yaw2);
+    const dx = cs.pos.x - phys.x, dz = cs.pos.z - phys.z;
+    let th1 = Math.atan2(dx * rx2 + dz * rz2, dx * fx2 + dz * fz2);
+    if (th1 < 0) th1 += Math.PI * 2;
+    if (th1 < Math.PI * 0.6) th1 = Math.PI;
+    const r1 = Math.hypot(dx, dz), h1 = cs.pos.y - phys.roadY;
+    const bump = Math.sin(Math.PI * e);
+    const th = lerp2(camShift.theta0, th1, e) + bump * 0.32;
+    const rr = lerp2(camShift.r0, r1, e) + bump * 0.65;
+    const hh = lerp2(camShift.h0, h1, e) + bump * 0.28;
+    cam.position.set(
+      phys.x + fx2 * Math.cos(th) * rr + rx2 * Math.sin(th) * rr,
+      phys.roadY + hh,
+      phys.z + fz2 * Math.cos(th) * rr + rz2 * Math.sin(th) * rr
+    );
+    const lx0 = phys.x + fx2 * 0.5 + rx2 * 0.85, lz0 = phys.z + fz2 * 0.5 + rz2 * 0.85, ly0 = phys.roadY + 0.56;
+    cam.lookAt(lerp2(lx0, cs.look.x, e), lerp2(ly0, cs.look.y, e), lerp2(lz0, cs.look.z, e));
+    const roll = bump * 0.055;
+    if (roll > 1e-4) cam.rotateZ(roll);
+    cs.fov = lerp2(camShift.fov0, cs.fov, e);
+    if (s >= 1) {
+      camShift = null;
+      cs.snap = false;
+    }
+    cam.fov = cs.fov;
+    cam.updateProjectionMatrix();
+  }
   if (cs.freeCam) {
     cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz);
     cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz);
@@ -32939,11 +34221,11 @@ function updateCamera(dt) {
     cam.updateProjectionMatrix();
   }
   const gu = stage.grade.uniforms;
-  gu.uSpeed.value = clamp2((speed - 12) / 42, 0, 1) * 0.8;
+  gu.uSpeed.value = clamp3((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
 }
 function heaveClamped() {
-  return clamp2(phys.heave || 0, -0.05, 0.05);
+  return clamp3(phys.heave || 0, -0.05, 0.05);
 }
 var frameLog = [];
 function frame(nowMs) {
@@ -32955,17 +34237,32 @@ function frame(nowMs) {
   lastTime = now2;
   if (!(rawDt > 0)) rawDt = 0.016;
   if (rawDt > 0.1) rawDt = 0.1;
-  if (state === "title") return;
-  const fT0 = performance.now();
   const dt = Math.min(rawDt, 0.05);
-  const paused = garageOpen || debugPaused;
+  if (garageOpen) {
+    if (studio) {
+      studio.update(dt);
+      studio.render();
+    }
+    return;
+  }
+  if (state === "title") {
+    renderTitle(dt);
+    return;
+  }
+  const fT0 = performance.now();
+  const paused = debugPaused || pausedGame;
   const input = paused ? { throttle: 0, brake: 0, hand: 0, steer: 0 } : getInput();
+  let simInput = input;
+  if (camShift && !paused && !debugInput) {
+    const k = camShift.t / camShift.dur;
+    if (k < 0.8) simInput = { ...input, throttle: Math.max(input.throttle, 0.42 + 0.08 * Math.sin(k * Math.PI)) };
+  }
   if (!paused) {
     acc += dt;
     const FIXED = 1 / 60;
     let steps = 0;
     while (acc >= FIXED && steps < 4) {
-      phys.step(FIXED, input, world.road, phys.s);
+      phys.step(FIXED, simInput, world.road, phys.s);
       handleImpactEvents();
       acc -= FIXED;
       steps++;
@@ -32976,7 +34273,8 @@ function frame(nowMs) {
     emitEffects(dt);
   }
   world.update(phys.s);
-  updateCar(dt, input);
+  updateCar(dt, simInput);
+  smoke.floorY = phys.roadY + 0.03;
   smoke.update(paused ? dt * 0.4 : dt);
   const cameraUpdateDt = Math.max(dt, 1e-4);
   if (!camState._init) {
@@ -33002,15 +34300,16 @@ function frame(nowMs) {
     score: run.score + run.chain * mult,
     runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
     reverse: phys.reverse,
-    throttle: input.throttle
+    throttle: simInput.throttle
   });
   audio.update({
     rpm: phys.rpm,
-    throttle: input.throttle,
+    throttle: simInput.throttle,
     speed: phys.speed,
     slip: Math.abs(t.beta) * 2.4 + Math.max(0, t.wheelSpin) * 0.5 + (t.hand > 0.1 && phys.speed > 2 ? 0.45 : 0),
     reverse: phys.reverse
   }, dt);
+  if (stage.tailBurn) stage.tailBurn.boost = 1 + clamp3((t.brake || 0) * 1.1 + (t.hand || 0) * 0.7, 0, 1.2);
   stage.render(dt);
   frameLog.push({ gap: +frameGap.toFixed(1), cpu: +(performance.now() - fT0).toFixed(1) });
   if (frameLog.length > 60) frameLog.shift();
@@ -33043,6 +34342,12 @@ function applyQualityLevel() {
     if (stage.probe.enabled) stage.probe.timer = 1e9;
   }
   if (window.__touge) window.__touge.quality = qLevel;
+}
+function camYawSnap() {
+  camState.camYaw = phys.yaw;
+  camState.snap = true;
+  camState.shake = 0;
+  camShift = null;
 }
 var api = {
   ready: false,
@@ -33101,15 +34406,13 @@ var api = {
     phys.vz = Math.cos(phys.yaw) * speed;
     phys.s = s;
     phys.d = d;
-    camState.camYaw = phys.yaw;
-    camState.snap = true;
-    camState.shake = 0;
+    camYawSnap();
     world.update(s);
     acc = 0;
   },
   setQuality(q) {
     autoQuality = false;
-    qLevel = clamp2(q, 0, 2);
+    qLevel = clamp3(q, 0, 2);
     applyQualityLevel();
   },
   debug: {
@@ -33123,11 +34426,29 @@ var api = {
     pause(v) {
       debugPaused = !!v;
     },
+    setPause(v) {
+      setPaused(!!v);
+    },
+    quitToTitle() {
+      quitToTitle();
+    },
+    openGarage(v) {
+      toggleGarage(v === void 0 ? true : !!v);
+    },
+    setView(yaw, pitch, zoom) {
+      if (studio) studio.setView(yaw, pitch, zoom);
+    },
+    setBurn(v) {
+      if (stage.tailBurn) stage.tailBurn.gain = Math.max(0, +v || 0);
+    },
+    setCarGain(id, v) {
+      if (cars && cars[id]) cars[id].userData && (cars[id].userData.burnGain = v);
+    },
     setRefl(v) {
       reflMul = +v || 0;
     },
     camera(m) {
-      camState.mode = clamp2(m, 0, 2);
+      camState.mode = clamp3(m, 0, 2);
       camState.snap = true;
     },
     setCar(id) {
@@ -33163,6 +34484,21 @@ var api = {
     get frameLog() {
       return frameLog;
     },
+    get studio() {
+      return studio;
+    },
+    get pausedGame() {
+      return pausedGame;
+    },
+    get camShift() {
+      return camShift;
+    },
+    get titleTime() {
+      return titleTime;
+    },
+    setTitleTime(v) {
+      titleTime = +v || 0;
+    },
     setAutoQuality(v) {
       autoQuality = !!v;
     },
@@ -33176,10 +34512,19 @@ var api = {
         queue: world.queue.length,
         qLevel,
         pixelRatio: stage.pixelRatio,
+        tiles: world.tiles ? world.tiles.size : 0,
+        farQ: world._farQueue ? world._farQueue.length : 0,
         buildMs: Math.round(world.buildMs),
+        tileMs: Math.round(world._tileMs || 0),
         builds: world.buildCount,
         state,
-        paused: garageOpen,
+        paused: garageOpen || pausedGame || debugPaused,
+        pauseMenu: pausedGame,
+        garage: garageOpen,
+        car: activeCar,
+        mode: activeMode,
+        camShift: !!camShift,
+        burn: stage.tailBurn ? +(stage.tailBurn.gain * stage.tailBurn.carGain * stage.tailBurn.boost).toFixed(2) : 0,
         refl: `${stage.reflection.w}x${stage.reflection.h}@${stage.reflection.every} ${stage.reflection.lastMs.toFixed(1)}ms`,
         probe: `${stage.probe.lastMs.toFixed(1)}ms x${stage.probe.updates}`
       };
