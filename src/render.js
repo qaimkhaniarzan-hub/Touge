@@ -6,9 +6,15 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { shared } from './materials.js';
 
 export const FOG_COLOR = 0x87969a;
 export const FOG_DENSITY = 0.0058;
+
+// scratch objects for the planar-reflection camera (mirror across the local road plane) and the probe
+const _rp = new THREE.Vector3(), _rn = new THREE.Vector3(0, 1, 0);
+const _rcamPos = new THREE.Vector3(), _rlook = new THREE.Vector3(), _rtarget = new THREE.Vector3(), _rview = new THREE.Vector3();
+const _rrot = new THREE.Matrix4(), _rplane = new THREE.Plane(), _rclip = new THREE.Vector4(), _rq = new THREE.Vector4();
 
 // ------------------------------------------------------------------ procedural overcast sky dome
 const SkyShader = {
@@ -217,6 +223,24 @@ export class StageRenderer {
     this.smaaPass = null;
     this.envRT = null;
     this.envTexture = null;
+
+    // ---- planar reflection for the wet road: the pass is mirrored about the road plane under the car
+    // and rendered into a small HDR target after the main pass; the road shader samples it next frame
+    // with ripple distortion and a roughness-dependent vertical smear.
+    this.reflection = {
+      enabled: false, rt: null, w: 0, h: 0, scale: 0.42, every: 1, frame: 0, updates: 0,
+      cam: new THREE.PerspectiveCamera(57, 16 / 9, 0.12, 250),
+      matrix: new THREE.Matrix4(),
+      planeY: 0, ox: 0, oz: 0, strength: 1.0, far: 250,
+      hide: [], onHide: null, lastMs: 0,
+    };
+    // ---- dynamic environment probe for car paint / glass: a tiny cube capture turned into a PMREM
+    // (CubeUV height 256, material envMap swapped before warm-up so nothing recompiles at runtime)
+    this.probe = {
+      ready: false, cubeRT: null, cam: null, pmrem: null, rt: null, texture: null,
+      size: 64, interval: 0.65, timer: 0, lastX: 1e9, lastY: 1e9, lastZ: 1e9,
+      hide: [], onHide: null, updates: 0, lastMs: 0, enabled: false,
+    };
   }
 
   async loadEnvironment(url, manager) {
@@ -278,6 +302,13 @@ export class StageRenderer {
       this.sun.shadow.mapSize.set(size, size);
     }
     this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
+    const R = this.reflection;
+    if (R) {
+      R.scale = q === 2 ? 0.50 : (q === 1 ? 0.42 : 0.34);
+      // low tier refreshes the mirror every second frame (the blur hides the one-frame cadence)
+      R.every = q === 2 ? 1 : (q === 1 ? 1 : 2);
+      if (this.width > 2) this._sizeReflection();
+    }
   }
 
   setQuality(q) { this.quality = Math.max(0, Math.min(2, q)); this._applyQuality(); }
@@ -310,6 +341,125 @@ export class StageRenderer {
     this._applyQuality();
   }
 
+  _sizeReflection() {
+    const R = this.reflection;
+    if (!R) return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const w = Math.max(96, Math.round(size.x * R.scale));
+    const h = Math.max(64, Math.round(size.y * R.scale));
+    if (R.rt && R.w === w && R.h === h) return;
+    if (R.rt) R.rt.dispose();
+    R.rt = new THREE.WebGLRenderTarget(w, h, {
+      type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
+    });
+    R.rt.texture.name = 'planarReflection';
+    R.w = w; R.h = h;
+    shared.uReflMap.value = R.rt.texture;
+  }
+
+  _renderReflection() {
+    const R = this.reflection, cam = this.camera, rc = R.cam, r = this.renderer;
+    if (!R.rt) this._sizeReflection();
+    if (!R.rt) return;
+    cam.updateMatrixWorld();
+    _rp.set(R.ox, R.planeY, R.oz);
+    cam.getWorldPosition(_rcamPos);
+    _rrot.extractRotation(cam.matrixWorld);
+    // mirror the camera position, view target and up vector across the plane y = planeY
+    _rview.subVectors(_rp, _rcamPos).reflect(_rn).negate().add(_rp);
+    _rlook.set(0, 0, -1).applyMatrix4(_rrot).add(_rcamPos);
+    _rtarget.subVectors(_rp, _rlook).reflect(_rn).negate().add(_rp);
+    rc.position.copy(_rview);
+    rc.up.set(0, 1, 0).applyMatrix4(_rrot).reflect(_rn);
+    rc.lookAt(_rtarget);
+    rc.near = cam.near; rc.far = R.far;
+    rc.updateMatrixWorld();
+    rc.matrixWorldInverse.copy(rc.matrixWorld).invert();
+    rc.projectionMatrix.copy(cam.projectionMatrix);
+    // oblique near plane at the mirror: geometry below the road is clipped, not mirrored on top
+    _rplane.setFromNormalAndCoplanarPoint(_rn, _rp).applyMatrix4(rc.matrixWorldInverse);
+    _rclip.set(_rplane.normal.x, _rplane.normal.y, _rplane.normal.z, _rplane.constant);
+    const pm = rc.projectionMatrix.elements;
+    _rq.x = (Math.sign(_rclip.x) + pm[8]) / pm[0];
+    _rq.y = (Math.sign(_rclip.y) + pm[9]) / pm[5];
+    _rq.z = -1.0;
+    _rq.w = (1.0 + pm[10]) / pm[14];
+    _rclip.multiplyScalar(2.0 / _rclip.dot(_rq));
+    pm[2] = _rclip.x; pm[6] = _rclip.y; pm[10] = _rclip.z + 1.0 - 0.003; pm[14] = _rclip.w;
+    rc.projectionMatrixInverse.copy(rc.projectionMatrix).invert();
+
+    const hid = [];
+    for (const o of R.hide) if (o && o.visible) { o.visible = false; hid.push(o); }
+    if (R.onHide) R.onHide(true);
+    const prevAuto = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
+    const t0 = performance.now();
+    r.setRenderTarget(R.rt);
+    r.render(this.scene, rc);
+    r.setRenderTarget(null);
+    r.shadowMap.autoUpdate = prevAuto;
+    if (R.onHide) R.onHide(false);
+    for (const o of hid) o.visible = true;
+    R.lastMs = performance.now() - t0;
+    R.updates++;
+
+    R.matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    R.matrix.multiply(rc.projectionMatrix);
+    R.matrix.multiply(rc.matrixWorldInverse);
+    shared.uReflMatrix.value.copy(R.matrix);
+    shared.uReflOrigin.value.set(R.ox, R.planeY, R.oz);
+    shared.uReflParams.value.set(R.strength, 1 / R.w, 1 / R.h, R.planeY);
+  }
+
+  initProbe() {
+    const P = this.probe;
+    if (P.ready) return P.texture;
+    const r = this.renderer, cs = P.size;
+    P.cubeRT = new THREE.WebGLCubeRenderTarget(cs, {
+      type: THREE.HalfFloatType, format: THREE.RGBAFormat, generateMipmaps: false,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    });
+    P.cubeRT.texture.name = 'probeCube';
+    P.cam = new THREE.CubeCamera(0.35, 320, P.cubeRT);
+    P.pmrem = new THREE.PMREMGenerator(r);
+    // touch every face so the cube texture exists, then prime the CubeUV target so the car materials can
+    // be compiled against its texture during warm-up (same 256 px CubeUV layout on every later update)
+    const prev = r.getRenderTarget();
+    for (let f = 0; f < 6; f++) { r.setRenderTarget(P.cubeRT, f); r.clear(true, true, true); }
+    r.setRenderTarget(prev);
+    P.rt = P.pmrem.fromCubemap(P.cubeRT.texture);
+    P.texture = P.rt.texture;
+    P.texture.name = 'probePMREM';
+    P.ready = true;
+    return P.texture;
+  }
+
+  // Capture the surroundings around (x, y, z) into the car paint probe. Call at a modest cadence.
+  updateProbe(scene, x, y, z) {
+    const P = this.probe, r = this.renderer;
+    if (!P.ready) return false;
+    const t0 = performance.now();
+    P.cam.position.set(x, y, z);
+    P.cam.updateMatrixWorld(true);
+    const hid = [];
+    for (const o of P.hide) if (o && o.visible) { o.visible = false; hid.push(o); }
+    if (P.onHide) P.onHide(true);
+    const prevAuto = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
+    const sx = this.sky.position.x, sz = this.sky.position.z;
+    this.sky.position.set(x, 0, z);
+    P.cam.update(r, scene);
+    this.sky.position.set(sx, 0, sz);
+    r.shadowMap.autoUpdate = prevAuto;
+    if (P.onHide) P.onHide(false);
+    for (const o of hid) o.visible = true;
+    P.rt = P.pmrem.fromCubemap(P.cubeRT.texture, P.rt);
+    P.texture = P.rt.texture;
+    P.lastX = x; P.lastY = y; P.lastZ = z;
+    P.updates++; P.lastMs = performance.now() - t0;
+    return true;
+  }
+
   resize(w, h) {
     this.width = w; this.height = h;
     this.camera.aspect = w / Math.max(1, h);
@@ -322,6 +472,7 @@ export class StageRenderer {
       this.composer.setSize(w, h);
       this.grade.uniforms.uAspect.value = w / Math.max(1, h);
     }
+    this._sizeReflection();
   }
 
   setPixelRatio(pr) { this.pixelRatio = pr; this.resize(this.width, this.height); }
@@ -340,5 +491,11 @@ export class StageRenderer {
     this.sky.position.set(this.camera.position.x, 0, this.camera.position.z);
     this.renderer.info.reset();
     this.composer.render(dt);
+    // planar mirror for the next frame (kept out of the main HDR buffer's pass list on purpose)
+    const R = this.reflection;
+    if (R && R.enabled && R.rt) {
+      if (R.every <= 1 || (R.frame % R.every) === 0) this._renderReflection();
+      R.frame++;
+    }
   }
 }

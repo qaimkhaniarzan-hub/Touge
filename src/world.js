@@ -301,6 +301,7 @@ export class WorldStreamer {
     scene.add(this.group);
     this.chunks = new Map();
     this.queue = [];
+    this.roadMeshes = new Set();   // road ribbons hidden while the planar road mirror is rendered
     this.seed = 0; this.road = null;
     this._rf = {};
     this._rf2 = {};
@@ -437,9 +438,16 @@ export class WorldStreamer {
   _disposeChunk(ch) {
     this.group.remove(ch.group);
     ch.group.traverse((o) => {
+      if (o.name === 'road') this.roadMeshes.delete(o);
       if (o.isInstancedMesh) o.dispose();
       if (o.isMesh && o.geometry && o.geometry.userData && o.geometry.userData.owned !== false && !o.geometry.userData.shared) o.geometry.dispose();
     });
+  }
+
+  // Hide the road ribbons while the mirrored reflection pass is rendered (avoids sampling the
+  // reflection target from inside the road shader and keeps the wet film out of the mirror image).
+  setReflectionPass(on) {
+    for (const m of this.roadMeshes) m.visible = !on;
   }
 
   // Instanced three-tier tree set (near cards + trunk / mid cards / far solid crowns).
@@ -525,6 +533,7 @@ export class WorldStreamer {
       const mesh = new THREE.Mesh(g, kit.roadMat);
       mesh.receiveShadow = true; mesh.name = 'road';
       group.add(mesh);
+      this.roadMeshes.add(mesh);
     }
     lap('road');
 

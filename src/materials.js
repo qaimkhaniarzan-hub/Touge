@@ -31,6 +31,12 @@ export const shared = {
   uGrassTint: { value: new THREE.Color(1, 1, 1) },  // per-mode terrain albedo multiplier
   uBright: { value: 0 },     // per-mode albedo lift (sunlit fuji morning vs brooding rain)
   uHeadlights: { value: 1 },
+  // planar reflection of the pass rendered by StageRenderer (bound to the composer's road shader)
+  uReflMap: { value: null },
+  uReflMatrix: { value: new THREE.Matrix4() },
+  uReflOrigin: { value: new THREE.Vector3() },
+  // x = strength (0 disables), y = 1/width, z = 1/height, w = mirror plane height
+  uReflParams: { value: new THREE.Vector4(0, 1, 1, 0) },
 };
 
 function loadTex(manager, url, srgb = false, repeat = true, aniso = 8) {
@@ -56,17 +62,20 @@ export function createRoadMaterial(manager) {
   });
   const uniforms = {
     uTime: shared.uTime, uRain: shared.uRain, uWet: shared.uWet, uPetal: shared.uPetal, uBright: shared.uBright,
+    uReflMap: shared.uReflMap, uReflMatrix: shared.uReflMatrix, uReflOrigin: shared.uReflOrigin, uReflParams: shared.uReflParams,
     uPatches: { value: patches },
   };
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
     for (const k of Object.keys(uniforms)) shader.uniforms[k] = uniforms[k];
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;\nvarying vec3 vReflW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;\nvReflW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uTime, uRain, uWet, uPetal, uBright; uniform sampler2D uPatches; varying vec2 vRoad;
+uniform float uTime, uRain, uWet, uPetal, uBright; uniform sampler2D uPatches;
+uniform sampler2D uReflMap; uniform mat4 uReflMatrix; uniform vec3 uReflOrigin; uniform vec4 uReflParams;
+varying vec2 vRoad; varying vec3 vReflW;
 float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo, g_petal, g_tar;
 ${NOISE_GLSL}`)
       .replace('#include <map_fragment>', /* glsl */`#include <map_fragment>
@@ -193,16 +202,52 @@ ${NOISE_GLSL}`)
   normal = normalize(normal + (viewMatrix * vec4(pw, 0.0)).xyz * (g_puddle * 1.0 + g_wet * 0.08));
 }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-  // wet-road mirror sheen: standing water picks up a strong grazing-angle sky reflection.
-  // A Fresnel-style boost makes puddles flash bright white-blue as the camera drops toward the surface.
+  // wet-road mirror sheen: Fresnel-style grazing lift on top of the IBL, then the real-time planar
+  // reflection (car, lamps, guardrail, trees, sky) is blended in where the film of water is strong.
   {
-    float grazing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+    vec3 Vw = normalize(vViewPosition);
+    float NdotV = clamp(dot(Vw, normal), 0.0, 1.0);
+    float grazing = pow(1.0 - NdotV, 3.0);
     float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
-    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.62 + grazing * 1.05) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
-    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.13 + g_wet * 0.045) * (0.45 + 0.55 * uWet);
+    reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.50 + grazing * 0.80) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
+    reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.06 + g_wet * 0.02) * (0.45 + 0.55 * uWet);
+    if (uReflParams.x > 0.001) {
+      vec4 rc = uReflMatrix * vec4(vReflW, 1.0);
+      vec2 ruv = rc.xy / max(rc.w, 0.0001);
+      float dc = length(vReflW.xz - uReflOrigin.xz);
+      float dy = abs(vReflW.y - uReflParams.w);
+      float rFade = (1.0 - smoothstep(19.0, 46.0, dc)) * (1.0 - smoothstep(0.10, 1.15, dy));
+      float wetN = g_puddle * 1.0 + g_wet * 0.50 + g_tar * g_wet * 0.55 + g_paint * g_wet * 0.28 + g_trk * g_wet * 0.20;
+      wetN *= (1.0 - g_edge * 0.85) * (1.0 - g_petal * 0.72) * (1.0 - g_halo * 0.2);
+      float Fw = 0.035 + 0.965 * pow(1.0 - NdotV, 3.4);
+      float rW = clamp(wetN * rFade * uReflParams.x * (0.30 + 0.82 * Fw), 0.0, 0.93);
+      if (rW > 0.002 && rc.w > 0.0) {
+        // the surface normal bends the reflected ray (rain ripples, puddle waves, asphalt grain)
+        vec2 rdist = normal.xy * vec2(0.024, 0.044) * (g_wet * 0.55 + g_puddle * 0.85);
+        // standing water is glassy; thin wet film smears the mirror vertically
+        float roughF = 1.0 - clamp(g_puddle * 1.3, 0.0, 1.0);
+        float rBlur = mix(0.0032, 0.0240, roughF) * (1.15 - 0.30 * clamp(g_wet, 0.0, 1.0));
+        vec2 ruv0 = ruv + rdist;
+        vec3 refl = vec3(0.0);
+        float wsum = 0.0;
+        for (int i = -2; i <= 2; i++) {
+          float fi = float(i);
+          float wgt = 1.0 - 0.16 * abs(fi);
+          vec2 suv = ruv0 + vec2(0.0, fi * rBlur * 0.5);
+          float inb = smoothstep(0.0, 0.03, suv.x) * smoothstep(0.0, 0.03, 1.0 - suv.x)
+                    * smoothstep(0.0, 0.03, suv.y) * smoothstep(0.0, 0.03, 1.0 - suv.y);
+          refl += texture2D(uReflMap, clamp(suv, vec2(0.0), vec2(1.0))).rgb * (wgt * inb);
+          wsum += wgt;
+        }
+        refl /= max(wsum, 0.001);
+        // the water film cools the image a touch; thick puddles mirror almost neutrally
+        refl *= mix(vec3(0.80, 0.89, 1.0), vec3(0.96, 0.98, 1.0), clamp(g_puddle, 0.0, 1.0));
+        reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, refl, rW);
+      }
+    }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v9';
+  mat.customProgramCacheKey = () => 'touge-road-v10';
   return mat;
 }
 

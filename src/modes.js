@@ -16,6 +16,7 @@ export const MODES = {
     rim: { color: 0x93adbc, intensity: 0.30 },
     rain: 1.0,          // falling rain / splashes
     wet: 1.0,           // road wetness & standing water
+    refl: 1.0,          // strength of the planar road mirror (0..1)
     petals: 0.0,        // airborne petals
     petalFloor: 0.0,    // petal drifts on tarmac, banks and verges
     sakura: 0.0,
@@ -43,6 +44,7 @@ export const MODES = {
     rim: { color: 0xc9abc6, intensity: 0.34 },
     rain: 0.30,
     wet: 0.86,
+    refl: 0.92,
     petals: 1.0,
     petalFloor: 1.0,
     sakura: 1.0,
@@ -70,6 +72,7 @@ export const MODES = {
     rim: { color: 0x9fc6ff, intensity: 0.26 },
     rain: 0.0,
     wet: 0.62,
+    refl: 0.74,
     petals: 0.24,
     petalFloor: 0.30,
     sakura: 0.0,
