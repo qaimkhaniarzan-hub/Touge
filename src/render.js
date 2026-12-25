@@ -304,9 +304,9 @@ export class StageRenderer {
     this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
     const R = this.reflection;
     if (R) {
-      R.scale = q === 2 ? 0.50 : (q === 1 ? 0.42 : 0.34);
-      // low tier refreshes the mirror every second frame (the blur hides the one-frame cadence)
-      R.every = q === 2 ? 1 : (q === 1 ? 1 : 2);
+      // the mirror is blurred by the road shader, so it is rendered small and refreshed at 1/2..1/4 cadence
+      R.scale = q === 2 ? 0.40 : (q === 1 ? 0.34 : 0.28);
+      R.every = q === 2 ? 2 : (q === 1 ? 3 : 4);
       if (this.width > 2) this._sizeReflection();
     }
   }
@@ -494,8 +494,12 @@ export class StageRenderer {
     // planar mirror for the next frame (kept out of the main HDR buffer's pass list on purpose)
     const R = this.reflection;
     if (R && R.enabled && R.rt) {
+      // the mirror is auxiliary work: keep renderer.info reporting the visible frame only
+      const info = this.renderer.info.render;
+      const calls = info.calls, tris = info.triangles, pts = info.points, lines = info.lines;
       if (R.every <= 1 || (R.frame % R.every) === 0) this._renderReflection();
       R.frame++;
+      info.calls = calls; info.triangles = tris; info.points = pts; info.lines = lines;
     }
   }
 }

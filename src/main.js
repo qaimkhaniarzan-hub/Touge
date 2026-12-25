@@ -104,9 +104,12 @@ async function boot() {
   applyMode(initialMode, { rebuild: false, silent: true });
   updateCamera(0.016);
   wireUi();
+  setupReflections();
   bootLog.world = Math.round(performance.now() - bootT0);
   ui.setLoading('WARMING THE ENGINE');
   await warmupRender();
+  stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
+  stage.probe.timer = 0;
   updateCamera(0.016);
   bootLog.warm = Math.round(performance.now() - bootT0);
 
@@ -200,6 +203,61 @@ function queueWarmup() {
   return p;
 }
 
+// ------------------------------------------------------------------ reflections (planar road mirror + car probe)
+function applyProbeToCars(tex) {
+  // Swap the car materials' environment from the misty HDRI to the live cube probe captured around
+  // the car. Done before warm-up so the smaller CubeUV layout compiles once and never recompiles.
+  for (const id of ['ae86', 'r34']) {
+    const c = cars[id]; if (!c) continue;
+    c.root.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (m && m.isMeshStandardMaterial && !m.userData.probeApplied) {
+          m.userData.probeApplied = true;
+          m.userData.baseEnvIntensity = m.envMapIntensity;
+          m.envMap = tex;
+          m.envMapIntensity = m.envMapIntensity * 1.18;
+        }
+      }
+    });
+  }
+}
+
+function setupReflections() {
+  const R = stage.reflection;
+  R.enabled = true;
+  R.onHide = (on) => {
+    world.setReflectionPass(on);
+    weather.group.visible = !on;
+    smoke.mesh.visible = !on; smoke.sparkPoints.visible = !on;
+    if (car && car.blob) car.blob.visible = !on;
+  };
+  const P = stage.probe;
+  const tex = stage.initProbe();
+  if (tex) applyProbeToCars(tex);
+  P.enabled = qLevel < 2;
+  P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints];
+  P.onHide = (on) => world.setProbePass(on);
+  syncReflection(0);
+}
+
+function syncReflection(dt) {
+  const R = stage.reflection, P = stage.probe;
+  R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
+  R.strength = MODES[activeMode].refl ?? 1.0;
+  shared.uReflParams.value.x = R.strength;
+  if (P.enabled && P.ready) {
+    P.timer += dt;
+    const interval = qLevel === 0 ? 0.9 : 1.9;
+    const reach = qLevel === 0 ? 14 : 24;
+    const moved = Math.hypot(phys.x - P.lastX, phys.z - P.lastZ);
+    if (P.timer >= interval || moved > reach) {
+      if (stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z)) P.timer = 0;
+    }
+  }
+}
+
 // ------------------------------------------------------------------ scenery modes
 function buildModeButtons() {
   const box = document.getElementById('modeSelect');
@@ -252,6 +310,7 @@ function applyMode(id, opts = {}) {
     shared.uBright.value = m.bright ?? 0;
   }
   syncModeUi();
+  if (stage && stage.probe && stage.probe.ready) stage.probe.timer = 1e9;
   try { localStorage.setItem('tougeMode', id); } catch (e) {}
   // a title-screen mode click rebuilds the world with new materials: warm them before START is pressed
   if (changed && state === 'title' && ready && opts.rebuild !== false) queueWarmup();
@@ -384,6 +443,7 @@ function setCar(id) {
   const st = document.getElementById('garageCarStatus');
   if (st) st.innerHTML = CAR_BLURB[id]();
   camState.snap = true;
+  if (stage.probe && stage.probe.ready) stage.probe.timer = 1e9;
   try { localStorage.setItem('tougeCar', id); } catch (e) {}
 }
 let muted = false;
@@ -756,6 +816,7 @@ function frame(nowMs) {
   weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+  syncReflection(paused ? 0 : dt);
   shared.uTime.value = performance.now() * 0.001;
   const blur = stage.grade.uniforms.uFlash;
   blur.value = Math.max(0, blur.value - dt * 2.6);
@@ -796,6 +857,11 @@ function applyQualityLevel() {
   if (qLevel === 0) { stage.setPixelRatio(Math.min(dpr, 1.0)); stage.setQuality(2); }
   else if (qLevel === 1) { stage.setPixelRatio(Math.min(dpr, 1.0) * 0.84); stage.setQuality(1); }
   else { stage.setPixelRatio(0.72); stage.setQuality(0); }
+  // low tier rides on the baked pass environment (the cube probe is too costly per update there)
+  if (stage.probe) {
+    stage.probe.enabled = qLevel < 2;
+    if (stage.probe.enabled) stage.probe.timer = 1e9;
+  }
   if (window.__touge) window.__touge.quality = qLevel;
 }
 
@@ -859,6 +925,8 @@ const api = {
         calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles,
         chunks: world.chunks.size, queue: world.queue.length, qLevel, pixelRatio: stage.pixelRatio,
         buildMs: Math.round(world.buildMs), builds: world.buildCount, state, paused: garageOpen,
+        refl: `${stage.reflection.w}x${stage.reflection.h}@${stage.reflection.every} ${stage.reflection.lastMs.toFixed(1)}ms`,
+        probe: `${stage.probe.lastMs.toFixed(1)}ms x${stage.probe.updates}`,
       };
     },
     snapshot() {

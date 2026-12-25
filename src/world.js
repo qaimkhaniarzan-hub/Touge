@@ -430,6 +430,22 @@ export class WorldStreamer {
         }
       }
       for (const m of ch.nearOnly) m.visible = near;
+      ch.nearFlag = near; ch.midFlag = mid;
+    }
+  }
+
+  // Reflection / probe passes are tiny and heavily blurred, so drop the expensive near-field dressing
+  // (dense boughs, ferns, grass tufts, small rocks) and keep the mid/far silhouettes, guardrail,
+  // terrain and sky. Cuts the auxiliary passes to roughly a third of the visible triangle load.
+  _applyAuxLods(active) {
+    for (const [, ch] of this.chunks) {
+      for (const m of ch.nearOnly) m.visible = active ? false : !!ch.nearFlag;
+      if (!ch.lods) continue;
+      for (const set of ch.lods) {
+        for (const o of set.near) o.im.visible = active ? false : !!ch.nearFlag;
+        for (const o of set.mid) o.im.visible = active ? !!ch.midFlag : (!ch.nearFlag && !!ch.midFlag);
+        for (const o of set.far) o.im.visible = active ? !ch.midFlag : (!ch.nearFlag && !ch.midFlag);
+      }
     }
   }
 
@@ -447,7 +463,16 @@ export class WorldStreamer {
   // Hide the road ribbons while the mirrored reflection pass is rendered (avoids sampling the
   // reflection target from inside the road shader and keeps the wet film out of the mirror image).
   setReflectionPass(on) {
+    this._applyAuxLods(on);
     for (const m of this.roadMeshes) m.visible = !on;
+    this.auxRefl = on;
+  }
+
+  // Lighter dressing while the car environment cube is captured (keeps the road so the probe's
+  // lower hemisphere is not black, but drops the near-field vegetation the 64 px faces can't show).
+  setProbePass(on) {
+    this._applyAuxLods(on);
+    if (!this.auxRefl) for (const m of this.roadMeshes) m.visible = true;
   }
 
   // Instanced three-tier tree set (near cards + trunk / mid cards / far solid crowns).
