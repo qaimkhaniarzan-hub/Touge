@@ -32308,12 +32308,14 @@ function setupReflections() {
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
 }
+var reflMul = 1;
 function syncReflection(dt) {
   const R = stage.reflection, P = stage.probe;
   R.planeY = phys.roadY + 0.028;
   R.ox = phys.x;
   R.oz = phys.z;
-  R.strength = MODES[activeMode].refl ?? 1;
+  R.strength = (MODES[activeMode].refl ?? 1) * reflMul;
+  R.enabled = reflMul > 0;
   shared.uReflParams.value.x = R.strength;
   if (P.enabled && P.ready) {
     P.timer += dt;
@@ -33120,6 +33122,9 @@ var api = {
     },
     pause(v) {
       debugPaused = !!v;
+    },
+    setRefl(v) {
+      reflMul = +v || 0;
     },
     camera(m) {
       camState.mode = clamp2(m, 0, 2);
