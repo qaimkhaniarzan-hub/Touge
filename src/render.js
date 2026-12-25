@@ -264,11 +264,18 @@ export class StageRenderer {
       this.bloomPass.enabled = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
-    this.renderer.shadowMap.enabled = q >= 1;
+    // Shadows stay enabled on every tier: toggling them flips USE_SHADOWMAP in every material and
+    // would force the driver to recompile the whole scene when adaptive quality steps down.
+    // Low tier simply renders a smaller shadow map.
+    this.renderer.shadowMap.enabled = true;
     if (this.sun) {
-      this.sun.castShadow = q >= 1;
-      this.sun.shadow.mapSize.set(q === 2 ? 1024 : 512, q === 2 ? 1024 : 512);
-      if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+      this.sun.castShadow = true;
+      const size = q === 2 ? 1024 : 512;
+      if (this._shadowSize !== size) {
+        if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+        this._shadowSize = size;
+      }
+      this.sun.shadow.mapSize.set(size, size);
     }
     this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
   }

@@ -25,7 +25,7 @@ export const MODES = {
     floor: 0x62777a,
     ridgeTint: [1.0, 1.0, 1.0],
     ridgeScale: 1.0,
-    terrainTint: [1.0, 1.0, 1.0],
+    terrainTint: [0.64, 0.72, 0.62],
     bright: 0.0,
     bloom: 1.0,
     grade: { sat: 1.10, shadow: [0.90, 0.985, 1.075], high: [1.045, 1.012, 0.955], lift: [0.004, 0.008, 0.010], contrast: 1.045, vig: 0.76 },
