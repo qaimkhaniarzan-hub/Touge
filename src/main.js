@@ -6,6 +6,7 @@ import { loadR34, updateR34Visual } from './r34.js';
 import { CarPhysics } from './physics.js';
 import { Weather } from './weather.js';
 import { SmokeSystem } from './smoke.js';
+import { TailTrail } from './trails.js';
 import { GameAudio } from './audio.js';
 import { UI } from './ui.js';
 import { MODES, MODE_ORDER } from './modes.js';
@@ -27,7 +28,7 @@ let pausedGame = false;
 let studio = null;
 let camShift = null;          // front-hero → chase camera glide started by START DESCENT
 let titleTime = 0;
-let world, weather, smoke, car, cars, activeCar, audio, phys;
+let world, weather, smoke, trail, car, cars, activeCar, audio, phys;
 let debugInput = null;
 let activeMode = 'pine';
 const camLoc = {};
@@ -97,7 +98,8 @@ function renderTitle(dt) {
   shared.uTime.value = performance.now() * 0.001;
   const gu = stage.grade.uniforms; gu.uSpeed.value = 0; gu.uTime.value = shared.uTime.value;
   const blur = gu.uFlash; blur.value = Math.max(0, blur.value - dt * 2.6);
-  if (stage.tailBurn) { stage.tailBurn.boost = 1.0; }
+  // let any trail left over from the run fade out on the tarmac behind the title car
+  if (trail) trail.update(dt, null);
   stage.render(dt);
 }
 function startHeroCamShift() {
@@ -150,6 +152,7 @@ async function boot() {
   world = new WorldStreamer(scene, kit, assets);
   weather = new Weather(scene);
   smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
+  trail = new TailTrail(scene);
   cars = { ae86: carAsset, r34: r34Asset };
   scene.add(carAsset.root, r34Asset.root);
   audio = new GameAudio();
@@ -201,7 +204,7 @@ async function boot() {
   ui.showScreen('startScreen', true);
   ui.showHud(false);
   const audioStatus = document.getElementById('garageAudioStatus');
-  if (audioStatus) audioStatus.textContent = 'No soundtrack loaded. The live 4A-GE, tire squeal, wind and rain are synthesised in the browser.';
+  if (audioStatus) audioStatus.textContent = 'Synth engine, wind and tyres.';
   ready = true;
   api.ready = true;
   window.TOUGE_READY = true;
@@ -316,13 +319,14 @@ function setupReflections() {
     world.setReflectionPass(on);
     weather.group.visible = !on;
     smoke.mesh.visible = !on; smoke.sparkPoints.visible = !on;
+    if (trail) trail.mesh.visible = !on;
     if (car && car.blob) car.blob.visible = !on;
   };
   const P = stage.probe;
   const tex = stage.initProbe();
   if (tex) applyProbeToCars(tex);
   P.enabled = qLevel < 2;
-  P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints];
+  P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
 }
@@ -359,7 +363,8 @@ function buildModeButtons() {
       b.type = 'button';
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', id === activeMode ? 'true' : 'false');
-      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.desc}</span>`;
+      b.title = m.desc;
+      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.short}</span>`;
       b.addEventListener('click', () => { applyMode(id); b.blur(); });
       box.appendChild(b);
     }
@@ -422,6 +427,7 @@ function newRun(seed) {
   camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0; camState.fov = CAMS[camState.mode].fov;
   camState.fovKick = 0; camState.rollCam = 0; camState._wasShifting = false;
   if (smoke) smoke.clear();
+  if (trail) trail.clear();
   if (ui) {
     ui._last.score = ''; ui._last.time = ''; ui._last.runFill = -1; ui._last.rpm = ''; ui._last.speed = ''; ui._last.gear = '';
     ui.updateHud({ rpm: phys.rpm, gear: phys.gear, kmh: 0, time: 0, score: 0, runFill: 0, reverse: false, throttle: 0 });
@@ -566,20 +572,18 @@ window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; }
 // ------------------------------------------------------------------ garage / audio wiring
 const CAR_BLURB = {
   ae86: () => {
-    const c = cars ? cars.ae86 : null;
-    return `1985 <b>Toyota Sprinter Trueno AE86</b> · panda livery, pop-up lamps, 4A-GE screamer, welded rear diff. <b>${Math.round((c && c.triCount) || 0).toLocaleString()}</b> triangles loaded.`;
+    return '1985 <b>Sprinter Trueno AE86</b> · panda livery, welded diff.';
   },
   r34: () => {
-    const c = cars ? cars.r34 : null;
-    return `2001 <b>Nissan Skyline GT-R R34 V·spec II</b> · Bayside Blue pearl, RB26DETT twin-turbo, Brembo gold calipers, carbon aero. <b>${Math.round((c && c.triCount) || 0).toLocaleString()}</b> triangles loaded. <span style="opacity:.72">Model &amp; maps: Diffusion Studio “Fuji Drift” (MIT).</span>`;
+    return '2001 <b>Skyline GT-R R34</b> · Bayside Blue. Model &amp; maps: Diffusion Studio (MIT).';
   },
 };
-// per-car strength of the tail-lamp screen burn (the AE86's red lamps burn in strongest)
-const BURN_DEFAULT = { ae86: 1.0, r34: 0.55 };
-const burnGainOverride = {};
-function carBurnGain(id) {
-  const g = burnGainOverride[id];
-  return typeof g === 'number' ? g : (BURN_DEFAULT[id] ?? 0.75);
+// per-car strength of the tail-lamp light trail (the AE86's red lamps leave the strongest smear)
+const TRAIL_DEFAULT = { ae86: 1.0, r34: 0.55 };
+const trailGainOverride = {};
+function carTrailGain(id) {
+  const g = trailGainOverride[id];
+  return typeof g === 'number' ? g : (TRAIL_DEFAULT[id] ?? 0.75);
 }
 function setCar(id) {
   if (!cars || !cars[id]) return;
@@ -595,7 +599,7 @@ function setCar(id) {
     }
   }
   if (studio && garageOpen) studio.switchCar(car);
-  if (stage && stage.tailBurn) stage.tailBurn.carGain = carBurnGain(id);
+  if (trail) { trail.setCar(id); trail.carGain = carTrailGain(id); }
   const ae = document.getElementById('carAe86Btn'), r34 = document.getElementById('carR34Btn');
   if (ae) ae.classList.toggle('on', id === 'ae86');
   if (r34) r34.classList.toggle('on', id === 'r34');
@@ -675,7 +679,7 @@ function wireUi() {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     audio.start(); audio.loadMusicFile(f);
-    document.getElementById('garageAudioStatus').textContent = `Now playing: ${f.name} (looped, through the master bus).`;
+    document.getElementById('garageAudioStatus').textContent = `Now playing: ${f.name}`;
     ui.toast('SOUNDTRACK LOADED', true);
     e.target.value = '';
   });
@@ -693,7 +697,7 @@ function wireUi() {
     audio.start();
     audio.stopMusic();
     ui.toast('SYNTH ENGINE ONLY', true);
-    document.getElementById('garageAudioStatus').textContent = 'Synth only. The 4A-GE, tyres, wind and rain are synthesised live.';
+    document.getElementById('garageAudioStatus').textContent = 'Synth engine, wind and tyres.';
   });
   on('musicPlayBtn', 'click', () => { audio.start(); audio.playMusic(); });
   on('musicPauseBtn', 'click', () => audio.pauseMusic());
@@ -717,7 +721,7 @@ function wireUi() {
     if (!file) return;
     if (/^audio\//.test(file.type) || /\.(mp3|ogg|wav|m4a|flac)$/i.test(file.name)) {
       audio.start(); audio.loadMusicFile(file);
-      document.getElementById('garageAudioStatus').textContent = `Now playing: ${file.name} (looped, through the master bus).`;
+      document.getElementById('garageAudioStatus').textContent = `Now playing: ${file.name}`;
       ui.toast('SOUNDTRACK LOADED', true);
     } else {
       ui.toast('DROP AN AUDIO FILE (.MP3 / .OGG / .WAV)', false, 2.2);
@@ -800,7 +804,9 @@ function emitEffects(dt) {
   const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
   if (driftSmoke) {
     const strength = clamp(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
-    const rate = 14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1);
+    // slow slides shed far less smoke, otherwise the plume piles up into a white wall behind a bogged car
+    const pace = clamp((t.speed - 2.2) / 7.5, 0.22, 1);
+    const rate = (14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1)) * pace;
     run.smokeAcc += rate * dt;
     let guard = 0;
     while (run.smokeAcc >= 1 && guard++ < 6) {
@@ -1082,8 +1088,14 @@ function frame(nowMs) {
     reverse: phys.reverse,
   }, dt);
 
-  // tail-lamp afterglow burns hotter while the brake / handbrake is pressed
-  if (stage.tailBurn) stage.tailBurn.boost = 1 + clamp((t.brake || 0) * 1.1 + (t.hand || 0) * 0.7, 0, 1.2);
+  // tail-lamp light trail smeared on the wet tarmac: flares while braking / handbraking, frozen in pause
+  if (trail && !paused) {
+    trail.carGain = carTrailGain(activeCar);
+    trail.update(dt, {
+      car: activeCar, road: world.road, s: phys.s, x: phys.x, z: phys.z, yaw: phys.yaw,
+      speed: phys.speed, brake: t.brake || 0, hand: t.hand || 0,
+    });
+  }
   stage.render(dt);
   frameLog.push({ gap: +frameGap.toFixed(1), cpu: +(performance.now() - fT0).toFixed(1) });
   if (frameLog.length > 60) frameLog.shift();
@@ -1151,6 +1163,7 @@ const api = {
     phys.vx = Math.sin(phys.yaw) * speed; phys.vz = Math.cos(phys.yaw) * speed;
     phys.s = s; phys.d = d;
     camYawSnap();
+    if (trail) trail.clear();
     // make sure the surrounding world is streamed
     world.update(s);
     acc = 0;
@@ -1165,8 +1178,8 @@ const api = {
     quitToTitle() { quitToTitle(); },
     openGarage(v) { toggleGarage(v === undefined ? true : !!v); },
     setView(yaw, pitch, zoom) { if (studio) studio.setView(yaw, pitch, zoom); },
-    setBurn(v) { if (stage.tailBurn) stage.tailBurn.gain = Math.max(0, +v || 0); },
-    setCarGain(id, v) { if (!(id in BURN_DEFAULT)) return; burnGainOverride[id] = Math.max(0, +v || 0); if (stage.tailBurn && activeCar === id) stage.tailBurn.carGain = burnGainOverride[id]; },
+    setBurn(v) { if (trail) trail.gain = Math.max(0, +v || 0); },
+    setCarGain(id, v) { if (!(id in TRAIL_DEFAULT)) return; trailGainOverride[id] = Math.max(0, +v || 0); if (trail && activeCar === id) trail.carGain = trailGainOverride[id]; },
     setRefl(v) { reflMul = +v || 0; },
     camera(m) { camState.mode = clamp(m, 0, 2); camState.snap = true; },
     setCar(id) { setCar(id); },
@@ -1177,6 +1190,7 @@ const api = {
     get camState() { return camState; },
     get audioObj() { return audio; },
     get smoke() { return smoke; },
+    get trail() { return trail; },
     get weatherObj() { return weather; },
     get input() { return debugInput; },
     get frameLog() { return frameLog; },
@@ -1195,7 +1209,8 @@ const api = {
         buildMs: Math.round(world.buildMs), tileMs: Math.round(world._tileMs || 0), builds: world.buildCount,
         state, paused: garageOpen || pausedGame || debugPaused, pauseMenu: pausedGame, garage: garageOpen,
         car: activeCar, mode: activeMode, camShift: !!camShift,
-        burn: stage.tailBurn ? +(stage.tailBurn.gain * stage.tailBurn.carGain * stage.tailBurn.boost).toFixed(2) : 0,
+        trail: trail ? +(trail.gain * trail.carGain).toFixed(2) : 0,
+        trailPts: trail ? trail.pts[0].length : 0, trailI: trail ? +trail.intensity.toFixed(2) : 0,
         refl: `${stage.reflection.w}x${stage.reflection.h}@${stage.reflection.every} ${stage.reflection.lastMs.toFixed(1)}ms`,
         probe: `${stage.probe.lastMs.toFixed(1)}ms x${stage.probe.updates}`,
       };
