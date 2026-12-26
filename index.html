@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="theme-color" content="#0b0f11">
 <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
-<title>FUJI // TOUGE - Cinematic Drift Descent</title>
+<title>FUJI // TOUGE</title>
 <style>
 /* ====================================================================== fonts */
 @font-face { font-family: "Matcha Style"; src: url("assets/fonts/Matcha%20Style.otf") format("opentype"); font-style: normal; font-weight: 400; font-display: swap; }
@@ -27,7 +27,6 @@
   --paper-52: rgba(242, 240, 234, 0.54);
   --paper-30: rgba(242, 240, 234, 0.30);
   --ink: #0b0d0e;
-  --ink-2: #14181a;
   --red: #e23a2e;
   --red-hot: #ff4b3a;
   --amber: #f2b23e;
@@ -53,7 +52,7 @@ button { -webkit-tap-highlight-color: transparent; }
 img { -webkit-user-drag: none; }
 ::selection { background: var(--amber); color: var(--ink); }
 
-#stage { position: fixed; inset: 0; z-index: 0; background: radial-gradient(120% 90% at 62% 46%, #1a2226 0%, #0b0f11 70%); }
+#stage { position: fixed; inset: 0; z-index: 0; background: #0b0f11; }
 #stage canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
 
 #vignette, #grain, #speedLines, #crashFlash, #cinemaBars { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
@@ -75,68 +74,59 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 .screen { position: fixed; inset: 0; z-index: 10; transition: opacity 0.55s ease, visibility 0.55s ease; }
 .screen.is-hidden, .is-hidden { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 
-.kicker { display: inline-flex; align-items: center; gap: 10px; font: 600 11px/1 var(--font-b); letter-spacing: 0.24em; text-transform: uppercase; color: var(--amber); text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5); }
-.kicker i { display: inline-block; width: 28px; height: 2px; background: var(--red); box-shadow: 0 0 12px rgba(226, 58, 46, 0.6); }
+.kicker { display: inline-flex; align-items: center; gap: 10px; font: 600 10px/1 var(--font-b); letter-spacing: 0.26em; text-transform: uppercase; color: var(--amber); }
+.kicker i { display: inline-block; width: 18px; height: 1px; background: currentColor; opacity: 0.6; }
 
-.brand { display: flex; align-items: center; gap: 12px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6); }
-.brand-mark { width: 38px; height: 38px; display: grid; place-items: center; font-family: var(--font-jp); font-size: 21px; line-height: 1; color: var(--ink); background: var(--amber); border-radius: 2px; box-shadow: 4px 4px 0 var(--red); }
-.brand-copy b { display: block; font: 700 16px/1 var(--font-d); letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper); }
+.brand { display: flex; align-items: center; gap: 11px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55); }
+.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; font-family: var(--font-jp); font-size: 19px; line-height: 1; color: var(--ink); background: var(--amber); border-radius: 2px; }
+.brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
 .brand-copy small { display: block; margin-top: 4px; font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); }
 
 .primary-btn {
-  position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 22px;
-  height: 62px; padding: 0 22px 0 24px; cursor: pointer; border: 0; border-radius: 0;
+  position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 26px;
+  height: 56px; padding: 0 20px 0 22px; cursor: pointer; border: 0; border-radius: 2px;
   background: var(--amber); color: var(--ink);
-  clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 0 100%);
-  transition: background 0.2s ease, transform 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  transition: background 0.2s ease, transform 0.2s ease, color 0.2s ease;
 }
-.primary-btn:hover { background: var(--paper); transform: translateY(-2px); }
+.primary-btn:hover { background: var(--paper); transform: translateY(-1px); }
 .primary-btn:active { transform: translateY(0); }
-.primary-btn .btn-k { font: 800 italic 23px/1 var(--font-d); letter-spacing: 0.055em; text-transform: uppercase; white-space: nowrap; }
-.primary-btn .btn-sub { font: 600 9.5px/1.2 var(--font-b); letter-spacing: 0.16em; text-align: left; color: rgba(11, 13, 14, 0.62); text-transform: uppercase; }
-.primary-btn .btn-arrow { font: 700 24px/1 var(--font-d); transition: transform 0.2s ease; }
+.primary-btn .btn-k { font: 800 italic 21px/1 var(--font-d); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.primary-btn .btn-arrow { font: 700 22px/1 var(--font-d); transition: transform 0.2s ease; }
 .primary-btn:hover .btn-arrow { transform: translateX(4px); }
 
 .ghost-btn {
-  display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px;
-  height: 62px; padding: 0 20px; cursor: pointer; text-align: left;
-  border: 1px solid var(--paper-30); background: rgba(9, 12, 13, 0.44); color: var(--paper);
-  backdrop-filter: blur(10px); transition: border-color 0.2s, background 0.2s, color 0.2s, transform 0.2s;
+  display: inline-flex; align-items: center; gap: 9px;
+  height: 56px; padding: 0 18px; cursor: pointer; text-align: left;
+  border: 1px solid var(--paper-30); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
+  backdrop-filter: blur(8px); transition: border-color 0.2s, background 0.2s, color 0.2s;
 }
-.ghost-btn span { font: 700 17px/1 var(--font-d); letter-spacing: 0.14em; text-transform: uppercase; }
-.ghost-btn small { font: 600 9px/1.2 var(--font-b); letter-spacing: 0.15em; color: var(--paper-52); text-transform: uppercase; }
-.ghost-btn:hover { border-color: var(--amber); color: var(--amber); background: rgba(9, 12, 13, 0.66); transform: translateY(-2px); }
+.ghost-btn span { font: 700 14px/1 var(--font-d); letter-spacing: 0.16em; text-transform: uppercase; }
+.ghost-btn small { font: 600 9px/1.2 var(--font-b); letter-spacing: 0.13em; color: var(--paper-52); text-transform: uppercase; }
+.ghost-btn:hover { border-color: var(--amber); color: var(--amber); background: rgba(9, 12, 13, 0.66); }
 .ghost-btn:hover small { color: var(--paper-72); }
 
 .quiet-btn {
-  padding: 10px 15px; cursor: pointer; border: 1px solid var(--line); background: rgba(9, 12, 13, 0.35);
+  padding: 10px 15px; cursor: pointer; border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.35);
   font: 600 10.5px/1 var(--font-b); letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper-72);
   transition: border-color 0.2s, color 0.2s, background 0.2s;
 }
 .quiet-btn:hover { border-color: var(--amber); color: var(--amber); background: rgba(9, 12, 13, 0.55); }
 .quiet-btn.danger:hover { border-color: var(--red); color: var(--red-hot); }
 
-/* mode cards (shared by title and pause) */
-.mode-select { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
+/* mode chips (shared by title and pause) */
+.mode-select { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
 .mode-btn {
-  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
-  padding: 11px 12px 12px 14px; min-height: 78px; cursor: pointer; text-align: left; overflow: hidden;
-  border: 1px solid var(--line); background: rgba(9, 12, 13, 0.46); color: var(--paper);
-  backdrop-filter: blur(10px); transition: border-color 0.2s, background 0.2s, transform 0.2s;
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding: 10px 12px 11px 14px; min-height: 58px; cursor: pointer; text-align: left; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
+  backdrop-filter: blur(8px); transition: border-color 0.2s, background 0.2s;
 }
-.mode-btn .mode-num { font: 700 italic 14px/1 var(--font-d); letter-spacing: 0.08em; color: var(--paper-52); }
-.mode-btn .mode-name { font: 700 16px/1.04 var(--font-d); letter-spacing: 0.075em; text-transform: uppercase; }
-.mode-btn .mode-desc { font: 500 10.5px/1.34 var(--font-b); color: var(--paper-52); }
-.mode-btn::after { content: ""; position: absolute; right: -18px; top: -18px; width: 42px; height: 42px; border: 1px solid var(--line); transform: rotate(45deg); transition: border-color 0.2s, background 0.2s; }
-.mode-btn:hover { border-color: rgba(242, 178, 62, 0.72); background: rgba(12, 16, 17, 0.66); transform: translateY(-2px); }
-.mode-btn:hover .mode-name { color: var(--amber); }
-.mode-btn:hover::after { border-color: rgba(242, 178, 62, 0.6); }
-.mode-btn.is-active { border-color: var(--amber); background: linear-gradient(170deg, rgba(242, 178, 62, 0.2), rgba(9, 12, 13, 0.66) 70%); }
-.mode-btn.is-active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
-.mode-btn.is-active::after { border-color: var(--amber); background: rgba(242, 178, 62, 0.16); }
+.mode-btn .mode-num { font: 700 italic 11px/1 var(--font-d); letter-spacing: 0.1em; color: var(--paper-52); }
+.mode-btn .mode-name { font: 700 15px/1.05 var(--font-d); letter-spacing: 0.08em; text-transform: uppercase; }
+.mode-btn .mode-desc { font: 500 10px/1.2 var(--font-b); letter-spacing: 0.04em; color: var(--paper-52); }
+.mode-btn:hover { border-color: rgba(242, 240, 234, 0.42); background: rgba(12, 16, 17, 0.64); }
+.mode-btn.is-active { border-color: var(--amber); background: rgba(9, 12, 13, 0.72); box-shadow: inset 3px 0 0 var(--amber); }
 .mode-btn.is-active .mode-num { color: var(--amber); }
-.mode-btn.is-active .mode-name { color: var(--paper); }
 .mode-btn.is-active .mode-desc { color: var(--paper-72); }
 
 /* ====================================================================== loading screen */
@@ -145,56 +135,36 @@ body:not(.title-mode) .loading-screen { display: none; }
 .loading-screen::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background:
-    linear-gradient(0deg, rgba(7, 10, 11, 0.78) 0%, rgba(7, 10, 11, 0.24) 26%, transparent 46%),
-    linear-gradient(180deg, rgba(7, 10, 11, 0.62) 0%, transparent 22%),
-    linear-gradient(90deg, rgba(7, 10, 11, 0.55) 0%, transparent 34%);
+    linear-gradient(0deg, rgba(7, 10, 11, 0.72) 0%, rgba(7, 10, 11, 0.2) 24%, transparent 42%),
+    linear-gradient(180deg, rgba(7, 10, 11, 0.55) 0%, transparent 20%);
 }
-.load-top { position: absolute; top: clamp(20px, 3.4vh, 34px); left: clamp(20px, 4vw, 60px); right: clamp(20px, 4vw, 60px); display: flex; justify-content: space-between; align-items: flex-start; z-index: 1; }
-.load-coord { text-align: right; font: 600 10px/1.7 var(--font-b); letter-spacing: 0.17em; color: var(--paper-52); text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6); }
-.load-watermark { position: absolute; right: clamp(18px, 4.4vw, 72px); top: 50%; transform: translateY(-52%); text-align: right; font-family: var(--font-d); font-weight: 800; font-style: italic; font-size: clamp(84px, 13.5vw, 210px); line-height: 0.78; letter-spacing: -0.01em; text-transform: uppercase; pointer-events: none; }
-.load-watermark span { display: block; color: transparent; -webkit-text-stroke: 1.5px rgba(242, 240, 234, 0.34); }
-.load-watermark em { display: block; font-style: italic; color: rgba(242, 240, 234, 0.055); -webkit-text-stroke: 1.5px rgba(242, 240, 234, 0.2); margin-right: 0.42em; }
-.load-bottom { position: absolute; left: clamp(20px, 4vw, 60px); right: clamp(20px, 4vw, 60px); bottom: clamp(30px, 6vh, 62px); display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; z-index: 1; }
-.load-copy { width: min(470px, 72vw); }
-.load-kicker { display: flex; align-items: center; gap: 10px; font: 700 11px/1 var(--font-b); letter-spacing: 0.24em; color: var(--amber); margin-bottom: 12px; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6); }
-.load-kicker i { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 14px rgba(255, 75, 58, 0.9); animation: pulseDot 1.1s ease-in-out infinite; }
-@keyframes pulseDot { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
-.load-copy p { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; min-height: 26px; font: 800 italic clamp(24px, 3.2vw, 36px)/1 var(--font-d); letter-spacing: 0.035em; text-transform: uppercase; color: var(--paper); text-shadow: 0 3px 22px rgba(0, 0, 0, 0.7); }
-.load-track { position: relative; height: 3px; background: rgba(242, 240, 234, 0.16); overflow: hidden; }
-.load-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 42%; background: linear-gradient(90deg, var(--red), var(--amber)); animation: loadSlide 1.35s cubic-bezier(0.45, 0, 0.35, 1) infinite; }
-@keyframes loadSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
-.load-copy small { display: block; margin-top: 12px; font: 600 9.5px/1.5 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7); }
-.load-tip { text-align: right; font: 600 9.5px/1.7 var(--font-b); letter-spacing: 0.18em; color: var(--paper-52); text-transform: uppercase; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7); white-space: nowrap; }
-.load-tip span { color: var(--amber); }
+.load-top { position: absolute; top: clamp(20px, 3.4vh, 34px); left: clamp(20px, 4vw, 64px); z-index: 1; }
+.load-copy { position: absolute; left: clamp(20px, 4vw, 64px); bottom: clamp(30px, 6vh, 62px); width: min(360px, 74vw); z-index: 1; }
+.load-copy p { margin: 0 0 12px; min-height: 28px; font: 800 italic clamp(24px, 3.2vw, 34px)/1 var(--font-d); letter-spacing: 0.04em; text-transform: uppercase; color: var(--paper); text-shadow: 0 3px 22px rgba(0, 0, 0, 0.7); }
+.load-track { position: relative; height: 2px; background: rgba(242, 240, 234, 0.18); overflow: hidden; }
+.load-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 34%; background: var(--amber); animation: loadSlide 1.25s cubic-bezier(0.45, 0, 0.35, 1) infinite; }
+@keyframes loadSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
 
 /* ====================================================================== title screen */
 .start-screen {
   background:
-    linear-gradient(90deg, rgba(6, 9, 10, 0.9) 0%, rgba(6, 9, 10, 0.72) 24%, rgba(6, 9, 10, 0.32) 46%, rgba(6, 9, 10, 0.0) 66%),
-    linear-gradient(0deg, rgba(6, 9, 10, 0.62) 0%, transparent 26%, transparent 86%, rgba(6, 9, 10, 0.42) 100%);
+    linear-gradient(90deg, rgba(6, 9, 10, 0.88) 0%, rgba(6, 9, 10, 0.66) 24%, rgba(6, 9, 10, 0.24) 46%, rgba(6, 9, 10, 0.0) 64%),
+    linear-gradient(0deg, rgba(6, 9, 10, 0.55) 0%, transparent 24%, transparent 90%, rgba(6, 9, 10, 0.38) 100%);
   color: var(--paper);
 }
-.start-top { position: absolute; top: clamp(20px, 3.4vh, 34px); left: clamp(20px, 4vw, 60px); right: clamp(20px, 4vw, 60px); display: flex; justify-content: space-between; align-items: flex-start; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.62); }
-.start-meta { text-align: right; }
-.start-meta b { display: block; font: 600 11px/1.4 var(--font-b); letter-spacing: 0.16em; color: var(--paper-72); }
-.start-meta span { display: block; margin-top: 3px; font: 600 9.5px/1.4 var(--font-b); letter-spacing: 0.18em; color: var(--paper-52); }
-.start-main { position: absolute; left: clamp(20px, 4.4vw, 68px); top: 50%; transform: translateY(-50%); width: min(560px, 46vw); display: flex; flex-direction: column; align-items: flex-start; }
-.logo { margin: 10px 0 8px; font-family: var(--font-d); font-weight: 800; line-height: 0.78; letter-spacing: -0.012em; text-transform: uppercase; }
-.logo .logo-fuji { display: block; font-size: clamp(72px, 12.4vh, 126px); color: var(--paper); text-shadow: 0 8px 44px rgba(0, 0, 0, 0.5); }
-.logo .logo-touge { display: flex; align-items: flex-end; gap: 0.14em; margin-left: 0.5em; font-size: clamp(72px, 12.4vh, 126px); font-style: italic; color: var(--amber); text-shadow: 0 8px 44px rgba(0, 0, 0, 0.5); }
+.start-top { position: absolute; top: clamp(20px, 3.4vh, 34px); left: clamp(20px, 4vw, 64px); }
+.start-main { position: absolute; left: clamp(20px, 4.4vw, 72px); top: 50%; transform: translateY(-50%); width: min(540px, 46vw); display: flex; flex-direction: column; align-items: flex-start; }
+.logo { margin: 0 0 12px; font-family: var(--font-d); font-weight: 800; line-height: 0.78; letter-spacing: -0.012em; text-transform: uppercase; }
+.logo .logo-fuji { display: block; font-size: clamp(72px, 12.4vh, 126px); color: var(--paper); text-shadow: 0 8px 44px rgba(0, 0, 0, 0.45); }
+.logo .logo-touge { display: flex; align-items: flex-end; gap: 0.14em; margin-left: 0.5em; font-size: clamp(72px, 12.4vh, 126px); font-style: italic; color: var(--amber); text-shadow: 0 8px 44px rgba(0, 0, 0, 0.45); }
 .logo .logo-touge i { font-family: var(--font-jp); font-style: normal; font-weight: 400; font-size: 0.2em; line-height: 1.2; margin-left: 0.25em; margin-bottom: 0.32em; color: var(--paper); letter-spacing: 0; text-shadow: none; }
-.start-sub { max-width: 430px; margin: 8px 0 18px; font: 500 13px/1.62 var(--font-b); letter-spacing: 0.01em; color: var(--paper-72); text-shadow: 0 2px 16px rgba(0, 0, 0, 0.7); }
-.start-main .mode-select { margin-bottom: 14px; }
-.start-cta { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; }
-.start-main .primary-btn { min-width: 300px; }
-.start-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--line); width: 100%; max-width: 520px; }
+.start-sub { max-width: 380px; margin: 0 0 18px; font: 500 13px/1.55 var(--font-b); color: var(--paper-72); text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6); }
+.start-main .mode-select { margin-bottom: 16px; }
+.start-cta { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.start-main .primary-btn { min-width: 270px; }
+.start-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); width: 100%; max-width: 520px; }
 .key-item { display: inline-flex; align-items: center; gap: 7px; font: 600 9.5px/1 var(--font-b); letter-spacing: 0.15em; color: var(--paper-52); text-transform: uppercase; white-space: nowrap; }
-.key-item b { display: inline-block; padding: 4px 6px 3px; border: 1px solid rgba(242, 240, 234, 0.28); border-radius: 3px; background: rgba(9, 12, 13, 0.48); color: var(--paper); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
-.start-side { position: absolute; right: clamp(14px, 2.4vw, 34px); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; writing-mode: vertical-rl; font-family: var(--font-jp); font-size: 29px; letter-spacing: 0.3em; color: rgba(242, 240, 234, 0.62); text-shadow: 0 2px 20px rgba(0, 0, 0, 0.7); }
-.start-side::before { content: ""; width: 2px; height: 54px; background: var(--amber); }
-.start-footer { position: absolute; left: clamp(20px, 4vw, 60px); right: clamp(20px, 4vw, 60px); bottom: clamp(16px, 3vh, 28px); display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; font: 600 10px/1.5 var(--font-b); letter-spacing: 0.16em; color: var(--paper-52); text-transform: uppercase; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7); }
-.start-footer .accent { color: var(--amber); }
-.start-footer .pad-note { text-align: right; }
+.key-item b { display: inline-block; padding: 4px 6px 3px; border: 1px solid rgba(242, 240, 234, 0.26); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
 
 /* ====================================================================== in-run HUD (tacho ladder, run clock, reset) */
 #hud { --u: clamp(7.5px, min(1vw, 1.78vh), 26px); position: fixed; inset: 0; z-index: 8; pointer-events: none; opacity: 1; transition: opacity 0.5s ease; }
@@ -249,25 +219,21 @@ body.is-paused #hud, body.garage-open #hud { opacity: 0 !important; visibility: 
 
 /* ====================================================================== pause menu */
 .pause-screen { z-index: 14; display: flex; align-items: stretch; }
-.pause-screen .pause-bg { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7, 10, 11, 0.93) 0%, rgba(7, 10, 11, 0.8) 36%, rgba(7, 10, 11, 0.48) 72%, rgba(7, 10, 11, 0.32) 100%); backdrop-filter: blur(6px) saturate(0.92); }
-.pause-panel { position: relative; z-index: 1; align-self: center; margin-left: clamp(20px, 5vw, 84px); width: min(660px, 80vw); max-height: 94vh; overflow-y: auto; padding: 12px 6px 12px 0; }
-.pause-title { margin: 12px 0 6px; font: 800 clamp(58px, 9.4vh, 104px)/0.82 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
-.pause-title em { font-style: italic; color: var(--amber); }
-.pause-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-.pause-modes { margin-top: 24px; max-width: 600px; }
-.pause-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
-.pause-label span { font: 600 10px/1 var(--font-b); letter-spacing: 0.2em; color: var(--amber); text-transform: uppercase; }
-.pause-label b { font: 700 16px/1 var(--font-d); letter-spacing: 0.08em; text-transform: uppercase; color: var(--paper); }
-.pause-label small { flex-basis: 100%; font: 500 11.5px/1.3 var(--font-b); color: var(--paper-52); }
+.pause-screen .pause-bg { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7, 10, 11, 0.92) 0%, rgba(7, 10, 11, 0.78) 38%, rgba(7, 10, 11, 0.42) 74%, rgba(7, 10, 11, 0.28) 100%); backdrop-filter: blur(7px) saturate(0.92); }
+.pause-panel { position: relative; z-index: 1; align-self: center; margin-left: clamp(20px, 5vw, 84px); width: min(600px, 80vw); max-height: 94vh; overflow-y: auto; padding: 12px 6px 12px 0; }
+.pause-title { margin: 12px 0 4px; font: 800 italic clamp(56px, 9vh, 100px)/0.84 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
+.pause-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.pause-modes { margin-top: 24px; max-width: 580px; }
+.pause-label { display: flex; align-items: baseline; gap: 12px; margin-bottom: 9px; }
+.pause-label span { font: 600 10px/1 var(--font-b); letter-spacing: 0.22em; color: var(--paper-52); text-transform: uppercase; }
+.pause-label b { font: 700 13px/1 var(--font-d); letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper); }
 .pause-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-.pause-note { max-width: 500px; margin: 18px 0 0; font: 500 11.5px/1.65 var(--font-b); color: var(--paper-52); }
 
 /* ====================================================================== results */
 .results-screen { z-index: 16; display: grid; place-items: center; background: rgba(6, 9, 10, 0.62); backdrop-filter: blur(8px); }
-.results-card { width: min(520px, 88vw); padding: 30px 32px 28px; background: var(--paper); color: var(--ink); border-top: 5px solid var(--red); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6); }
-.results-card .kicker { color: var(--red); text-shadow: none; }
-.results-card .kicker i { background: var(--red); }
-.results-card h2 { margin: 10px 0 22px; font: 800 italic 62px/0.86 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
+.results-card { width: min(500px, 88vw); padding: 28px 30px 26px; background: var(--paper); color: var(--ink); border-top: 5px solid var(--red); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6); }
+.results-card .kicker { color: var(--red); }
+.results-card h2 { margin: 10px 0 22px; font: 800 italic 60px/0.86 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
 .results-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line-ink); border: 1px solid var(--line-ink); }
 .result-cell { padding: 13px 14px; background: #f8f6f2; }
 .result-cell span { display: block; font: 600 9px/1 var(--font-b); letter-spacing: 0.16em; color: rgba(11, 13, 14, 0.52); }
@@ -275,91 +241,88 @@ body.is-paused #hud, body.garage-open #hud { opacity: 0 !important; visibility: 
 .result-cell strong.gold { color: var(--red); }
 .result-cell strong small { font: 600 10px var(--font-b); font-style: normal; letter-spacing: 0.1em; color: rgba(11, 13, 14, 0.5); }
 .results-actions { display: flex; gap: 8px; margin-top: 18px; }
-.results-actions .primary-btn { flex: 1; min-width: 0; box-shadow: none; background: var(--ink); color: var(--paper); height: 56px; }
+.results-actions .primary-btn { flex: 1; min-width: 0; background: var(--ink); color: var(--paper); height: 52px; }
 .results-actions .primary-btn:hover { background: var(--red); color: var(--paper); }
-.results-card .quiet-btn { color: var(--ink); border-color: var(--line-ink); background: transparent; height: 56px; }
+.results-card .quiet-btn { color: var(--ink); border-color: var(--line-ink); background: transparent; height: 52px; }
 .results-card .quiet-btn:hover { border-color: var(--ink); color: var(--ink); background: rgba(11, 13, 14, 0.05); }
 
 /* ====================================================================== garage panel (white studio side sheet) */
 .garage-shade { display: none; }
 .garage-panel {
-  position: fixed; z-index: 22; top: 0; right: 0; bottom: 0; width: min(410px, 94vw);
-  padding: 24px 26px 30px; overflow-y: auto; overscroll-behavior: contain;
+  position: fixed; z-index: 22; top: 0; right: 0; bottom: 0; width: min(404px, 94vw);
+  padding: 22px 26px 28px; overflow-y: auto; overscroll-behavior: contain;
   background: #f4f2ed; color: var(--ink); border-left: 1px solid rgba(11, 13, 14, 0.1);
-  box-shadow: -30px 0 80px rgba(0, 0, 0, 0.16);
+  box-shadow: -30px 0 80px rgba(0, 0, 0, 0.14);
   transform: translateX(102%); transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: auto; scrollbar-width: thin; scrollbar-color: rgba(11, 13, 14, 0.3) transparent;
 }
 .garage-panel::-webkit-scrollbar { width: 8px; }
 .garage-panel::-webkit-scrollbar-thumb { background: rgba(11, 13, 14, 0.24); border-radius: 8px; border: 2px solid #f4f2ed; }
 .garage-panel.open { transform: translateX(0); }
-.garage-head { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 14px; border-bottom: 2px solid var(--ink); }
-.gh-kicker { display: block; font: 600 10px/1 var(--font-b); letter-spacing: 0.2em; color: var(--red); text-transform: uppercase; }
-.garage-head h2 { margin: 5px 0 0; font: 800 italic 58px/0.84 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
-.close-btn { display: inline-flex; align-items: center; gap: 7px; padding: 5px 0 5px 10px; border: 0; background: transparent; cursor: pointer; font: 600 10px/1 var(--font-b); letter-spacing: 0.18em; color: rgba(11, 13, 14, 0.56); transition: color 0.2s; }
+.garage-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
+.garage-head h2 { margin: 0; font: 800 italic 46px/0.84 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
+.close-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0 5px 10px; border: 0; background: transparent; cursor: pointer; font: 600 10px/1 var(--font-b); letter-spacing: 0.18em; color: rgba(11, 13, 14, 0.56); transition: color 0.2s; }
 .close-btn span { font-size: 15px; line-height: 1; }
 .close-btn:hover { color: var(--red); }
-.garage-section { padding: 17px 0 16px; border-bottom: 1px solid var(--line-ink); }
+.garage-section { padding: 15px 0 14px; border-bottom: 1px solid var(--line-ink); }
 .garage-section:last-child { border-bottom: 0; padding-bottom: 4px; }
-.garage-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 700 13px/1 var(--font-d); letter-spacing: 0.18em; color: var(--red); text-transform: uppercase; }
+.garage-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 700 12px/1 var(--font-d); letter-spacing: 0.2em; color: rgba(11, 13, 14, 0.55); text-transform: uppercase; }
 .garage-section h3::after { content: ""; flex: 1; height: 1px; background: var(--line-ink); }
-.garage-section > p { margin: 0 0 11px; font: 500 12px/1.6 var(--font-b); color: rgba(11, 13, 14, 0.72); }
+.garage-section > p { margin: 0 0 10px; font: 500 11.5px/1.55 var(--font-b); color: rgba(11, 13, 14, 0.68); }
 .garage-section > p b { color: var(--ink); font-weight: 600; }
 .spec-hero { display: flex; flex-direction: column; gap: 2px; }
-.spec-year { font: 800 italic 40px/0.85 var(--font-d); letter-spacing: -0.01em; color: var(--red); }
-.garage-section #specName { margin: 4px 0 0; font: 800 28px/0.95 var(--font-d); letter-spacing: 0.015em; color: var(--ink); text-transform: uppercase; }
-.garage-section .spec-chassis { margin: 4px 0 0; font: 600 10.5px/1.4 var(--font-b); letter-spacing: 0.08em; color: rgba(11, 13, 14, 0.58); text-transform: uppercase; }
-.car-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 12px; }
-.car-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 10px 15px; cursor: pointer; text-align: left; overflow: hidden; border: 1px solid var(--line-ink); background: rgba(11, 13, 14, 0.035); color: var(--ink); transition: border-color 0.2s, background 0.2s, color 0.2s, transform 0.2s; }
-.car-card small { font: 600 9.5px/1.2 var(--font-b); letter-spacing: 0.16em; color: rgba(11, 13, 14, 0.52); }
-.car-card b { font: 800 italic 34px/0.9 var(--font-d); letter-spacing: 0.01em; }
-.car-card span { font: 600 9.5px/1.25 var(--font-b); letter-spacing: 0.09em; color: rgba(11, 13, 14, 0.62); text-transform: uppercase; }
-.car-card:hover { border-color: var(--ink); transform: translateY(-1px); }
+.spec-year { font: 800 italic 34px/0.85 var(--font-d); letter-spacing: -0.01em; color: var(--red); }
+.garage-section #specName { margin: 4px 0 0; font: 800 26px/0.95 var(--font-d); letter-spacing: 0.015em; color: var(--ink); text-transform: uppercase; }
+.garage-section .spec-chassis { margin: 4px 0 0; font: 600 10px/1.4 var(--font-b); letter-spacing: 0.09em; color: rgba(11, 13, 14, 0.56); text-transform: uppercase; }
+.car-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 13px 0 10px; }
+.car-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 12px 9px 14px; cursor: pointer; text-align: left; overflow: hidden; border: 1px solid var(--line-ink); border-radius: 2px; background: rgba(11, 13, 14, 0.03); color: var(--ink); transition: border-color 0.2s, background 0.2s, color 0.2s; }
+.car-card small { font: 600 9px/1.2 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.52); }
+.car-card b { font: 800 italic 30px/0.9 var(--font-d); letter-spacing: 0.01em; }
+.car-card span { font: 600 9px/1.25 var(--font-b); letter-spacing: 0.09em; color: rgba(11, 13, 14, 0.62); text-transform: uppercase; }
+.car-card:hover { border-color: var(--ink); }
 .car-card.on { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-.car-card.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--red); }
+.car-card.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--red); }
 .car-card.on small { color: var(--amber); }
 .car-card.on span { color: rgba(242, 240, 234, 0.72); }
 .spec-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-ink); border-left: 1px solid var(--line-ink); }
 .spec-grid > div { padding: 8px 8px 9px; border-right: 1px solid var(--line-ink); border-bottom: 1px solid var(--line-ink); min-width: 0; }
-.spec-grid small { display: block; margin-bottom: 4px; font: 600 8.5px/1 var(--font-b); letter-spacing: 0.13em; color: rgba(11, 13, 14, 0.5); white-space: nowrap; }
+.spec-grid small { display: block; margin-bottom: 4px; font: 600 8px/1 var(--font-b); letter-spacing: 0.13em; color: rgba(11, 13, 14, 0.5); white-space: nowrap; }
 .spec-grid b { display: block; font: 700 italic 20px/1 var(--font-d); letter-spacing: 0.01em; color: var(--ink); white-space: nowrap; }
-.spec-grid b i { font: 600 9.5px var(--font-b); font-style: normal; letter-spacing: 0.08em; color: rgba(11, 13, 14, 0.55); margin-left: 2px; }
-.spec-grid b#specEngine { font: 600 12.5px/1.25 var(--font-b); font-style: normal; letter-spacing: 0.01em; white-space: normal; }
-.spec-grid b#specGear { font-size: 16px; }
-.spec-grid b#specDrive { font-size: 12.5px; line-height: 1.25; letter-spacing: 0.02em; white-space: normal; }
-.spec-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; margin: 13px 0 14px; }
-.spec-bar { display: grid; grid-template-columns: 50px 1fr; align-items: center; gap: 8px; font: 600 9px/1 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.6); }
-.spec-bar i { position: relative; display: block; height: 6px; background: rgba(11, 13, 14, 0.1); overflow: hidden; }
+.spec-grid b i { font: 600 9px var(--font-b); font-style: normal; letter-spacing: 0.08em; color: rgba(11, 13, 14, 0.55); margin-left: 2px; }
+.spec-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; margin-top: 9px; font: 500 10px/1.5 var(--font-b); letter-spacing: 0.04em; color: rgba(11, 13, 14, 0.62); }
+.spec-line b { font-weight: 600; color: var(--ink); }
+.spec-line i { font-style: normal; opacity: 0.35; }
+.spec-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; margin: 12px 0 12px; }
+.spec-bar { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; font: 600 8.5px/1 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.6); }
+.spec-bar i { position: relative; display: block; height: 5px; background: rgba(11, 13, 14, 0.1); overflow: hidden; }
 .spec-bar i b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink); transition: width 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.spec-bar.grip i b { background: var(--amber); }
+.spec-bar.grip i b { background: #c8912b; }
 .spec-bar.drift i b { background: var(--red); }
 .spec-bar.weight i b { background: rgba(11, 13, 14, 0.42); }
-.garage-panel .garage-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
-.garage-panel .quiet-btn { flex: 1; min-width: 112px; padding: 10px 12px; color: var(--ink); border-color: var(--line-ink); background: rgba(11, 13, 14, 0.03); }
-.garage-panel .quiet-btn:hover { border-color: var(--ink); color: var(--ink); background: var(--ink); color: var(--paper); }
+.garage-panel .garage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.garage-panel .quiet-btn { flex: 1; min-width: 108px; padding: 10px 12px; color: var(--ink); border-color: var(--line-ink); background: rgba(11, 13, 14, 0.03); }
+.garage-panel .quiet-btn:hover { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 .garage-panel .quiet-btn.on { border-color: var(--ink); background: var(--ink); color: var(--amber); }
-.garage-panel .garage-note { margin-top: 11px; padding: 9px 11px; border-left: 3px solid var(--amber); background: rgba(242, 178, 62, 0.13); font: 500 10.5px/1.65 var(--font-b); color: rgba(11, 13, 14, 0.66); }
-.garage-panel .garage-note code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; color: var(--ink); background: rgba(11, 13, 14, 0.07); padding: 1px 4px; }
 .garage-panel .url-row { display: flex; gap: 6px; margin-top: 8px; }
-.garage-panel .url-row input { flex: 1; min-width: 0; padding: 9px 10px; border: 1px solid var(--line-ink); background: #fbfaf7; color: var(--ink); font: 500 11px var(--font-b); outline: none; }
+.garage-panel .url-row input { flex: 1; min-width: 0; padding: 9px 10px; border: 1px solid var(--line-ink); border-radius: 2px; background: #fbfaf7; color: var(--ink); font: 500 11px var(--font-b); outline: none; }
 .garage-panel .url-row input:focus { border-color: var(--ink); }
 .garage-panel .url-row button { padding: 9px 14px; }
-.garage-panel .transport { display: flex; gap: 7px; margin: 10px 0 12px; }
-.garage-panel .control-label { display: flex; justify-content: space-between; align-items: baseline; margin: 12px 0 7px; font: 600 9.5px/1 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.6); }
-.garage-panel .control-label output { font: 700 italic 16px/1 var(--font-d); letter-spacing: 0.02em; color: var(--ink); }
+.garage-panel .transport { display: flex; gap: 6px; margin: 8px 0 10px; }
+.garage-panel .control-label { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 0 5px; font: 600 9px/1 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.6); }
+.garage-panel .control-label output { font: 700 italic 15px/1 var(--font-d); letter-spacing: 0.02em; color: var(--ink); }
 .garage-panel .range-line { display: flex; align-items: center; }
 .garage-panel .range-line input[type="range"] { flex: 1; accent-color: var(--red); cursor: pointer; }
-.garage-panel .toggle-line { display: flex; align-items: center; gap: 9px; margin-top: 12px; font: 600 10px/1.3 var(--font-b); letter-spacing: 0.08em; color: rgba(11, 13, 14, 0.68); text-transform: uppercase; cursor: pointer; }
-.garage-panel .toggle-line input { accent-color: var(--red); width: 15px; height: 15px; }
-#garageCarStatus { margin-bottom: 12px; }
+.garage-panel .toggle-line { display: flex; align-items: center; gap: 8px; margin-top: 10px; font: 600 9.5px/1.3 var(--font-b); letter-spacing: 0.08em; color: rgba(11, 13, 14, 0.66); text-transform: uppercase; cursor: pointer; }
+.garage-panel .toggle-line input { accent-color: var(--red); width: 14px; height: 14px; }
+#garageCarStatus { margin-bottom: 10px !important; font-size: 10.5px !important; color: rgba(11, 13, 14, 0.58) !important; }
 
 /* studio caption, drawn on the white sweep to the left of the spec sheet */
 .studio-caption { position: fixed; z-index: 16; top: clamp(22px, 4vh, 44px); left: clamp(20px, 4vw, 64px); pointer-events: none; color: var(--ink); opacity: 0; transform: translateY(10px); transition: opacity 0.5s ease 0.12s, transform 0.5s ease 0.12s; }
 body.garage-open .studio-caption { opacity: 1; transform: none; }
-.sc-tag { display: inline-block; padding: 5px 10px 4px; border-radius: 2px; background: var(--red); color: var(--paper); font: 600 10px/1 var(--font-b); letter-spacing: 0.19em; text-transform: uppercase; }
-#studioTitle { display: block; margin: 12px 0 6px; font: 800 italic clamp(48px, 6.4vw, 92px)/0.82 var(--font-d); letter-spacing: -0.012em; text-transform: uppercase; color: var(--ink); }
-.studio-caption small { display: block; font: 600 10px/1.5 var(--font-b); letter-spacing: 0.17em; color: rgba(11, 13, 14, 0.52); text-transform: uppercase; }
-.studio-caption small b { color: var(--red); font-weight: 600; }
+.sc-tag { display: inline-block; padding: 4px 9px 3px; border-radius: 2px; background: var(--red); color: var(--paper); font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; text-transform: uppercase; }
+#studioTitle { display: block; margin: 12px 0 8px; font: 800 italic clamp(46px, 6.2vw, 90px)/0.82 var(--font-d); letter-spacing: -0.012em; text-transform: uppercase; color: var(--ink); }
+.studio-caption small { display: block; font: 600 9.5px/1.5 var(--font-b); letter-spacing: 0.18em; color: rgba(11, 13, 14, 0.5); text-transform: uppercase; }
+.studio-caption small b { color: var(--ink); font-weight: 600; }
 
 /* garage replaces the title / pause / results / HUD layers entirely */
 body.garage-open #startScreen, body.garage-open #pauseScreen, body.garage-open #resultsScreen, body.garage-open #loadingScreen, body.garage-open #hud { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
@@ -376,19 +339,15 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 /* ====================================================================== responsive */
 @media (max-width: 1120px) {
-  .start-main { width: min(540px, 56vw); }
-  .start-side { display: none; }
+  .start-main { width: min(520px, 56vw); }
   .mode-btn .mode-desc { display: none; }
 }
 @media (max-width: 860px) {
   .start-main { width: calc(100vw - 40px); left: 20px; }
-  .start-meta, .start-side, .load-tip { display: none; }
-  .start-main .mode-select { max-width: 540px; }
-  .start-main .start-controls { max-width: 540px; }
+  .start-main .mode-select, .start-main .start-controls { max-width: 540px; }
   .start-screen { background: linear-gradient(90deg, rgba(6, 9, 10, 0.86) 0%, rgba(6, 9, 10, 0.56) 55%, rgba(6, 9, 10, 0.3) 100%), linear-gradient(0deg, rgba(6, 9, 10, 0.7), transparent 40%); }
   .pause-panel { width: calc(100vw - 40px); margin-left: 20px; }
   .garage-panel { width: min(400px, 96vw); }
-  .start-footer .pad-note { display: none; }
 }
 @media (max-height: 640px) {
   .start-controls { display: none; }
@@ -397,20 +356,17 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 }
 @media (max-width: 560px) {
   .mode-select { grid-template-columns: 1fr; }
-  .mode-btn { flex-direction: row; align-items: baseline; gap: 9px; padding: 9px 12px; }
-  .mode-btn::after { display: none; }
-  .start-main .primary-btn { min-width: 0; flex: 1; height: 56px; }
+  .mode-btn { flex-direction: row; align-items: baseline; gap: 9px; padding: 9px 12px; min-height: 0; }
+  .start-main .primary-btn { min-width: 0; flex: 1; }
   .start-cta { width: 100%; }
   .start-main { top: 52%; }
-  .primary-btn .btn-sub { display: none; }
-  .load-watermark { display: none; }
-  .pause-title { font-size: 46px; }
-  .garage-head h2 { font-size: 46px; }
+  .pause-title { font-size: 48px; }
+  .garage-head h2 { font-size: 40px; }
   .spec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .start-controls { gap: 7px 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .load-kicker i, .load-track i { animation: none; }
+  .load-track i { animation: none; }
   .screen, .garage-panel, #titleBackdrop { transition-duration: 0.01s; }
 }
 </style>
@@ -460,40 +416,31 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 </div>
 
 <div id="toast"></div>
-<div id="dropOverlay"><div><b>DROP ASSETS</b><span>AUDIO FILES ONLY (.MP3 / .OGG / .WAV) &nbsp;·&nbsp; CUSTOM RIG IMPORT IS DISABLED</span></div></div>
+<div id="dropOverlay"><div><b>DROP AUDIO</b><span>.MP3 / .OGG / .WAV</span></div></div>
 
 <!-- ============================================================ loading: live front camera -->
 <div class="screen loading-screen" id="loadingScreen">
   <header class="load-top">
-    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI MOTOR CLUB</b><small>SEKIYADO PASS &middot; EST. 1986</small></span></div>
-    <div class="load-coord">35.3606&deg; N &nbsp; 138.7274&deg; E<br>SEKIYADO PASS &nbsp; ALT 2,140 M</div>
+    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI TOUGE</b><small>SEKIYADO PASS</small></span></div>
   </header>
-  <div class="load-watermark" aria-hidden="true"><span>FUJI</span><em>TOUGE</em></div>
-  <footer class="load-bottom">
-    <div class="load-copy">
-      <div class="load-kicker"><i></i> LIVE FROM THE PASS</div>
-      <p id="loadStatus">LOADING THE PASS</p>
-      <div class="load-track"><i></i></div>
-      <small>SEKIYADO PASS &middot; DRIFT DESCENT &middot; FRONT CAMERA / LIVE SCENE</small>
-    </div>
-    <div class="load-tip">RAIN &middot; WET ASPHALT &middot; <span>WARMING SHADERS</span><br>富士 &nbsp;峠&nbsp; ドリフト</div>
+  <footer class="load-copy">
+    <p id="loadStatus">LOADING THE PASS</p>
+    <div class="load-track"><i></i></div>
   </footer>
 </div>
 
 <!-- ============================================================ title -->
 <section class="screen start-screen is-hidden" id="startScreen">
   <header class="start-top">
-    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI MOTOR CLUB</b><small>SEKIYADO PASS &middot; EST. 1986</small></span></div>
-    <div class="start-meta"><b>35.3606&deg; N &nbsp; 138.7274&deg; E</b><span>SEKIYADO PASS &nbsp; ALT 2,140 M</span></div>
+    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI TOUGE</b><small>SEKIYADO PASS</small></span></div>
   </header>
   <div class="start-main">
-    <div class="kicker"><i></i> SEKIYADO PASS / MIST DESCENT</div>
     <h1 class="logo"><span class="logo-fuji">FUJI</span><span class="logo-touge">TOUGE<i>峠</i></span></h1>
-    <p class="start-sub" id="startSub">Low cloud on the ridge. Wet asphalt under the pines. An empty mountain pass and a long way down.</p>
-    <div class="mode-select" id="modeSelect" role="radiogroup" aria-label="Scenery mode"></div>
+    <p class="start-sub" id="startSub">Wet asphalt, low cloud, an empty pass and a long way down.</p>
+    <div class="mode-select" id="modeSelect" role="radiogroup" aria-label="Scenery"></div>
     <div class="start-cta">
-      <button class="primary-btn" id="startBtn" type="button"><span class="btn-k">START DESCENT</span><span class="btn-sub">Front cam → chase cam<br>W / ↑ to drive</span><span class="btn-arrow">&rarr;</span></button>
-      <button class="ghost-btn" id="titleGarageBtn" type="button"><span>GARAGE</span><small>White studio &middot; choose AE86 / R34</small></button>
+      <button class="primary-btn" id="startBtn" type="button"><span class="btn-k">START DESCENT</span><span class="btn-arrow">&rarr;</span></button>
+      <button class="ghost-btn" id="titleGarageBtn" type="button"><span>GARAGE</span></button>
     </div>
     <div class="start-controls">
       <div class="key-item"><b>W / &uarr;</b>THROTTLE</div>
@@ -504,33 +451,27 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="key-item"><b>R</b>RESET</div>
     </div>
   </div>
-  <div class="start-side" aria-hidden="true"><span>富士</span><span>峠</span><span>ドリフト</span></div>
-  <footer class="start-footer">
-    <span class="meta"><span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; MIST RUN</span>
-    <span class="pad-note">P / ESC &middot; Pause &nbsp;&nbsp; G &middot; Garage &nbsp;&nbsp; M &middot; Mute &nbsp;&nbsp; ENTER &middot; Start</span>
-  </footer>
 </section>
 
 <!-- ============================================================ pause -->
 <section class="screen pause-screen is-hidden" id="pauseScreen">
   <div class="pause-bg"></div>
   <div class="pause-panel">
-    <div class="kicker"><i></i> RUN PAUSED / ENGINE IDLE</div>
-    <h2 class="pause-title">HOLD <em>THE LINE</em></h2>
+    <div class="kicker"><i></i> PAUSED</div>
+    <h2 class="pause-title">HOLD THE LINE</h2>
     <div class="pause-row">
       <button class="primary-btn" id="pauseResumeBtn" type="button"><span class="btn-k">RESUME DESCENT</span><span class="btn-arrow">&rarr;</span></button>
-      <button class="ghost-btn" id="pauseGarageBtn" type="button"><span>GARAGE</span><small>White studio &middot; drag to orbit</small></button>
+      <button class="ghost-btn" id="pauseGarageBtn" type="button"><span>GARAGE</span></button>
     </div>
     <div class="pause-modes">
-      <div class="pause-label"><span>Reselect biome</span><b id="pauseModeName">RAINY PINE FOREST &middot; MIST RUN</b><small id="pauseModeSub">Low cloud, wet asphalt, dense fir plantation</small></div>
-      <div class="mode-select" id="pauseModes" role="radiogroup" aria-label="Scenery mode"></div>
+      <div class="pause-label"><span>SCENERY</span><b id="pauseModeName">RAINY PINES</b></div>
+      <div class="mode-select" id="pauseModes" role="radiogroup" aria-label="Scenery"></div>
     </div>
     <div class="pause-actions">
       <button class="quiet-btn" id="pauseRestartBtn" type="button">RESTART RUN</button>
       <button class="quiet-btn" id="pauseMuteBtn" type="button">AUDIO ON</button>
       <button class="quiet-btn danger" id="pauseQuitBtn" type="button">QUIT TO TITLE</button>
     </div>
-    <p class="pause-note">Engine and tyre audio are muted while the menu is up. The biome switch is live &mdash; pick a sky and the pass is rebuilt behind this panel on the spot. Resume with P, ESC or the button above.</p>
   </div>
 </section>
 
@@ -553,33 +494,32 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 <div class="studio-caption" aria-hidden="true">
   <span class="sc-tag" id="studioTag">THE PASS ORIGINAL</span>
   <b id="studioTitle">TRUENO AE86</b>
-  <small><b>DRAG</b> TO ORBIT &nbsp;&middot;&nbsp; <b>WHEEL</b> TO ZOOM &nbsp;&middot;&nbsp; TURNTABLE AUTO-ROTATE</small>
+  <small><b>DRAG</b> TO ORBIT &nbsp;&middot;&nbsp; <b>SCROLL</b> TO ZOOM</small>
 </div>
 <aside class="garage-panel" id="garagePanel" aria-hidden="true">
   <div class="garage-head">
-    <div><small class="gh-kicker">WHITE STUDIO &middot; 車庫 &middot; LIVE SPEC</small><h2>GARAGE</h2></div>
+    <h2>GARAGE</h2>
     <button class="close-btn" id="garageClose" type="button" aria-label="Close garage">CLOSE <span>&times;</span></button>
   </div>
 
   <section class="garage-section">
     <div class="spec-hero">
       <span class="spec-year" id="specYear">1985</span>
-      <h3 id="specName">SPRINTER TRUENO AE86</h3>
+      <div id="specName">SPRINTER TRUENO AE86</div>
       <p class="spec-chassis" id="specChassis">GT-APEX &middot; 3-door liftback</p>
     </div>
     <div class="car-pick" role="group" aria-label="Choose car">
-      <button class="car-card on" id="carAe86Btn" type="button"><small>01 &middot; 1985 &middot; RWD</small><b>AE86</b><span>SPRINTER TRUENO &middot; PANDA</span></button>
-      <button class="car-card" id="carR34Btn" type="button"><small>02 &middot; 2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R V&middot;spec II</span></button>
+      <button class="car-card on" id="carAe86Btn" type="button"><small>1985 &middot; RWD</small><b>AE86</b><span>SPRINTER TRUENO</span></button>
+      <button class="car-card" id="carR34Btn" type="button"><small>2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R</span></button>
     </div>
     <div class="spec-grid">
-      <div><small>ENGINE</small><b id="specEngine">4A-GE 1.6L</b></div>
       <div><small>POWER</small><b><span id="specPower">128</span><i>PS</i></b></div>
       <div><small>WEIGHT</small><b><span id="specWeight">940</span><i>KG</i></b></div>
       <div><small>0&ndash;100</small><b><span id="specZero">6.57</span><i>S</i></b></div>
       <div><small>TOP SPEED</small><b><span id="specTop">198</span><i>KM/H</i></b></div>
-      <div><small>TORQUE</small><b><span id="specTorque">149</span><i>NM</i></b></div>
-      <div><small>DRIVETRAIN</small><b id="specDrive">RWD</b></div>
-      <div><small>GEARBOX</small><b id="specGear">5MT</b></div>
+    </div>
+    <div class="spec-line">
+      <span id="specEngine">4A-GE 1.6L</span><i>/</i><span><span id="specTorque">149</span> Nm</span><i>/</i><b id="specDrive">RWD</b><i>/</i><b id="specGear">5MT</b>
     </div>
     <div class="spec-bars">
       <div class="spec-bar power"><span>POWER</span><i><b id="specBarPower"></b></i></div>
@@ -587,27 +527,24 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="spec-bar drift"><span>DRIFT</span><i><b id="specBarDrift"></b></i></div>
       <div class="spec-bar weight"><span>WEIGHT</span><i><b id="specBarWeight"></b></i></div>
     </div>
-    <p id="garageCarStatus">A factory-built <b>procedural drift coupe</b> with separate front steering pivots, four wheel spin nodes, suspension body group, brake lights and exhaust hooks.</p>
-    <div class="garage-actions"><button class="quiet-btn" id="carFileBtn" type="button">LOAD .GLB / .GLTF</button><button class="quiet-btn" id="carResetBtn" type="button">FACTORY AE86</button></div>
-    <div class="garage-note">Bone contract: <code>Wheel_FL / FR / RL / RR</code>, optional <code>Steer_FL / FR</code>, <code>Chassis</code>, <code>Exhaust_L</code>, <code>Brake_Light</code>. Names are matched fuzzily and auto-normalised by bounding box. Custom rig import is disabled in this build.</div>
+    <p id="garageCarStatus">1985 Sprinter Trueno AE86</p>
+    <div class="garage-actions"><button class="quiet-btn" id="carResetBtn" type="button">RESET AE86</button><button class="quiet-btn" id="carFileBtn" type="button">IMPORT RIG</button></div>
   </section>
 
   <section class="garage-section">
-    <h3>02 / SOUNDTRACK</h3>
-    <p id="garageAudioStatus">No soundtrack loaded. The live engine, wind and tire model are synthesized in the browser.</p>
-    <div class="garage-actions"><button class="quiet-btn" id="audioFileBtn" type="button">LOAD AUDIO FILE</button><button class="quiet-btn" id="audioSynthBtn" type="button">USE SYNTH</button></div>
-    <div class="url-row"><input id="audioUrlInput" type="url" placeholder="https://.../my-track.mp3" aria-label="Soundtrack URL"><button class="quiet-btn" id="audioUrlBtn" type="button">LOAD</button></div>
+    <h3>SOUND</h3>
+    <p id="garageAudioStatus">Synth engine, wind and tyres.</p>
+    <div class="garage-actions"><button class="quiet-btn" id="audioFileBtn" type="button">LOAD AUDIO</button><button class="quiet-btn" id="audioSynthBtn" type="button">USE SYNTH</button></div>
+    <div class="url-row"><input id="audioUrlInput" type="url" placeholder="https://.../track.mp3" aria-label="Soundtrack URL"><button class="quiet-btn" id="audioUrlBtn" type="button">LOAD</button></div>
     <div class="transport"><button class="quiet-btn" id="musicPlayBtn" type="button">PLAY</button><button class="quiet-btn" id="musicPauseBtn" type="button">PAUSE</button></div>
-    <label class="control-label" for="volumeSlider"><span>MASTER VOLUME</span><output id="volumeValue">62%</output></label>
+    <label class="control-label" for="volumeSlider"><span>VOLUME</span><output id="volumeValue">62%</output></label>
     <div class="range-line"><input id="volumeSlider" type="range" min="0" max="1" step="0.01" value="0.62"></div>
-    <label class="toggle-line"><input type="checkbox" id="synthToggle" checked> SYNTH ENGINE + TIRE SOUND</label>
+    <label class="toggle-line"><input type="checkbox" id="synthToggle" checked> SYNTH ENGINE + TYRES</label>
   </section>
 
   <section class="garage-section">
-    <h3>03 / RUN</h3>
-    <p>Reset to the last checkpoint or silence the mix. The cinematic chase camera stays with the car. Your best score is stored locally in this browser.</p>
+    <h3>RUN</h3>
     <div class="garage-actions"><button class="quiet-btn" id="garageResetBtn" type="button">RESET TO CHECKPOINT</button><button class="quiet-btn" id="garageMuteBtn" type="button">MUTE AUDIO</button></div>
-    <div class="garage-note">The studio runs live: the mountain keeps streaming behind the white sweep. Close with <code>ESC</code> / <code>G</code> / the button above &mdash; the run resumes exactly where you left it.</div>
   </section>
 </aside>
 <div class="garage-shade" id="garageShade"></div>
@@ -617,6 +554,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 <noscript><div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#0b0f11;color:#f2f0ea;font-family:Barlow,sans-serif">This game needs JavaScript enabled.</div></noscript>
 
-<script type="module" src="./dist/app.js"></script>
+<script type="module" src="./dist/app.js?v=127"></script>
 </body>
 </html>

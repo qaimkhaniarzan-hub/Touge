@@ -228,16 +228,21 @@ ${NOISE_GLSL}`)
         float roughF = 1.0 - clamp(g_puddle * 1.3, 0.0, 1.0);
         float rBlur = mix(0.0032, 0.0240, roughF) * (1.15 - 0.30 * clamp(g_wet, 0.0, 1.0));
         vec2 ruv0 = ruv + rdist;
-        vec3 refl = vec3(0.0);
-        float wsum = 0.0;
-        for (int i = -2; i <= 2; i++) {
-          float fi = float(i);
-          float wgt = 1.0 - 0.16 * abs(fi);
-          vec2 suv = ruv0 + vec2(0.0, fi * rBlur * 0.5);
+        // the mirror is small on this tier: never magnify its texels into blocks — the blur radius
+        // has a floor of ~1.5 mirror texels and the tap pattern is jittered per screen pixel
+        vec2 rt = uReflParams.yz;
+        float rad = clamp(max(rBlur, rt.y * 1.35), 0.0, 0.045);
+        vec2 jit = vec2(hash22(gl_FragCoord.xy).x, hash22(gl_FragCoord.yx + 7.3).y) - 0.5;
+        vec2 rbase = ruv0 + jit * rt * 1.5;
+        vec2 oxa = vec2(0.78, 1.32) * rad, oxb = vec2(-0.78, 1.32) * rad;
+        vec3 refl = texture2D(uReflMap, clamp(rbase, vec2(0.0), vec2(1.0))).rgb * 0.30;
+        float wsum = 0.30;
+        for (int i = 0; i < 4; i++) {
+          vec2 suv = rbase + (i == 0 ? oxa : (i == 1 ? -oxa : (i == 2 ? oxb : -oxb)));
           float inb = smoothstep(0.0, 0.03, suv.x) * smoothstep(0.0, 0.03, 1.0 - suv.x)
                     * smoothstep(0.0, 0.03, suv.y) * smoothstep(0.0, 0.03, 1.0 - suv.y);
-          refl += texture2D(uReflMap, clamp(suv, vec2(0.0), vec2(1.0))).rgb * (wgt * inb);
-          wsum += wgt;
+          refl += texture2D(uReflMap, clamp(suv, vec2(0.0), vec2(1.0))).rgb * (0.175 * inb);
+          wsum += 0.175 * inb;
         }
         refl /= max(wsum, 0.001);
         // the water film cools the image a touch; thick puddles mirror almost neutrally
@@ -247,7 +252,7 @@ ${NOISE_GLSL}`)
     }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v10';
+  mat.customProgramCacheKey = () => 'touge-road-v11';
   return mat;
 }
 
@@ -498,9 +503,11 @@ export function createFoliageMaterial(manager) {
     float l = dot(diffuseColor.rgb, vec3(0.25, 0.55, 0.2));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.56, 0.84, 0.55), 0.44);
     diffuseColor.rgb *= mix(0.68, 1.24, vShade);
-  }`);
+  }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  // soft sky-bounce translucency: shadowed needles keep their texture instead of collapsing to a flat black cutout
+  totalEmissiveRadiance += diffuseColor.rgb * (0.07 + 0.12 * clamp(vShade, 0.0, 1.0));`);
   };
-  mat.customProgramCacheKey = () => 'touge-foliage-v4';
+  mat.customProgramCacheKey = () => 'touge-foliage-v5';
   return mat;
 }
 

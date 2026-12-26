@@ -4,10 +4,10 @@
 
 export const MODES = {
   pine: {
-    id: 'pine', idx: 0, num: '01', name: 'RAINY PINE FOREST', short: 'MIST RUN',
+    id: 'pine', idx: 0, num: '01', name: 'RAINY PINES', short: 'MIST RUN',
     desc: 'Low cloud, wet asphalt, dense fir plantation',
     kicker: 'SEKIYADO PASS / MIST DESCENT',
-    sub: 'Low cloud on the ridge. Wet asphalt under the pines. An empty mountain pass and a long way down.',
+    sub: 'Wet asphalt, low cloud, an empty pass and a long way down.',
     message: ['SEKIYADO PASS', 'WET ASPHALT / LOW CLOUD'],
     fog: 0x87969a, fogDensity: 0.0058, exposure: 0.80,
     sky: { top: 0x33424d, mid: 0x64747d, horizon: 0x9fadae, clear: 0.0, glow: 1.0, glowTint: [0.95, 0.88, 0.76], sunDir: [-0.42, 0.52, 0.74] },
@@ -32,10 +32,10 @@ export const MODES = {
     grade: { sat: 1.10, shadow: [0.90, 0.985, 1.075], high: [1.045, 1.012, 0.955], lift: [0.004, 0.008, 0.010], contrast: 1.045, vig: 0.76 },
   },
   sakura: {
-    id: 'sakura', idx: 1, num: '02', name: 'CHERRY BLOSSOM PASS', short: 'SPRING DRIZZLE',
-    desc: 'Pale blossom canopy, soft drizzle, petal drifts',
+    id: 'sakura', idx: 1, num: '02', name: 'CHERRY BLOSSOM', short: 'PETAL DRIZZLE',
+    desc: 'Soft drizzle, cherry canopy, petal drifts',
     kicker: 'SEKIYADO PASS / BLOSSOM DESCENT',
-    sub: 'Spring drizzle over petals on the tarmac. Cherry boughs lean over the guardrail and the pass glows faintly pink.',
+    sub: 'Soft drizzle over wet tarmac. Petals drift across the racing line.',
     message: ['SEKIYADO PASS', 'BLOSSOM DRIZZLE / PETAL DRIFT'],
     fog: 0xb3a4ab, fogDensity: 0.0051, exposure: 0.85,
     sky: { top: 0x47536f, mid: 0x8a89a4, horizon: 0xe4cbd0, clear: 0.22, glow: 0.82, glowTint: [1.0, 0.86, 0.80], sunDir: [-0.30, 0.46, 0.83] },
@@ -63,7 +63,7 @@ export const MODES = {
     id: 'fuji', idx: 2, num: '03', name: 'FUJI VISTA', short: 'CLEAR MORNING',
     desc: 'Clear spring morning, snow-capped Fuji on the horizon',
     kicker: 'SEKIYADO PASS / FUJI VIEWPOINT',
-    sub: 'The cloud lifts. Mount Fuji stands clear beyond the treeline, snow still on its shoulders, the tarmac washed clean.',
+    sub: 'Clear morning. Mount Fuji beyond the treeline, the tarmac washed clean.',
     message: ['SEKIYADO PASS', 'CLEAR SKIES / FUJI IN VIEW'],
     fog: 0x9db9cf, fogDensity: 0.0029, exposure: 0.90,
     sky: { top: 0x1a5fbe, mid: 0x5598dd, horizon: 0xd2e6f4, clear: 1.0, glow: 0.72, glowTint: [1.0, 0.95, 0.84], sunDir: [0.34, 0.52, 0.78] },

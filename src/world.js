@@ -31,6 +31,22 @@ const FAR_RADIUS = 384;
 const tileKey = (tx, tz) => (tx + 4096) * 16384 + (tz + 4096);
 const tileTX = (key) => Math.floor(key / 16384) - 4096;
 const tileTZ = (key) => (key % 16384) - 4096;
+// Far tiles live in their own key namespace (negative keys) so a coarse 128 m tile can never be
+// mistaken for, or collide with, a 64 m corridor tile that happens to share its grid index.
+const farKey = (tx, tz) => -(tileKey(tx, tz)) - 1;
+const farTX = (k) => tileTX(-(k + 1));
+const farTZ = (k) => tileTZ(-(k + 1));
+// A far tile's interior is exactly covered by four 64 m corridor tiles. Bit i (z*2+x) is set when
+// that corridor tile exists, so the far tile can leave those cells out instead of poking through
+// the benched road cut with its coarse natural surface.
+const farMask = (tx, tz, near) => {
+  let m = 0;
+  for (let i = 0; i < 4; i++) {
+    const nx = tx * 2 + (i & 1), nz = tz * 2 + (i >> 1);
+    if (near.has(tileKey(nx, nz))) m |= 1 << i;
+  }
+  return m;
+};
 
 function aabbDist2(x0, z0, size, px, pz) {
   const dx = px < x0 ? x0 - px : (px > x0 + size ? px - x0 - size : 0);
@@ -192,6 +208,28 @@ const PEBBLE_GEOS = [0, 1, 2].map((k) => {
   return g;
 });
 
+// shared low-poly primitives for the merged roadside-props mesh
+const UNIT_CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 7, 1, false);
+const POLE_GEO = new THREE.CylinderGeometry(0.36, 0.5, 1, 6, 1, false);
+const LOG_GEO = new THREE.CylinderGeometry(0.44, 0.5, 1, 7, 1, false);
+const DISC_GEO = new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, false);
+
+// Utility poles: a deterministic world-space lattice every POLE_SP metres along the uphill verge.
+// Position depends only on (seed, pole index) so neighbouring chunks can join the spans with wires.
+const POLE_SP = 34;
+function poleSite(road, seed, k) {
+  const s = k * POLE_SP + 11 + ((hash2(seed & 0xffff, k * 7 + 3) - 0.5) * 5);
+  const f = road.frameAt(s, {});
+  const side = -road.valleySide(s) || 1;                 // bank side of the leg
+  const d = side * (6.35 + hash2(seed & 0xffff, k * 13 + 1) * 0.9);
+  const x = f.x + f.rx * d, z = f.z + f.rz * d;
+  const t = road.terrainAt(x, z, {});
+  if (t.near && t.dist < 6.0) return null;               // another leg's corridor is too close
+  if (Math.abs(t.y - f.y) > 4.2) return null;
+  return { s, x, z, y: t.y, f, side, h: 8.1 + hash2(seed & 0xffff, k * 5 + 9) * 1.2 };
+}
+
+const _spanY = new THREE.Vector3();
 function appendProp(dst, geo, matrix, r, g, b) {
   const p = geo.attributes.position, n = geo.attributes.normal;
   const nm = new THREE.Matrix3().getNormalMatrix(matrix);
@@ -576,7 +614,7 @@ export class WorldStreamer {
   }
 
   // Coarse natural mountainside tile: 128 m tile, 8 m grid (+1 skirt cell for continuous normals).
-  _buildFarTile(tx, tz) {
+  _buildFarTile(tx, tz, mask = 0) {
     const t0 = performance.now();
     const road = this.road;
     const cs = FAR_TILE / FSTEP;             // 16
@@ -603,25 +641,31 @@ export class WorldStreamer {
         aMix[k * 3] = clamp(rock, 0, 1); aMix[k * 3 + 1] = 0; aMix[k * 3 + 2] = 1000;
       }
     }
-    const idx = new Uint16Array(cs * cs * 6);
+    const idx = mask ? [] : new Uint16Array(cs * cs * 6);
     let ii = 0;
     for (let r = 1; r <= cs; r++) for (let c = 1; c <= cs; c++) {
+      if (mask) {
+        // cell centre inside the far tile: which of its four 64 m sub-tiles does it belong to?
+        const lx = (c - 0.5) * FSTEP, lz = (r - 0.5) * FSTEP;
+        const bit = (lz >= FAR_TILE / 2 ? 2 : 0) + (lx >= FAR_TILE / 2 ? 1 : 0);
+        if (mask & (1 << bit)) continue;     // covered by the benched corridor tile: leave it out
+      }
       const a = r * V + c, b = a + 1, c2 = a + V, d = c2 + 1;
-      idx[ii++] = a; idx[ii++] = c2; idx[ii++] = b;
-      idx[ii++] = b; idx[ii++] = c2; idx[ii++] = d;
+      if (mask) { idx.push(a, c2, b, b, c2, d); }
+      else { idx[ii++] = a; idx[ii++] = c2; idx[ii++] = b; idx[ii++] = b; idx[ii++] = c2; idx[ii++] = d; }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setAttribute('aMix', new THREE.BufferAttribute(aMix, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.setIndex(new THREE.BufferAttribute(mask ? new Uint16Array(idx) : idx, 1));
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, this.kit.terrainMat);
     mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'terrainFar';
     this.terrainGroup.add(mesh);
     this._tileMs += performance.now() - t0;
-    return { kind: 'far', tx, tz, mesh };
+    return { kind: 'far', tx, tz, mesh, mask };
   }
 
   // Work out which tiles cover the streamed road stretch; build/drop/upgrade as needed.
@@ -634,9 +678,9 @@ export class WorldStreamer {
       let x0 = Math.floor((nf.x - FAR_RADIUS) / FAR_TILE), x1 = Math.floor((nf.x + FAR_RADIUS) / FAR_TILE);
       let z0 = Math.floor((nf.z - FAR_RADIUS) / FAR_TILE), z1 = Math.floor((nf.z + FAR_RADIUS) / FAR_TILE);
       for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) {
-        const k = tileKey(tx, tz);
-        if (far.has(k)) continue;
-        if (aabbDist2(tx * FAR_TILE, tz * FAR_TILE, FAR_TILE, nf.x, nf.z) <= FAR_RADIUS * FAR_RADIUS) far.add(k);
+        const fk = farKey(tx, tz);
+        if (far.has(fk)) continue;
+        if (aabbDist2(tx * FAR_TILE, tz * FAR_TILE, FAR_TILE, nf.x, nf.z) <= FAR_RADIUS * FAR_RADIUS) far.add(fk);
       }
       x0 = Math.floor((nf.x - NEAR_RADIUS) / TILE); x1 = Math.floor((nf.x + NEAR_RADIUS) / TILE);
       z0 = Math.floor((nf.z - NEAR_RADIUS) / TILE); z1 = Math.floor((nf.z + NEAR_RADIUS) / TILE);
@@ -646,13 +690,15 @@ export class WorldStreamer {
         if (aabbDist2(tx * TILE, tz * TILE, TILE, nf.x, nf.z) <= NEAR_RADIUS * NEAR_RADIUS) near.add(k);
       }
     }
+    // the far-tile pump (called later from update) needs the current corridor set for its masks
+    this._nearKeys = near;
     // drop tiles that are no longer wanted, changed tier, or need a different edge-snap pattern
     for (const [k, t] of [...this.tiles]) {
       if (t.kind === 'near') {
         if (!near.has(k)) { this._disposeTile(k); continue; }
         const want = this._snapFor(t.tx, t.tz, near);
         if (want.l !== t.snap.l || want.r !== t.snap.r || want.b !== t.snap.b || want.t !== t.snap.t) this._disposeTile(k);
-      } else if (!far.has(k) || near.has(k)) this._disposeTile(k);
+      } else if (!far.has(k) || t.mask !== farMask(t.tx, t.tz, near)) this._disposeTile(k);
     }
     // road corridor tiles are built synchronously so the ground under the car is always there
     for (const k of near) {
@@ -665,16 +711,20 @@ export class WorldStreamer {
     q.length = 0;
     const mid = (sMin + sMax) * 0.5; road.frameAt(mid, nf);
     for (const k of far) {
-      if (near.has(k) || this.tiles.has(k)) continue;
+      if (this.tiles.has(k)) continue;
       q.push(k);
     }
     const fx = nf.x, fz = nf.z;
     const d2 = (k) => {
-      const cx = (tileTX(k) + 0.5) * FAR_TILE - fx, cz = (tileTZ(k) + 0.5) * FAR_TILE - fz;
+      const cx = (farTX(k) + 0.5) * FAR_TILE - fx, cz = (farTZ(k) + 0.5) * FAR_TILE - fz;
       return cx * cx + cz * cz;
     };
     q.sort((a, b) => d2(b) - d2(a));       // pop() takes the nearest
     if (immediate) while (this._pumpTile()) { /* drain */ }
+  }
+
+  _farMaskNow(tx, tz) {
+    return farMask(tx, tz, this._nearKeys || new Set());
   }
 
   _pumpTile() {
@@ -682,7 +732,9 @@ export class WorldStreamer {
     while (q.length) {
       const k = q.pop();
       if (this.tiles.has(k)) continue;
-      this.tiles.set(k, this._buildFarTile(tileTX(k), tileTZ(k)));
+      const tx = farTX(k), tz = farTZ(k);
+      // bits of this far tile's interior that are covered by streamed corridor tiles
+      this.tiles.set(k, this._buildFarTile(tx, tz, this._farMaskNow(tx, tz)));
       return true;
     }
     return false;
@@ -770,6 +822,14 @@ export class WorldStreamer {
       return gnd;
     };
     const upSide = (s) => -road.valleySide(s);
+    // local terrain steepness at (x, z): props are kept off anything that reads as a cliff face
+    const sq = {};
+    const groundSlope = (x, z) => {
+      const e = 0.9;
+      const dx = road.terrainAt(x + e, z, sq).y - road.terrainAt(x - e, z, sq).y;
+      const dz = road.terrainAt(x, z + e, sq).y - road.terrainAt(x, z - e, sq).y;
+      return Math.hypot(dx, dz) / (2 * e);
+    };
 
     // ---------------- road ribbon
     {
@@ -947,13 +1007,27 @@ export class WorldStreamer {
         basis.makeBasis(X, Y, Z);
         return basis;
       };
-      const addLocal = (fr, wx, wy, wz, lx, ly, lz, sx, sy, sz, rz, col, geo = UNIT_BOX) => {
+      const addLocal = (fr, wx, wy, wz, lx, ly, lz, sx, sy, sz, rz, col, geo = UNIT_BOX, ry = 0, rx = 0) => {
         frameMatrix(fr);
         P.set(wx, wy, wz);
         basis.setPosition(P);
-        loc.compose(new THREE.Vector3(lx, ly, lz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz || 0)), new THREE.Vector3(sx, sy, sz));
+        loc.compose(new THREE.Vector3(lx, ly, lz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
         out.multiplyMatrices(basis, loc);
         appendProp(props, geo, out, col[0], col[1], col[2]);
+      };
+      // span between two world points as a thin box (catenary wire segments)
+      const addSpan = (ax, ay, az, bx, by, bz, th, col) => {
+        const dx = bx - ax, dy = by - ay, dz = bz - az, L = Math.hypot(dx, dy, dz);
+        if (L < 1e-4) return;
+        X.set(dx / L, dy / L, dz / L);
+        // orthonormal frame: X along the span, Z horizontal across it, Y = Z x X (Y stays untouched)
+        Z.crossVectors(X, Y); if (Z.lengthSq() < 1e-8) Z.set(1, 0, 0); Z.normalize();
+        const yv = _spanY.crossVectors(Z, X).normalize();
+        basis.makeBasis(X, yv, Z);
+        basis.setPosition((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+        loc.makeScale(L, th, th);
+        out.multiplyMatrices(basis, loc);
+        appendProp(props, UNIT_BOX, out, col[0], col[1], col[2]);
       };
       // --- chevron boards around bends tighter than ~22 m radius, on the outside of the turn
       let lastBoardS = -1e9;
@@ -1018,6 +1092,98 @@ export class WorldStreamer {
         const g = 0.20 + rng() * 0.26;
         appendProp(props, PEBBLE_GEOS[i % 3], this._m, g * 1.06, g, g * 0.90);
       }
+
+      // --- utility poles & sagging wires along the bank verge (deterministic world lattice)
+      {
+        const colPole = [0.21, 0.185, 0.155], colArm = [0.18, 0.165, 0.15], colIns = [0.60, 0.61, 0.58], colWire = [0.032, 0.036, 0.044];
+        const memo = new Map();
+        const site = (k) => {
+          if (memo.has(k)) return memo.get(k);
+          const p = poleSite(road, this.seed, k);
+          const out = p ? Object.assign(p, { fr: p.f, top: p.y + p.h }) : null;
+          memo.set(k, out);
+          return out;
+        };
+        const attach = (p, lateral) => ({ x: p.x + p.fr.rx * lateral, y: p.top - 0.62, z: p.z + p.fr.rz * lateral });
+        const k0 = Math.ceil((c0 - 14) / POLE_SP), k1 = Math.floor((c1 + 14) / POLE_SP);
+        for (let k = k0; k <= k1; k++) {
+          const p = site(k), fr = p && p.fr;
+          if (!p || p.s < c0 || p.s >= c1) continue;
+          addLocal(fr, p.x, p.y - 0.3, p.z, 0, (p.h + 0.3) * 0.5, 0, 0.26, p.h + 0.3, 0.26, 0, colPole, POLE_GEO);
+          addLocal(fr, p.x, p.y, p.z, 0, p.h - 0.72, 0, 2.04, 0.11, 0.10, 0, colArm);
+          for (const lx of [-0.86, -0.30, 0.30, 0.86]) addLocal(fr, p.x, p.y, p.z, lx, p.h - 0.65, 0, 0.09, 0.18, 0.09, 0, colIns, UNIT_CYL);
+        }
+        // each wire span belongs to the chunk that owns its midpoint
+        const kb0 = Math.floor((c0 - POLE_SP - 40) / POLE_SP), kb1 = Math.ceil((c1 + 40) / POLE_SP);
+        for (let k = kb0; k < kb1; k++) {
+          const mid = (k + 0.5) * POLE_SP + 11;
+          if (mid < c0 || mid >= c1) continue;
+          const a = site(k), b = site(k + 1);
+          if (!a || !b) continue;
+          for (let w = 0; w < 4; w++) {
+            const lat = [-0.86, -0.30, 0.30, 0.86][w];
+            const A = attach(a, lat), B = attach(b, lat);
+            const sag = 0.5 + hash2(k * 11 + 7 + w * 3, w * 13 + 2) * 0.4;
+            const SEG = 7;
+            let px = A.x, py = A.y, pz = A.z;
+            for (let j = 1; j <= SEG; j++) {
+              const u = j / SEG;
+              const x = A.x + (B.x - A.x) * u, z = A.z + (B.z - A.z) * u;
+              const y = A.y + (B.y - A.y) * u - 4 * sag * u * (1 - u);
+              addSpan(px, py, pz, x, y, z, 0.024, colWire);
+              px = x; py = y; pz = z;
+            }
+          }
+        }
+      }
+
+      // --- convex traffic mirrors on the outside of every hairpin
+      if (road._planLog) {
+        for (const hp of road._planLog) {
+          if (hp.kind !== 'hairpin') continue;
+          const mid = (hp.s0 + hp.s1) * 0.5;
+          if (mid < c0 || mid >= c1) continue;
+          road.frameAt(Math.max(4, hp.s0 - 3.5), f);
+          const side = hp.h1 > hp.h0 ? 1 : -1;          // outside of the bend
+          const g = sampleGround(side * 5.5, f);
+          if (g.dist < 5.2 || Math.abs(g.y - f.y) > 2.4) continue;
+          const gy = Math.max(g.y, f.y - 0.1), wx = g.x, wz = g.z;
+          addLocal(f, wx, gy, wz, 0, 1.42, 0, 0.085, 2.95, 0.085, 0, [0.50, 0.52, 0.52], UNIT_CYL);
+          const yaw = -side * 0.58;
+          addLocal(f, wx, gy, wz, 0, 2.30, 0.03, 0.84, 0.84, 0.05, 0, [0.86, 0.30, 0.05], DISC_GEO, yaw, Math.PI / 2);
+          addLocal(f, wx, gy, wz, 0, 2.30, 0.058, 0.65, 0.65, 0.04, 0, [0.66, 0.72, 0.78], DISC_GEO, yaw, Math.PI / 2);
+        }
+      }
+
+      // --- kilometre stones every 100 m on the bank verge
+      for (let k = Math.ceil((c0 - 60) / 100); k <= Math.floor((c1 - 60) / 100); k++) {
+        const s = 60 + k * 100;
+        if (s < c0 || s >= c1) continue;
+        road.frameAt(s, f);
+        const g = sampleGround(upSide(s) * 5.02, f);
+        if (g.dist < 4.9 || Math.abs(g.y - f.y) > 1.2) continue;
+        const gy = Math.min(Math.max(g.y, f.y - 0.1), f.y + 1.1), wx = g.x, wz = g.z;
+        addLocal(f, wx, gy, wz, 0, 0.36, 0, 0.17, 0.80, 0.13, 0, [0.74, 0.75, 0.71]);
+        addLocal(f, wx, gy, wz, 0, 0.80, 0, 0.19, 0.10, 0.15, 0, [0.62, 0.14, 0.06]);
+        addLocal(f, wx, gy, wz, 0, 0.42, 0.068, 0.11, 0.34, 0.012, 0, [0.15, 0.16, 0.17]);
+      }
+
+      // --- fallen logs & deadfall resting along the contours of the verges
+      for (let i = 0; i < 3; i++) {
+        const s = c0 + rng() * CHUNK;
+        road.frameAt(s, f);
+        const side = rng() < 0.6 ? upSide(s) : -upSide(s);
+        const g0 = sampleGround(side * (BANK_EDGE + 1.5 + rng() * 6.2), f);
+        if (g0.dist < 5.9 || Math.abs(g0.y - f.y) > 5 || groundSlope(g0.x, g0.z) > 0.86) continue;
+        const e = 0.9;
+        const gx = (road.terrainAt(g0.x + e, g0.z, sq).y - road.terrainAt(g0.x - e, g0.z, sq).y) / (2 * e);
+        const gz = (road.terrainAt(g0.x, g0.z + e, sq).y - road.terrainAt(g0.x, g0.z - e, sq).y) / (2 * e);
+        const yaw = Math.atan2(gx, gz) + (rng() - 0.5) * 0.55;
+        const len = 2.1 + rng() * 2.7, rad = 0.17 + rng() * 0.13, tone = 0.20 + rng() * 0.10;
+        this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.12, yaw, Math.PI / 2, 'YXZ'));
+        this._m.compose(this._v.set(g0.x, g0.y + rad * 0.52, g0.z), this._q, this._s.set(rad * 2, len, rad * 2));
+        appendProp(props, LOG_GEO, this._m, tone * 1.12, tone * 0.98, tone * 0.84);
+      }
       if (props.idx.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(props.pos, 3));
@@ -1036,11 +1202,12 @@ export class WorldStreamer {
       const lists = new Map(); // mat -> geo list
       const f = {};
       // place a rock at lateral offset d from the leg at s, rejecting spots near any other leg
-      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink, minDist, minDy) => {
+      const place = (setIdx, variantIdx, s, d, scale, rotY, tiltX, tiltZ, sink, minDist, minDy, maxSlope) => {
         road.frameAt(s, f);
         const g0 = sampleGround(d, f);
         if (g0.dist < minDist) return false;
         if (minDy !== undefined && g0.dy < minDy) return false;
+        if (maxSlope !== undefined && groundSlope(g0.x, g0.z) > maxSlope) return false;
         const set = this.assets.rockSets[setIdx];
         const base = set.variants[variantIdx % set.variants.length];
         this._q.setFromEuler(this._e.set(tiltX, rotY, tiltZ, 'YXZ'));
@@ -1063,20 +1230,21 @@ export class WorldStreamer {
         const sc = 2.0 + rng() * 2.8;
         place(setIdx, v, s, up * (BANK_EDGE + t), sc, rng() * 6.28, (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.4, 0.55 + sc * 0.12, 5.7, 0.2);
       }
-      // rock face slab occasionally
-      if (rng() < 0.34) {
+      // rock face slab occasionally: kept low and half buried in the cut bank so it reads as a
+      // mossy outcrop rather than a dark monolith standing over the road
+      if (rng() < 0.22) {
         const s = c0 + 8 + rng() * (CHUNK - 16);
         const setIdx = 2;
         const set = this.assets.rockSets[setIdx];
         road.frameAt(s, f);
         const up = upSide(s);
-        const d = up * (BANK_EDGE + 3.4);
+        const d = up * (BANK_EDGE + 4.2);
         const g0 = sampleGround(d, f);
-        if (g0.dist > 6.4 && g0.dy > 0.9) {
-          const scale = 4.2 + rng() * 3.2;
+        if (g0.dist > 7.2 && g0.dy > 1.4 && g0.dy < 5.5 && groundSlope(g0.x, g0.z) < 0.95) {
+          const scale = 2.2 + rng() * 1.2;
           // baked rock face is rotated so its long axis runs along the road
-          this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.25, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, 'YXZ'));
-          this._m.compose(this._v.set(g0.x, g0.y - scale * 0.34, g0.z), this._q, this._s.set(scale * 1.15, scale, scale * 0.8));
+          this._q.setFromEuler(this._e.set((rng() - 0.5) * 0.2, -f.h + Math.PI * 0.5 + (rng() - 0.5) * 0.5, 0, 'YXZ'));
+          this._m.compose(this._v.set(g0.x, g0.y - scale * 0.46, g0.z), this._q, this._s.set(scale * 1.2, scale * 0.72, scale * 0.8));
           const g = set.variants[0].clone().applyMatrix4(this._m);
           if (!lists.has(set.mat)) lists.set(set.mat, []);
           lists.get(set.mat).push(g);
@@ -1093,7 +1261,7 @@ export class WorldStreamer {
         const sc = 0.5 + rng() * rng() * 1.9;
         const setIdx = rng() < 0.55 ? 0 : 1;
         const v = setIdx === 0 ? 2 : (rng() < 0.5 ? 1 : 3);
-        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22, 5.4);
+        place(setIdx, v, s, d, sc, rng() * 6.28, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5, sc * 0.22 + 0.08, 5.4, undefined, 1.02);
       }
       for (const [mat, glist] of lists) {
         const merged = mergeGeos(glist);
@@ -1130,6 +1298,7 @@ export class WorldStreamer {
           const yaw = rng() * 6.28;
           const lean = side === up ? -0.25 - rng() * 0.25 : 0.18 + rng() * 0.25;
           if (g0.dist < 5.35 || Math.abs(g0.y - f.y) > 7) continue;   // keep clear of other legs / cliffs
+          if (groundSlope(g0.x, g0.z) > 0.86) continue;
           this._q.setFromEuler(this._e.set(lean * 0.8, yaw, lean * 0.5, 'YXZ'));
           this._m.compose(this._v.set(g0.x, g0.y - 0.04, g0.z), this._q, this._s.set(scale, scale, scale));
           glist.push(base.clone().applyMatrix4(this._m));
@@ -1158,7 +1327,7 @@ export class WorldStreamer {
         const g0 = sampleGround(d, f);
         const sc = 0.8 + rng() * 1.1;
         const yaw = rng() * 6.28, tilt = (rng() - 0.5) * 0.3;
-        if (g0.dist < 5.25) continue;
+        if (g0.dist < 5.25 || groundSlope(g0.x, g0.z) > 0.88) continue;
         this._q.setFromEuler(this._e.set(0, yaw, tilt, 'YXZ'));
         this._m.compose(this._v.set(g0.x, g0.y - 0.06, g0.z), this._q, this._s.set(sc, sc, sc));
         sList.push(kit.shrub.clone().applyMatrix4(this._m));
@@ -1170,12 +1339,14 @@ export class WorldStreamer {
         m.visible = false; m.name = 'shrubs';
         group.add(m); nearOnly.push(m);
       }
-      // wildflower & meadow-grass cards for the spring modes (sakura drizzle, clear Fuji morning)
-      if (sakuraMode || fujiMode) {
+      // meadow-grass, weed & wildflower cards along the verges (lush in sakura / Fuji, sparser in the rain)
+      {
         const tp = [], tn = [], tuv = [], ti = [];
         const tmp = new THREE.Matrix4(), rot = new THREE.Matrix4(), nrm = new THREE.Vector3();
-        const regs = [TUFT_REG[0], TUFT_REG[1], TUFT_REG[2], TUFT_REG[3], TUFT_REG[4], TUFT_REG[4], TUFT_REG[5]];
-        const nT = sakuraMode ? 16 : Math.round(9 + rng() * 4);
+        const regs = (sakuraMode || fujiMode)
+          ? [TUFT_REG[0], TUFT_REG[1], TUFT_REG[2], TUFT_REG[3], TUFT_REG[4], TUFT_REG[4], TUFT_REG[5]]
+          : [TUFT_REG[0], TUFT_REG[1], TUFT_REG[1], TUFT_REG[2], TUFT_REG[2], TUFT_REG[4]];
+        const nT = sakuraMode ? 16 : (fujiMode ? Math.round(9 + rng() * 4) : 7);
         for (let i = 0; i < nT; i++) {
           const s = c0 + rng() * CHUNK;
           const side = rng() < 0.7 ? upSide(s) : -upSide(s);
@@ -1187,7 +1358,7 @@ export class WorldStreamer {
           const h = 0.55 + rng() * 0.5;
           const reg = regs[Math.floor(rng() * regs.length)];
           const yaw0 = rng() * 6.28;
-          if (g0.dist < 5.3) continue;
+          if (g0.dist < 5.3 || groundSlope(g0.x, g0.z) > 0.86) continue;
           const gx = g0.x, gz = g0.z;
           for (let c = 0; c < 2; c++) {
             const yaw = yaw0 + c * 1.5708;
@@ -1219,7 +1390,7 @@ export class WorldStreamer {
       const addTree = (s, d, height, widthMul = 1) => {
         road.frameAt(s, f);
         const g0 = sampleGround(d, f);
-        if (g0.dist < 6.4) return false;
+        if (g0.dist < 6.4 || groundSlope(g0.x, g0.z) > 0.86) return false;
         trees.push({ x: g0.x, y: g0.y - 0.28, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
         return true;
       };
@@ -1281,7 +1452,7 @@ export class WorldStreamer {
         const addSakura = (s, d, height, widthMul = 1) => {
           road.frameAt(s, f);
           const g0 = sampleGround(d, f);
-          if (g0.dist < 6.15) return false;
+          if (g0.dist < 6.15 || groundSlope(g0.x, g0.z) > 0.86) return false;
           sk.push({ x: g0.x, y: g0.y - 0.14, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
           return true;
         };

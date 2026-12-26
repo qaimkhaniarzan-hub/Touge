@@ -1,20 +1,20 @@
-// Pure-JS seeded downhill mountain-pass generator: a real switchback road.
+// Pure-JS seeded downhill mountain-pass generator: a real mountain road, not a ladder.
 //
-// Layout: a straight lead-in, a sweeping approach bend, then a long opening traverse followed by
-// alternating hairpins and traverse legs. Each traverse leg runs across the fall line at
-// +/-(90deg - delta) from +Z (delta = 24..32deg), so it always has a downhill component; each hairpin
-// swings through the fall line (apex pointing downhill) and lands on the opposite traverse heading.
-// The road therefore always advances downhill (+Z) and always descends in y: grade is strictly
-// positive on every segment (8..14 %).
+// Layout: a straight lead-in, a sweeping approach bend, then a long opening traverse. After that the
+// planner draws a varied, seeded sequence of straights (short chutes, medium runs, occasional long
+// pulls) and turns: fast sweepers, medium bends, clipped kinks, linked S-bends and - only now and
+// then, once enough road has passed - a proper hairpin that swings back across the fall line.
+// Heading is bounded (|h| <= maxHeading) so the road always keeps a downhill component (+Z) and
+// never doubles back up the mountain; it also means z is strictly increasing along s, so the road
+// can never touch or cross itself. Every segment descends in y (grade 8..14 %).
 //
 // s = distance along the road (m), heading h = radians (forward = [sin h, cos h] in xz).
 // Curvature k = dh/ds (positive = left-hand bend).
 //
-// Terrain: the old per-frame "right = cut bank / left = valley" profile cannot survive hairpins
-// (the uphill side flips with every leg), so world.js now samples a world-space heightfield instead:
-// a natural mountain face (falls with +Z, rises toward +X, with broad spurs and gullies) into which
-// the road is benched via nearest-road lateral profile blending (cut bank on the uphill side, fill /
-// drop on the downhill side). See naturalHeight() / terrainAt().
+// Terrain: world.js samples a world-space heightfield: a natural mountain face (falls with +Z,
+// rises toward +X, with broad spurs and gullies) into which the road is benched by a nearest-road
+// lateral profile (flat roadbed, then a graded cut bank on the uphill side / embankment on the
+// downhill side that meets the natural slope). See naturalHeight() / terrainAt().
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -36,17 +36,22 @@ export const ROAD_DEFAULTS = {
   minGrade: 0.08,
   maxGrade: 0.14,
   firstLeg: 132,          // long opening traverse: feeds speed into the first hairpin
-  legMin: 56, legMax: 102,
+  maxHeading: 1.38,       // rad (~79 deg): keeps every segment pointing downhill and z monotone
+  sweepRMin: 34, sweepRMax: 82, sweepAMin: 0.28, sweepAMax: 0.92,
+  bendRMin: 15, bendRMax: 36, bendAMin: 0.10, bendAMax: 0.50,
+  sRMin: 18, sRMax: 42, sAMin: 0.22, sAMax: 0.58,
+  hairpinRMin: 9.6, hairpinRMax: 14.2,
   legDeltaMin: 24 * DEG, legDeltaMax: 32 * DEG,
-  hairpinRMin: 10.0, hairpinRMax: 13.5,
   approachRMin: 28, approachRMax: 34,
+  // graded cut / fill envelope for the road bench (rise per metre of lateral offset past the shoulder)
+  cutSlope: 0.68, fillSlope: 0.76,
   // natural mountainside reference plane the road is benched into
   slope: 0.15,            // falls with +Z (fall line)
   tilt: 0.018,            // rises gently toward +X (valley falls away to the left)
 };
 
-const KIND = { lead: 0, approach: 1, leg: 2, hairpin: 3 };
-const CELL = 24;          // terrain nearest-road hash cell (m); 3x3 cells guarantee a 24 m radius
+const KIND = { lead: 0, approach: 1, leg: 2, hairpin: 3, sweeper: 4, bend: 5, s: 6 };
+const CELL = 30;          // terrain nearest-road hash cell (m); 3x3 cells guarantee a 30 m radius
 const GRID_STRIDE = 2;    // store every 2nd sample (1 m spacing) in the hash
 export const ROADBED_HALF = 5.2;   // flat roadbed half width (road + gravel shoulder)
 export const ROADBED_DROP = 0.08;  // roadbed sits this far below the road centreline surface
@@ -75,6 +80,11 @@ export class RoadPath {
     this._planH = 0;
     this._deltaCur = 28 * DEG;
     this._planned = false;
+    this._sinceHairpin = 0;    // planned metres since the last hairpin
+    this._afterHairpin = false;
+    this._needStraight = false; // opening leg already ends in a straight
+    this._firstTurn = true;
+    this._planLog = [];        // { kind, s0, s1, h0, h1, R } for tooling / tests
     this._target = this.opt.startGrade;
     this._segFrom = this.opt.startGrade;
     this._easeT = 0; this._easeLen = 1;
@@ -107,9 +117,14 @@ export class RoadPath {
     if (kind === 'lead') bias = -0.022;
     else if (kind === 'approach') bias = -0.012;
     else if (kind === 'hairpin') bias = (this.rng() - 0.55) * 0.03;
+    else if (kind === 'sweeper') bias = (this.rng() - 0.5) * 0.022 + 0.006;
+    else if (kind === 'bend' || kind === 's') bias = (this.rng() - 0.5) * 0.028 + 0.007;
     else bias = (this.rng() - 0.5) * 0.034 + 0.004;
     const grade = clamp(rate + bias, o.minGrade, o.maxGrade);
+    const s0 = this._plannedS || 0;
     this._plan.push({ kind: KIND[kind], k, len, grade });
+    this._plannedS = s0 + len;
+    this._planLog.push({ kind, s0, s1: s0 + len, h0, h1, R: Math.abs(k) > 1e-9 ? 1 / Math.abs(k) : 0 });
     this._planH = h1;
   }
 
@@ -123,20 +138,142 @@ export class RoadPath {
     this._pushPiece('approach', -1 / R0, hL * R0, 0, -hL);
     this._pushPiece('leg', 0, o.firstLeg, -hL, -hL);
     this._planned = true;
+    this._sinceHairpin = 0;
+    this._needStraight = false;
   }
 
+  // Draw the next straight + turn. Randomised but structured: the heading swings back and forth
+  // across the fall line, straights come in short / medium / long pulls, and hairpins only appear
+  // when the heading leaves room to swing across the fall line and enough road has passed since the
+  // last one (the weighting climbs with distance so the rhythm never stalls).
   _planNext() {
-    const o = this.opt, rng = this.rng;
+    const o = this.opt, rng = this.rng, HMAX = o.maxHeading;
     const curH = this._planH;
-    const turnDir = -Math.sign(curH) || 1;            // left hairpin after a left-down leg, right after right-down
-    const deltaNext = o.legDeltaMin + rng() * (o.legDeltaMax - o.legDeltaMin);
-    const sweep = Math.PI - this._deltaCur - deltaNext;
-    const R = o.hairpinRMin + rng() * (o.hairpinRMax - o.hairpinRMin);
-    const h1 = curH + turnDir * sweep;
-    this._pushPiece('hairpin', turnDir / R, sweep * R, curH, h1);
-    const L = o.legMin + rng() * (o.legMax - o.legMin);
-    this._pushPiece('leg', 0, L, h1, h1);
-    this._deltaCur = deltaNext;
+    const absH = Math.abs(curH);
+    const roomLeft = HMAX - curH;        // radians still available turning left (+k)
+    const roomRight = HMAX + curH;       // radians still available turning right (-k)
+    const towardZero = curH > 1e-6 ? -1 : (curH < -1e-6 ? 1 : (rng() < 0.5 ? 1 : -1));
+
+    // ---- straight run leading into the turn
+    if (this._needStraight) {
+      let L;
+      if (this._afterHairpin) {
+        L = 26 + rng() * 42;             // short chute out of the hairpin before the road opens up
+        this._afterHairpin = false;
+      } else {
+        const r = rng();
+        L = r < 0.20 ? 5 + rng() * 14 : (r < 0.62 ? 24 + rng() * 36 : 64 + rng() * 48);
+      }
+      this._pushPiece('leg', 0, L, curH, curH);
+      this._sinceHairpin += L;
+    }
+    this._needStraight = true;
+
+    // ---- hairpin feasibility: needs a heading far enough across the slope and somewhere to land
+    const maxLanding = Math.min(HMAX, Math.PI - 0.85 - absH);   // largest |h1| after swinging across
+    const canHairpin = absH >= 0.62 && maxLanding >= 0.85 && (towardZero > 0 ? roomLeft : roomRight) >= 0.62 + 0.85;
+    const hairpinBias = 0.26 * clamp(0.26 + this._sinceHairpin / 62, 0.26, 1.75);
+    const forceHairpin = this._firstTurn ? canHairpin : (canHairpin && this._sinceHairpin > 165);
+    this._firstTurn = false;
+
+    const planHairpin = () => {
+      const d = towardZero;
+      const h1m = 0.85 + rng() * Math.min(0.30, maxLanding - 0.85);
+      const sweep = absH + h1m;
+      const R = o.hairpinRMin + rng() * (o.hairpinRMax - o.hairpinRMin);
+      const h1 = curH + d * sweep;
+      this._pushPiece('hairpin', d / R, sweep * R, curH, h1);
+      this._sinceHairpin = 0;
+      this._afterHairpin = true;
+    };
+
+    // ---- choose the kind of turn when no hairpin is forced
+    if (forceHairpin) { planHairpin(); return; }
+
+    let wHair = canHairpin ? hairpinBias : 0;
+    let wSweep = 0.25, wBend = 0.23, wS = 0.25;
+    // less room on either side -> prefer bends that stay inside the corridor
+    if (Math.max(roomLeft, roomRight) < 0.62) { wSweep *= 0.5; wBend *= 1.25; wS *= 0.8; }
+    const total = wHair + wSweep + wBend + wS;
+    let r = rng() * total;
+    if (r < wHair) { planHairpin(); return; }
+    r -= wHair;
+
+    // preferred turn direction: swing back across the fall line most of the time, sometimes carry on
+    const prefer = rng() < 0.74 ? towardZero : -towardZero;
+    const pickDir = (need) => {
+      if (prefer > 0 && roomLeft >= need) return 1;
+      if (prefer < 0 && roomRight >= need) return -1;
+      if (-prefer > 0 && roomLeft >= need) return 1;
+      if (-prefer < 0 && roomRight >= need) return -1;
+      return 0;
+    };
+
+    if (r < wSweep) {
+      const d = pickDir(0.20);
+      if (!d) { this._planNextFallback(curH); return; }
+      const room = d > 0 ? roomLeft : roomRight;
+      const ang = Math.min(room - 0.04, o.sweepAMin + rng() * (o.sweepAMax - o.sweepAMin));
+      if (ang < 0.16) { this._planNextFallback(curH); return; }
+      // long radius for a big angle, tighter for a short one: keeps sweepers flowing
+      const R = clamp(ang * 78 + rng() * 14, o.sweepRMin, o.sweepRMax);
+      this._pushPiece('sweeper', d / R, ang * R, curH, curH + d * ang);
+      this._sinceHairpin += ang * R;
+      return;
+    }
+    r -= wSweep;
+
+    if (r < wBend) {
+      const d = pickDir(0.07);
+      if (!d) { this._planNextFallback(curH); return; }
+      const room = d > 0 ? roomLeft : roomRight;
+      // clipped kink (short, fairly tight) or a medium bend
+      const kink = rng() < 0.34;
+      let R, ang;
+      if (kink) { R = 24 + rng() * 20; ang = 0.07 + rng() * 0.10; }
+      else { R = o.bendRMin + rng() * (o.bendRMax - o.bendRMin); ang = o.bendAMin + Math.pow(rng(), 1.3) * (o.bendAMax - o.bendAMin); }
+      ang = Math.min(room - 0.03, ang);
+      if (ang < 0.05) { this._planNextFallback(curH); return; }
+      this._pushPiece('bend', d / R, ang * R, curH, curH + d * ang);
+      this._sinceHairpin += ang * R;
+      return;
+    }
+
+    // ---- linked S-bend: two opposing arcs with no straight between them
+    let d = pickDir(0.20);
+    if (!d) { this._planNextFallback(curH); return; }
+    const room1 = d > 0 ? roomLeft : roomRight;
+    const a1 = Math.min(room1 - 0.05, o.sAMin + rng() * (o.sAMax - o.sAMin));
+    if (a1 < 0.14) { this._planNextFallback(curH); return; }
+    const R1 = o.sRMin + rng() * (o.sRMax - o.sRMin);
+    const hMid = curH + d * a1;
+    this._pushPiece('s', d / R1, a1 * R1, curH, hMid);
+    // the opposite arc: always possible because it turns back toward / past the centre line
+    const room2 = d > 0 ? HMAX + hMid : HMAX - hMid;
+    const a2 = Math.min(room2 - 0.04, 0.24 + rng() * 0.36);
+    const R2 = o.sRMin + rng() * (o.sRMax - o.sRMin);
+    this._pushPiece('s', -d / R2, a2 * R2, hMid, hMid - d * a2);
+    this._sinceHairpin += (a1 * R1 + a2 * R2);
+    // a short breath after an S, sometimes a real straight
+    if (rng() < 0.45) this._pushPiece('leg', 0, 8 + rng() * 20, hMid - d * a2, hMid - d * a2);
+  }
+
+  // Heading is pinned against the corridor wall on the side we wanted to turn into: relax with a
+  // short straight and a gentle bend back toward the fall line so the next draw has room again.
+  _planNextFallback(curH) {
+    const rng = this.rng;
+    const L = 18 + rng() * 26;
+    this._pushPiece('leg', 0, L, curH, curH);
+    this._sinceHairpin += L;
+    const roomLeft = this.opt.maxHeading - curH, roomRight = this.opt.maxHeading + curH;
+    const d = roomLeft > roomRight ? 1 : -1;
+    const room = Math.max(roomLeft, roomRight);
+    const ang = Math.min(room - 0.04, 0.30 + rng() * 0.34);
+    const R = 22 + rng() * 16;
+    if (ang > 0.06) {
+      this._pushPiece('bend', d / R, ang * R, curH, curH + d * ang);
+      this._sinceHairpin += ang * R;
+    }
   }
 
   _beginNext() {
@@ -335,14 +472,26 @@ export class RoadPath {
     const dy = hn - n.y;
     out.near = true; out.s = n.s; out.d = n.d; out.dist = e; out.roadY = n.y; out.dy = dy; out.k = n.k; out.h = n.h;
     // flat roadbed under the asphalt and gravel shoulder
-    if (e <= ROADBED_HALF) { out.y = n.y - ROADBED_DROP; return out; }
+    const bench = n.y - ROADBED_DROP;
+    if (e <= ROADBED_HALF) { out.y = bench; return out; }
     const t = e - ROADBED_HALF;
-    let edge;
-    if (dy >= 0) edge = n.y - ROADBED_DROP + Math.min(dy + ROADBED_DROP, 3.4 * (1 - Math.exp(-t / 2.0)));
-    else edge = n.y - ROADBED_DROP - Math.min(-dy - ROADBED_DROP, 4.4 * (1 - Math.exp(-t / 2.3)));
-    // ease the cut / fill bank into the natural slope; fully natural beyond e ~ 13.8 m
-    const w = smoothstep(1.2, 8.6, t);
-    out.y = edge + (hn - edge) * w;
+    const o = this.opt;
+    // Graded cut / fill envelope. Instead of dragging the natural hillside down to the bench over a
+    // few metres (which turned any spur beside a bend into a vertical cliff), the ground leaves the
+    // roadbed on a fixed workable slope: a cut bank rises at cutSlope on the uphill side, an
+    // embankment falls at fillSlope on the downhill side. Each has a rounded toe so the shoulder
+    // rolls into the bank. The envelope only applies where it actually cuts or fills; wherever the
+    // natural face is gentler the ground simply follows the natural slope (min / max).
+    // The constraint is eased back into the raw natural face over t = 12.4 .. 24.4 m (e <= 29.6 m),
+    // inside the 30 m cell radius where nearest() is guaranteed to keep the same road sample, so the
+    // height field stays continuous across tile edges and cell borders while any residual step is
+    // spread over twelve metres instead of a cliff.
+    const kc = o.cutSlope, kf = o.fillSlope;
+    const rise = kc * (t - 1.15 * (1 - Math.exp(-t / 1.15)));
+    const fall = kf * (t - 1.25 * (1 - Math.exp(-t / 1.25)));
+    const env = dy >= 0 ? Math.min(hn, bench + rise) : Math.max(hn, bench - fall);
+    const w = smoothstep(12.4, 24.4, t);         // e = 17.6 .. 29.6 m: envelope → natural
+    out.y = w <= 0 ? env : (w >= 1 ? hn : env + (hn - env) * w);
     return out;
   }
 }
