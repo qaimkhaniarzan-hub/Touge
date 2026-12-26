@@ -20,6 +20,19 @@ float fbm(vec2 p){
   for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; }
   return s;
 }
+// one scattered elongated petal per cell: 0 outside, 1 at the petal body
+float petalLayer(vec2 p, float sc) {
+  vec2 q = p * sc;
+  vec2 id = floor(q); vec2 f = fract(q) - 0.5;
+  vec2 h = hash22(id);
+  vec2 c = (h - 0.5) * 0.54;
+  float r = 0.10 + 0.13 * h.x;
+  float ang = h.y * 6.2831853;
+  vec2 dv = f - c;
+  dv = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * dv;
+  float d = length(dv * vec2(1.0, 2.35)) / r;
+  return smoothstep(1.0, 0.52, d);
+}
 `;
 
 // Shared time/weather/mode uniforms (updated each frame or on mode change from main).
@@ -149,9 +162,15 @@ ${NOISE_GLSL}`)
   float driftN = fbm(vec2(lat * 0.40 + 3.0, sd * 0.085) + 17.0);
   float gutter = smoothstep(2.50, 4.20, al) * (0.40 + 0.60 * fbm(vec2(lat * 0.85, sd * 0.21) + 2.0));
   float drift = smoothstep(0.54, 0.80, driftN + gutter * 0.34 + puddle * 0.07) * uPetal;
-  float fleck = smoothstep(0.60, 0.84, vnoise(vec2(lat * 6.8, sd * 4.6))) * 0.72
-              + smoothstep(0.66, 0.86, fbm(vec2(lat * 17.0 + 5.0, sd * 12.0))) * 0.42;
-  float petalMask = clamp(drift * (0.28 + 0.80 * fleck), 0.0, 0.84);
+  // individual fallen petals, each with its own position, angle and size; three scales so drifts
+  // break up into real petals instead of blocky noise patches
+  vec2 rA = vec2(lat * 0.86 - sd * 0.51, lat * 0.51 + sd * 0.86);
+  vec2 rB = vec2(lat * 0.94 + sd * 0.34, -lat * 0.34 + sd * 0.94);
+  float pA = petalLayer(rA, 3.3);
+  float pB = petalLayer(rB + 11.0, 6.6);
+  float pC = petalLayer(rA.yx * vec2(-0.7, 1.0) + 23.0, 12.5);
+  float fleck = clamp(pA * 0.85 + pB * 0.62 + pC * 0.42, 0.0, 1.0);
+  float petalMask = clamp(drift * (0.16 + 0.84 * fleck), 0.0, 0.88);
   vec3 petalCol = mix(vec3(0.82, 0.50, 0.62), vec3(0.99, 0.84, 0.90), vnoise(vec2(lat * 8.5, sd * 6.2)));
   petalCol *= mix(1.0, 0.78, wet);
   float petalFade = petalMask * (1.0 - puddle * 0.5);
@@ -252,7 +271,7 @@ ${NOISE_GLSL}`)
     }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v11';
+  mat.customProgramCacheKey = () => 'touge-road-v12';
   return mat;
 }
 
