@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// Convert any loaded mesh geometry (possibly quantized / normalized integers) into a
-// plain float32 indexed BufferGeometry in world space of the loaded scene.
 export function bakeMesh(mesh, includeMatrix = true) {
   const src = mesh.geometry;
   const pos = src.attributes.position;
@@ -62,12 +60,10 @@ export function ensureIndexed(g) {
   return g;
 }
 
-// Merge list of geometries (all must have same attribute set: position, normal, uv).
 export function mergeGeos(list) {
   if (!list.length) return null;
   const clean = list.map((g) => ensureIndexed(g));
-  // If any geometry is 32-bit indexed while others 16-bit, mergeGeometries handles
-  // mixed index types? Make sure all are Uint32 to be safe.
+
   for (const g of clean) {
     const arr = g.index.array;
     if (!(arr instanceof Uint32Array)) g.setIndex(new THREE.BufferAttribute(new Uint32Array(arr), 1));
@@ -79,7 +75,6 @@ export function mergeGeos(list) {
   return merged;
 }
 
-// Centre + scale a geometry to a unit bounding box (max dimension = 1), sitting on y=0.
 export function normalizeToUnit(geo) {
   geo.computeBoundingBox();
   const bb = geo.boundingBox;
@@ -91,8 +86,6 @@ export function normalizeToUnit(geo) {
   return { sx: size.x * s, sy: size.y * s, sz: size.z * s };
 }
 
-// Collect the baked geometry + material of every mesh in a loaded GLTF/GLB scene,
-// merging pieces that share a material. Also returns per-node pieces when `keepNodes`.
 export function bakeScene(scene, { dropNames = null } = {}) {
   scene.updateMatrixWorld(true);
   const byMat = new Map();
@@ -115,7 +108,6 @@ export function bakeScene(scene, { dropNames = null } = {}) {
   return { merged, meshes };
 }
 
-// Deterministic RNG.
 export function rng32(seed) {
   let a = (seed | 0) >>> 0;
   return function () {

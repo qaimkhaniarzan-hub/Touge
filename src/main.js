@@ -26,7 +26,7 @@ let garageOpen = false;
 let debugPaused = false;
 let pausedGame = false;
 let studio = null;
-let camShift = null;          // front-hero → chase camera glide started by START DESCENT
+let camShift = null;
 let titleTime = 0;
 let world, weather, smoke, trail, car, cars, activeCar, audio, phys;
 let debugInput = null;
@@ -38,8 +38,8 @@ const IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 const keys = Object.create(null);
 
 const CAMS = [
-  { back: 5.45, height: 1.98, look: 5.0, lookUp: 0.86, fov: 59, side: 1.15, fovAdd: 9 },
-  { back: 4.85, height: 1.52, look: 4.0, lookUp: 0.78, fov: 62, side: 0.8, fovAdd: 9 },
+  { back: 4.45, height: 1.74, look: 4.6, lookUp: 0.82, fov: 54, side: 1.0, fovAdd: 9 },
+  { back: 3.95, height: 1.34, look: 3.6, lookUp: 0.76, fov: 57, side: 0.72, fovAdd: 9 },
   { bumper: true, fov: 64, fovAdd: 8 },
 ];
 const camState = {
@@ -50,18 +50,14 @@ const camSpring = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0 };
 
 function angDiff(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
 
-// ------------------------------------------------------------------ live hero camera (loading / title)
-// Front three-quarter orbit around the parked car: the loading screen and title are the real game
-// scene — rain, petals, mist, wet-road reflections and the tail lamps all live — viewed from ahead
-// of the bonnet. Picking a biome on the title rebuilds the world behind this camera.
 const HERO = { theta: 0.63, radius: 7.05, height: 1.42, lookAhead: 0.35, lookSide: 0.95, lookUp: 0.62, fov: 38 };
 const _hcam = { px: 0, py: 0, pz: 0, lx: 0, ly: 0, lz: 0, fov: HERO.fov };
 function heroPose(t, out) {
   const yaw = phys.yaw;
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
-  const rx = -Math.cos(yaw), rz = Math.sin(yaw);      // car's right-hand side
+  const rx = -Math.cos(yaw), rz = Math.sin(yaw);
   const base = phys.roadY;
-  // slow live orbit: breathing distance and a gentle sway either side of the front-right quarter
+
   const wide = car && car.kind === 'r34' ? 1 : 0;
   const theta = HERO.theta + Math.sin(t * 0.23) * 0.14 + Math.sin(t * 0.11 + 1.2) * 0.05;
   const radius = HERO.radius + wide * 0.5 + Math.sin(t * 0.17 + 0.4) * 0.22;
@@ -70,7 +66,7 @@ function heroPose(t, out) {
   out.px = phys.x + fx * ahead + rx * side;
   out.pz = phys.z + fz * ahead + rz * side;
   out.py = base + height;
-  // aim past the right flank so the car sits right of centre, clear of the title copy
+
   const ls = HERO.lookSide + wide * 0.08;
   out.lx = phys.x + fx * HERO.lookAhead + rx * ls;
   out.lz = phys.z + fz * HERO.lookAhead + rz * ls;
@@ -98,12 +94,12 @@ function renderTitle(dt) {
   shared.uTime.value = performance.now() * 0.001;
   const gu = stage.grade.uniforms; gu.uSpeed.value = 0; gu.uTime.value = shared.uTime.value;
   const blur = gu.uFlash; blur.value = Math.max(0, blur.value - dt * 2.6);
-  // let any trail left over from the run fade out on the tarmac behind the title car
+
   if (trail) trail.update(dt, null);
   stage.render(dt);
 }
 function startHeroCamShift() {
-  // remember where the title orbit is right now; updateCamera() will swing round the flank from here
+
   const hp = heroPose(titleTime, _hcam);
   const yaw = phys.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -Math.cos(yaw), rz = Math.sin(yaw);
   const dx = hp.px - phys.x, dz = hp.pz - phys.z;
@@ -118,7 +114,6 @@ const run = {
   wasDrifting: false, topSpeed: 0, banked: 0, smokeAcc: 0, drifts: 0, seedLabel: '',
 };
 
-// ------------------------------------------------------------------ boot
 async function boot() {
   ui.showScreen('loadingScreen', true);
   ui.setLoading('LOADING THE PASS');
@@ -142,10 +137,10 @@ async function boot() {
     loadR34(manager),
   ]);
   bootLog.models = Math.round(performance.now() - bootT0);
-  ui.setLoading('PLANTING THE PINES');
+  ui.setLoading('LOADING THE PASS');
   const kit = makeWorldKit(manager, assets);
   bootLog.kit = Math.round(performance.now() - bootT0);
-  if (!loadedFired) await Promise.race([allLoaded, new Promise((r) => setTimeout(r, 9000))]);
+  if (!loadedFired) await allLoaded;
   bootLog.textures = Math.round(performance.now() - bootT0);
 
   const scene = stage.scene;
@@ -164,14 +159,15 @@ async function boot() {
   const qs = new URLSearchParams(location.search);
   const seedParam = qs.get('seed');
   const initialSeed = seedParam !== null && seedParam !== '' ? (parseInt(seedParam, 10) >>> 0) : ((Math.random() * 0xffffffff) >>> 0);
-  // scenery mode: ?mode=first, then the last choice saved in this browser, else the rainy pines
+
   let savedMode = 'pine';
   try { savedMode = localStorage.getItem('tougeMode') || 'pine'; } catch (e) {}
+  try { const qp = parseInt(localStorage.getItem('tougeQuality'), 10); if (qp >= 0 && qp <= 2) qualityPreset = qp; } catch (e) {}
   const modeParam = (qs.get('mode') || '').toLowerCase();
   const initialMode = MODES[modeParam] ? modeParam : (MODES[savedMode] ? savedMode : 'pine');
   buildModeButtons();
-  world.setMode(initialMode);             // picks the tree species & backdrop before the first chunks build
-  // prepare the first run so START DESCENT is instantaneous
+  world.setMode(initialMode);
+
   newRun(initialSeed);
   applyMode(initialMode, { rebuild: false, silent: true });
   applyHeroCamera(0);
@@ -180,17 +176,21 @@ async function boot() {
   studio = new CarStudio(stage.renderer, stage.scene, stage.renderer.domElement);
   ui.setStudioSpecs(activeCar, SPECS[activeCar]);
   bootLog.world = Math.round(performance.now() - bootT0);
+  applyQualityLevel();
   ui.setLoading('WARMING THE ENGINE');
   await warmupRender();
   stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
   stage.probe.timer = 0;
   applyHeroCamera(0);
-  // compile the white-studio programme once while the loading screen is up, so the garage opens instantly
+
   try {
-    studio.show(cars[activeCar]); studio.render();
+    for (const id of ['ae86', 'r34']) {
+      if (!cars[id]) continue;
+      studio.show(cars[id]); studio.render();
+    }
     studio.hide();
-    if (cars[activeCar]) cars[activeCar].root.visible = true;
   } catch (e) { console.warn('studio warm', e); try { studio.hide(); } catch (e2) {} }
+  for (const k in cars) cars[k].root.visible = k === activeCar;
   bootLog.warm = Math.round(performance.now() - bootT0);
 
   window.Touge = api;
@@ -203,8 +203,6 @@ async function boot() {
   ui.setTitleMode(true);
   ui.showScreen('startScreen', true);
   ui.showHud(false);
-  const audioStatus = document.getElementById('garageAudioStatus');
-  if (audioStatus) audioStatus.textContent = 'Synth engine, wind and tyres.';
   ready = true;
   api.ready = true;
   window.TOUGE_READY = true;
@@ -214,33 +212,32 @@ async function boot() {
 }
 
 async function warmupRender() {
-  // Warm only the programs the active quality tier will actually draw on the grid, and do it
-  // without freezing the loading screen: every material is queued into ANGLE's parallel shader
-  // compiler, then we poll KHR_parallel_shader_compile for progress instead of blocking on the
-  // first draw. Passing the composer's render target makes three generate the linear-output /
-  // no-tone-map variants the post chain really uses (compiling against the screen used to create
-  // a whole second, unused set of sRGB + ACES programs).
   const tw = performance.now();
   const wlog = (window.__warmLog = []);
   const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
   const r = stage.renderer;
-  const detached = [];
-  const detach = (o, par) => { if (o && par) { par.remove(o); detached.push([par, o]); } };
+  const extra = [];
+  const dropExtra = () => {
+    for (const mesh of extra) {
+      if (mesh.parent) mesh.parent.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    extra.length = 0;
+  };
   try {
-    // the loading screen already shows the live scene from ahead of the bonnet
     applyHeroCamera(0);
     world.updateLOD(phys.s, true);
-    // temporarily drop every invisible subtree (hidden cars, inactive LOD tiers, other modes'
-    // backdrop, dormant particle emitters): three's compile() walks invisible objects too
-    const hidden = [];
     stage.scene.traverse((o) => {
-      if (o.parent && o.visible === false && o.name !== 'sun.target') hidden.push([o.parent, o]);
       if (o.isLight && o.castShadow) stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     });
+    for (const m of Object.values(world.kit)) {
+      if (!m || !m.isMaterial) continue;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.05), m);
+      mesh.name = 'warmKit';
+      stage.scene.add(mesh);
+      extra.push(mesh);
+    }
     stage.scene.updateMatrixWorld(true);
-    // collect only top-most hidden roots
-    const skip = new Set();
-    for (const [par, o] of hidden) { if (skip.has(o)) continue; detach(o, par); o.traverse((c) => skip.add(c)); }
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     weather.update(0.008, stage.camera, world.road, phys.s);
     stage.scene.updateMatrixWorld(true);
@@ -250,6 +247,7 @@ async function warmupRender() {
     const mats = r.compile(stage.scene, stage.camera);
     const total = Math.max(1, mats.size);
     let polled = false;
+    const tStart = performance.now();
     while (mats.size) {
       for (const m of [...mats]) {
         const pr = r.properties.get(m).currentProgram;
@@ -259,42 +257,33 @@ async function warmupRender() {
         if (ok) mats.delete(m);
       }
       if (!polled) { polled = true; mark('queued'); wlog[wlog.length - 1].push(total); }
-      if (mats.size) {
-        ui.setLoading(`WARMING THE ENGINE  ·  ${Math.round(((total - mats.size) / total) * 100)}%`);
-        await new Promise((res) => setTimeout(res, 16));
-      }
+      if (!mats.size) break;
+      if (performance.now() - tStart > 45000) { wlog.push(['timeout', Math.round(performance.now() - tw), mats.size]); break; }
+      ui.setLoading(`WARMING THE ENGINE  ·  ${Math.round(((total - mats.size) / total) * 100)}%`);
+      await new Promise((res) => setTimeout(res, 16));
     }
+    dropExtra();
     r.setRenderTarget(null);
     mark('linked');
-    ui.setLoading('LIGHTING THE PIT LANE');
+    ui.setLoading('WARMING THE ENGINE');
     applyHeroCamera(0);
+    stage.setQuality(2);
     stage.render(0.016);
-    // first real frame is live: fade the static artwork away and let the mountain show through
     document.body.classList.add('hero-live');
     mark('render1');
+    stage.setQuality(effTier());
     applyHeroCamera(0.4);
     stage.render(0.016);
     mark('render2');
-  } catch (e) { console.warn('warmup', e); try { r.setRenderTarget(null); } catch (e2) {} }
-  for (const [p, o] of detached) p.add(o);
+  } catch (e) { console.warn('warmup', e); try { r.setRenderTarget(null); stage.setQuality(effTier()); } catch (e2) {} }
+  dropExtra();
   world.updateLOD(phys.s, true);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   applyHeroCamera(0);
 }
-let warmActive = null;
-function queueWarmup() {
-  // a title-screen mode click rebuilds the world with different visible materials: warm them
-  // before START is pressed. Chain requests so rapid mode clicks never overlap.
-  const prev = warmActive || Promise.resolve();
-  const p = prev.then(() => (state === 'title' && ready ? warmupRender() : null)).finally(() => { if (warmActive === p) warmActive = null; });
-  warmActive = p;
-  return p;
-}
 
-// ------------------------------------------------------------------ reflections (planar road mirror + car probe)
 function applyProbeToCars(tex) {
-  // Swap the car materials' environment from the misty HDRI to the live cube probe captured around
-  // the car. Done before warm-up so the smaller CubeUV layout compiles once and never recompiles.
+
   for (const id of ['ae86', 'r34']) {
     const c = cars[id]; if (!c) continue;
     c.root.traverse((o) => {
@@ -325,7 +314,7 @@ function setupReflections() {
   const P = stage.probe;
   const tex = stage.initProbe();
   if (tex) applyProbeToCars(tex);
-  P.enabled = qLevel < 2;
+  P.enabled = true;
   P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
@@ -334,22 +323,24 @@ function setupReflections() {
 let reflMul = 1;
 function syncReflection(dt) {
   const R = stage.reflection, P = stage.probe;
+  const tier = effTier();
+  const ultra = tier === 2;
   R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
-  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul;
-  R.enabled = reflMul > 0;
+  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 1.15 : 1.0);
+  R.enabled = reflMul > 0 && tier >= 1;
   shared.uReflParams.value.x = R.strength;
+  shared.uReflBoost.value = ultra ? 1 : 0;
   if (P.enabled && P.ready) {
     P.timer += dt;
-    const interval = qLevel === 0 ? 0.9 : 1.9;
-    const reach = qLevel === 0 ? 14 : 24;
+    const interval = ultra ? 0 : 0.9;
+    const reach = ultra ? 0.3 : 14;
     const moved = Math.hypot(phys.x - P.lastX, phys.z - P.lastZ);
-    if (P.timer >= interval || moved > reach) {
+    if (ultra || P.timer >= interval || moved > reach) {
       if (stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z)) P.timer = 0;
     }
   }
 }
 
-// ------------------------------------------------------------------ scenery modes
 function buildModeButtons() {
   for (const boxId of ['modeSelect', 'pauseModes']) {
     const box = document.getElementById(boxId);
@@ -363,8 +354,8 @@ function buildModeButtons() {
       b.type = 'button';
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', id === activeMode ? 'true' : 'false');
-      b.title = m.desc;
-      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.short}</span>`;
+      b.title = m.name;
+      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span>`;
       b.addEventListener('click', () => { applyMode(id); b.blur(); });
       box.appendChild(b);
     }
@@ -372,18 +363,11 @@ function buildModeButtons() {
 }
 
 function syncModeUi() {
-  const m = MODES[activeMode];
   for (const b of document.querySelectorAll('.mode-btn')) {
     const on = b.dataset.mode === activeMode;
     b.classList.toggle('is-active', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
   }
-  const kick = document.querySelector('#startScreen .kicker');
-  if (kick) kick.innerHTML = `<i></i> ${m.kicker}`;
-  const sub = document.getElementById('startSub');
-  if (sub) sub.textContent = m.sub;
-  const foot = document.querySelector('#startScreen .start-footer .meta');
-  if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
 }
 
 function applyMode(id, opts = {}) {
@@ -406,12 +390,10 @@ function applyMode(id, opts = {}) {
   syncModeUi();
   if (stage && stage.probe && stage.probe.ready) stage.probe.timer = 1e9;
   try { localStorage.setItem('tougeMode', id); } catch (e) {}
-  // the title and loading screens render the live scene, so a biome click switches the view
-  // immediately; the header copy follows the mode straight away as well.
-  if (changed && state !== 'title' && !opts.silent && ui) ui.toast(`${m.name} · ${m.short}`, true, 1.6);
+
+  if (changed && state !== 'title' && !opts.silent && ui) ui.toast(m.name, true, 1.4);
 }
 
-// ------------------------------------------------------------------ run control
 function newRun(seed) {
   run.seed = (seed >>> 0) || 1;
   run.seedLabel = run.seed.toString(16).toUpperCase().padStart(8, '0');
@@ -431,13 +413,12 @@ function newRun(seed) {
 }
 
 function startRun() {
-  if (state === 'playing') return;
+  if (!ready || state === 'playing') return;
   audio.start();
-  if (warmActive) { const p = warmActive; p.then(() => { if (warmActive === p) warmActive = null; startRun(); }); return; }
   if (state !== 'title') return;
   if (garageOpen) toggleGarage(false);
   if (pausedGame) setPaused(false);
-  // capture the live front-orbit and let the camera sweep round the flank into the chase seat
+
   startHeroCamShift();
   ui.setTitleMode(false);
   ui.showScreen('startScreen', false);
@@ -446,11 +427,9 @@ function startRun() {
   state = 'playing';
   syncAudioMute();
   acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
-  const mm = MODES[activeMode].message;
-  ui.showMessage(mm[0], `DESCENT ${run.seedLabel}  ·  ${mm[1]}`, '', 2.3);
+  ui.showMessage('DESCENT', `SEED ${run.seedLabel}`, '', 2.0);
 }
 
-// ------------------------------------------------------------------ pause menu
 function setPaused(on) {
   if (!ready) return;
   on = !!on && state === 'playing' && !garageOpen;
@@ -498,7 +477,7 @@ function restartRun() {
   if (camShift) camShift = null;
   camState.snap = true;
   acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
-  ui.showMessage('NEW DESCENT', `DESCENT ${run.seedLabel}  ·  ${MODES[activeMode].short}`, '', 2.0);
+  ui.showMessage('NEW DESCENT', `SEED ${run.seedLabel}`, '', 1.8);
 }
 
 function resetToCheckpoint() {
@@ -507,13 +486,11 @@ function resetToCheckpoint() {
   const f = world.road.frameAt(s, {});
   phys.resetOnRoad(f, 0);
   camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0;
-  if (run.chain > 20) run.banked = run.banked, run.chain = 0;
   run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
   acc = 0;
   ui.toast('RETURNED TO THE ROAD', true, 1.5);
 }
 
-// ------------------------------------------------------------------ input
 function getInput() {
   if (debugInput) {
     return {
@@ -565,8 +542,6 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
-// ------------------------------------------------------------------ garage / audio wiring
-// per-car strength of the tail-lamp light trail (the AE86's red lamps leave the strongest smear)
 const TRAIL_DEFAULT = { ae86: 1.0, r34: 0.55 };
 const trailGainOverride = {};
 function carTrailGain(id) {
@@ -599,13 +574,12 @@ function setCar(id) {
 }
 let muted = false;
 function syncAudioMute() {
-  // the engine mix is silent on the title, while paused and while the studio is open;
-  // the user's own mute toggle sits on top of all of that.
+
   const silent = muted || garageOpen || pausedGame || state === 'title';
   if (audio) audio.setMuted(silent);
   const label = muted ? 'UNMUTE AUDIO' : 'MUTE AUDIO';
-  const b = document.getElementById('garageMuteBtn'); if (b) b.textContent = muted ? 'AUDIO MUTED · UNMUTE' : label;
-  const pm = document.getElementById('pauseMuteBtn'); if (pm) pm.textContent = muted ? 'AUDIO OFF' : 'AUDIO ON';
+  const pm = document.getElementById('pauseMuteBtn');
+  if (pm) { pm.textContent = muted ? 'AUDIO OFF' : 'AUDIO ON'; pm.title = label; }
 }
 function toggleMute() {
   muted = !muted;
@@ -616,7 +590,7 @@ function toggleGarage(force) {
   if (!ready) return;
   const on = force === undefined ? !garageOpen : !!force;
   if (garageOpen === on) return;
-  // the studio showcases the car: never open it while the results card is up
+
   if (on) ui.showScreen('resultsScreen', false);
   garageOpen = on;
   document.body.classList.toggle('garage-open', on);
@@ -645,85 +619,37 @@ function wireUi() {
   on('pauseRestartBtn', 'click', () => restartRun());
   on('pauseQuitBtn', 'click', () => quitToTitle());
   on('pauseMuteBtn', 'click', () => toggleMute());
-  on('garageResetBtn', 'click', () => { toggleGarage(false); resetToCheckpoint(); });
   on('garageClose', 'click', () => toggleGarage(false));
-  on('garageShade', 'click', () => toggleGarage(false));
-  on('garageMuteBtn', 'click', () => toggleMute());
-  on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 PANDA SELECTED', true, 1.1); });
-  on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('SKYLINE GT-R R34 SELECTED', true, 1.1); });
-  on('carResetBtn', 'click', () => { setCar('ae86'); ui.toast('AE86 PANDA SELECTED', true, 1.1); });
+  on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 SELECTED', true, 1.1); });
+  on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('R34 SELECTED', true, 1.1); });
   on('carFileBtn', 'click', () => document.getElementById('carFileInput')?.click());
   on('carFileInput', 'change', (e) => {
     const f = e.target.files && e.target.files[0];
     if (f) ui.toast('CUSTOM RIG IMPORT IS DISABLED IN THIS BUILD', false, 2.2);
     e.target.value = '';
   });
-
-  // ---- audio
-  on('audioFileBtn', 'click', () => document.getElementById('audioFileInput')?.click());
-  on('audioFileInput', 'change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    audio.start(); audio.loadMusicFile(f);
-    document.getElementById('garageAudioStatus').textContent = `Now playing: ${f.name}`;
-    ui.toast('SOUNDTRACK LOADED', true);
-    e.target.value = '';
-  });
-  on('audioUrlBtn', 'click', () => {
-    const inp = document.getElementById('audioUrlInput');
-    const url = inp && inp.value.trim();
-    if (!url) { ui.toast('PASTE AN AUDIO URL FIRST'); return; }
-    audio.start();
-    audio.onMusicError = (m) => ui.toast(m.toUpperCase());
-    audio.loadMusicUrl(url);
-    document.getElementById('garageAudioStatus').textContent = `Streaming: ${url}`;
-    ui.toast('STREAMING SOUNDTRACK', true);
-  });
-  on('audioSynthBtn', 'click', () => {
-    audio.start();
-    audio.stopMusic();
-    ui.toast('SYNTH ENGINE ONLY', true);
-    document.getElementById('garageAudioStatus').textContent = 'Synth engine, wind and tyres.';
-  });
-  on('musicPlayBtn', 'click', () => { audio.start(); audio.playMusic(); });
-  on('musicPauseBtn', 'click', () => audio.pauseMusic());
-  on('volumeSlider', 'input', (e) => {
-    const v = parseFloat(e.target.value) || 0;
-    audio.setVolume(v);
-    document.getElementById('volumeValue').textContent = Math.round(v * 100) + '%';
-  });
-  on('synthToggle', 'change', (e) => audio.setSynth(e.target.checked));
   on('resultsGarageBtn', 'click', () => { ui.showScreen('resultsScreen', false); toggleGarage(true); });
-
-  // drag & drop audio files
-  const drop = document.getElementById('dropOverlay');
-  let dragDepth = 0;
-  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; if (drop) drop.classList.add('active'); });
-  window.addEventListener('dragover', (e) => { e.preventDefault(); });
-  window.addEventListener('dragleave', (e) => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0 && drop) drop.classList.remove('active'); });
-  window.addEventListener('drop', (e) => {
-    e.preventDefault(); dragDepth = 0; if (drop) drop.classList.remove('active');
-    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!file) return;
-    if (/^audio\//.test(file.type) || /\.(mp3|ogg|wav|m4a|flac)$/i.test(file.name)) {
-      audio.start(); audio.loadMusicFile(file);
-      document.getElementById('garageAudioStatus').textContent = `Now playing: ${file.name}`;
-      ui.toast('SOUNDTRACK LOADED', true);
-    } else {
-      ui.toast('DROP AN AUDIO FILE (.MP3 / .OGG / .WAV)', false, 2.2);
-    }
+  document.querySelectorAll('.q-chip').forEach((b) => {
+    b.addEventListener('click', () => {
+      const p = clamp(parseInt(b.dataset.q, 10) || 0, 0, 2);
+      api.setQuality(p);
+      ui.toast(`QUALITY ${PRESET_NAMES[p]}`, false, 0.9);
+    });
   });
-  // keep keyboard focus on the game after button clicks
-  document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { if (b.id !== 'carFileBtn' && b.id !== 'audioFileBtn') b.blur(); }));
+
+  document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { if (b.id !== 'carFileBtn') b.blur(); }));
 }
 
-// ------------------------------------------------------------------ per-frame logic
 let lastTime = performance.now() / 1000;
 let acc = 0;
 let fpsEMA = 16.7;
 let qualityTimer = 0;
-let qLevel = 0;       // 0 = full, 1 = reduced, 2 = low
+let qualityPreset = 1;
+let qLevel = 0;
 let autoQuality = true;
+const PRESET_TIER = [0, 1, 2];
+const PRESET_NAMES = ['LOW', 'NORMAL', 'ULTRA'];
+function effTier() { return Math.max(0, PRESET_TIER[qualityPreset] - qLevel); }
 let activeSeconds = 0;
 let frameCounter = 0;
 
@@ -790,7 +716,7 @@ function emitEffects(dt) {
   const driftSmoke = (t.sliding || burnout || lockSlide) && t.speed > 2.4 && t.vLong > 0.6;
   if (driftSmoke) {
     const strength = clamp(slipAmt * 1.75 + Math.max(0, t.wheelSpin) * 0.55 + (lockSlide ? 0.4 : 0) + (burnout ? 0.25 : 0), 0.22, 1.2);
-    // slow slides shed far less smoke, otherwise the plume piles up into a white wall behind a bogged car
+
     const pace = clamp((t.speed - 2.2) / 7.5, 0.22, 1);
     const rate = (14 + 25 * strength * (t.hand > 0.1 ? 1.2 : 1)) * pace;
     run.smokeAcc += rate * dt;
@@ -803,13 +729,13 @@ function emitEffects(dt) {
       const out = (t.vLat >= 0 ? 1 : -1) * (0.35 + 0.55 * strength) * (side * 0.35 + 0.65);
       const sx = rx * out - fx * 0.25 * (side), sz = rz * out - fz * 0.25 * (side);
       smoke.tyreSmoke(wx, y, wz, phys.vx, phys.vz, sx, sz, strength);
-      // low rolling wisps that hang over the tarmac and stretch the smoke plume out behind the car
+
       if (Math.random() < 0.34) smoke.tyreMist(wx, y, wz, phys.vx, phys.vz, sx * 0.6, sz * 0.6, strength);
     }
   } else {
     run.smokeAcc = Math.min(run.smokeAcc, 0.5);
   }
-  // fine rain spray thrown off the tyres at speed (rooster tails on the wet road)
+
   if (t.speed > 7.5 && t.vLong > 4) {
     const sprayRate = clamp((t.speed - 6) * 0.11, 0, 1.05) * 34;
     run.sprayAcc = (run.sprayAcc || 0) + sprayRate * dt;
@@ -823,11 +749,11 @@ function emitEffects(dt) {
       smoke.spray(wx, y, wz, phys.vx, phys.vz, clamp(t.speed / 26, 0.3, 1.15) * (front ? 0.72 : 1));
     }
   }
-  // grinding along the guardrail / rock cut: a light steering-wheel shudder and a trail of sparks
+
   if (t.scrape > 0.3 && phys.speed > 3.2 && phys.contactSide) {
     camState.shake = Math.max(camState.shake, 0.04 + t.scrape * 0.09);
     run.scrapeAcc = (run.scrapeAcc || 0) + dt * (16 + 30 * t.scrape);
-    const side = phys.contactSide;                      // -1 = guardrail (left), +1 = rock bank (right)
+    const side = phys.contactSide;
     while (run.scrapeAcc >= 1) {
       run.scrapeAcc -= 1;
       const jitter = (Math.random() - 0.35) * 0.6;
@@ -844,17 +770,16 @@ function updateCar(dt, input) {
   const y = phys.roadY + 0.028;
   car.root.position.set(phys.x, y, phys.z);
   car.root.rotation.y = phys.yaw;
-  // body attitude straight from the spring-damper ride model: squat on power, dive on the brakes,
-  // roll out of the bend and chatter over the tarmac's micro-relief (four contact patches)
+
   const heave = clamp(phys.heave || 0, -0.05, 0.05);
   car.rollS = phys.roll || 0;
   car.pitchS = phys.pitch || 0;
   car.model.rotation.z = car.rollS;
   car.model.rotation.x = car.pitchS;
   car.model.position.y = heave + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
-  // rear wheel overspin while the tail is lit
+
   car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
-  // front wheels follow the physical road-wheel angle (already rate-limited in the tyre model)
+
   const vis = { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true };
   if (car.kind === 'r34') updateR34Visual(car, dt, vis);
   else updateCarVisual(car, dt, vis);
@@ -872,9 +797,7 @@ function updateCamera(dt) {
   const tt = performance.now() * 0.001;
   const beta = clamp(t.beta || 0, -1.05, 1.05);
   const slide = clamp(Math.abs(beta) / 0.45, 0, 1);
-  // travel heading: when the car is sliding the nose points inside the bend, the velocity vector
-  // points where the car is actually going. The camera sits between the two, so the drift angle
-  // reads as the flank of the car sweeping across the frame while the road stays centred.
+
   let courseYaw = yaw;
   if (t.vLong > 2.2 && !phys.reverse) courseYaw = Math.atan2(phys.vx, phys.vz);
   const slideBlend = clamp(slide * 1.15, 0, 1);
@@ -883,7 +806,6 @@ function updateCamera(dt) {
   const yawRate = cs.mode === 0 ? 4.6 : 6.2;
   cs.camYaw += angDiff(targetYaw, cs.camYaw) * (1 - Math.exp(-dt * yawRate));
 
-  // subtle lens kick on up/down shifts
   if (t.shifting && !cs._wasShifting) { cs.fovKick = -1.7; cs.pitchKick = 0.0022; }
   cs._wasShifting = !!t.shifting;
   cs.fovKick *= Math.exp(-dt * 9);
@@ -891,7 +813,7 @@ function updateCamera(dt) {
 
   const crx = -Math.cos(cs.camYaw), crz = Math.sin(cs.camYaw);
   if (mode.bumper) {
-    // bonnet cam: rigidly mounted just ahead of the windscreen, leaning with the body and the G-load
+
     const px = phys.x + fx * 1.62, pz = phys.z + fz * 1.62;
     const py = baseY + 0.92 + heaveClamped() * 0.8 + (phys.heave || 0) * 0.0;
     const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.35;
@@ -905,12 +827,12 @@ function updateCamera(dt) {
     cs.rollCam = lerp(cs.rollCam, clamp((phys.roll || 0) * 1.35, -0.075, 0.075), 1 - Math.exp(-dt * 8));
     cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd * 0.85 + slideBlend * 3.2 + cs.fovKick, 1 - Math.exp(-dt * 3.4));
   } else {
-    // ---------------- chase camera
+
     const sideLag = clamp(beta * 1.25, -0.62, 0.62);
     const distBack = mode.back + sn * 0.95 + slideBlend * 0.42;
     const px = phys.x - Math.sin(cs.camYaw) * distBack + crx * sideLag * mode.side * 0.72;
     const pz = phys.z - Math.cos(cs.camYaw) * distBack + crz * sideLag * mode.side * 0.72;
-    // ride height follows the actual road surface under the camera (so slopes never clip or float)
+
     let camBase = baseY;
     if (world && world.road) {
       const loc = world.road.locate(px, pz, phys.s, camLoc);
@@ -919,7 +841,7 @@ function updateCamera(dt) {
     const groundLift = clamp(camBase - baseY, -2.2, 2.2);
     const py = camBase + mode.height + sn * 0.1 - groundLift * 0.22 + (phys.heave || 0) * 0.35
       + Math.sin(cs.camYaw * 3.1 + run.time * 0.7) * 0.012;
-    // look target: slightly inside the car's nose so the apex opens up ahead of the bonnet
+
     const lyaw = cs.camYaw + angDiff(yaw, cs.camYaw) * 0.55;
     const lookDist = mode.look + sn * 2.6;
     const lx = phys.x + Math.sin(lyaw) * lookDist + rx * sideLag * 0.55 * mode.side;
@@ -930,8 +852,8 @@ function updateCamera(dt) {
       camSpring.x = px; camSpring.z = pz; camSpring.y = py; camSpring.vx = camSpring.vz = camSpring.vy = 0;
       cs.snap = false; cs.fov = mode.fov; cs.rollCam = 0;
     } else {
-      // critically-damped springs: planted in the corners, soft enough to soak up kerbs and gradient changes
-      const om = cs.mode === 0 ? 10.5 : 12.5;       // natural frequency
+
+      const om = cs.mode === 0 ? 10.5 : 12.5;
       const zeta = 0.92;
       const k = om * om, c = 2 * zeta * om;
       camSpring.vx += (k * (px - camSpring.x) - c * camSpring.vx) * dt;
@@ -943,12 +865,11 @@ function updateCamera(dt) {
       cs.look.x += (lx - cs.look.x) * kl; cs.look.z += (lz - cs.look.z) * kl;
       cs.look.y += (ly - cs.look.y) * kly;
     }
-    // camera rolls a hair into the slide so the horizon banks with the corner
+
     cs.rollCam = lerp(cs.rollCam, clamp((phys.roll || 0) * 0.42 + beta * 0.035, -0.05, 0.05), 1 - Math.exp(-dt * 6));
     cs.fov = lerp(cs.fov, mode.fov + sn * mode.fovAdd + slideBlend * 4.4 + cs.fovKick, 1 - Math.exp(-dt * 3.0));
   }
 
-  // collision shake + faint high-speed road buzz (keeps the frame alive without ever feeling loose)
   cs.shake = Math.max(0, cs.shake - dt * 2.4);
   const sh = cs.shake * cs.shake;
   const buzz = (0.0016 + 0.0052 * sn * sn) * (cs.mode === 2 ? 1.5 : 1.0);
@@ -957,7 +878,7 @@ function updateCamera(dt) {
   cam.position.set(cs.pos.x + crx * ox * 0.55, cs.pos.y + oy, cs.pos.z + crz * ox * 0.55);
   cam.lookAt(cs.look.x + ox * 0.55, cs.look.y + oy * 0.8, cs.look.z);
   if (Math.abs(cs.rollCam) > 1e-4) cam.rotateZ(cs.rollCam);
-  // front-orbit → chase seat: sweep round the car's flank while rolling off the line
+
   if (camShift) {
     camShift.t += Math.min(dt, 0.05);
     const s = clamp(camShift.t / camShift.dur, 0, 1);
@@ -987,7 +908,7 @@ function updateCamera(dt) {
   }
   if (cs.freeCam) { cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz); cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz); }
   if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
-  // post-process drives
+
   const gu = stage.grade.uniforms;
   gu.uSpeed.value = clamp((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
@@ -1005,12 +926,11 @@ function frame(nowMs) {
   if (rawDt > 0.1) rawDt = 0.1;
   const dt = Math.min(rawDt, 0.05);
 
-  // ---- garage: the car has been lifted into the white photo studio
   if (garageOpen) {
     if (studio) { studio.update(dt); studio.render(); }
     return;
   }
-  // ---- loading-complete title: the live front hero orbit keeps rendering the real mountain
+
   if (state === 'title') {
     renderTitle(dt);
     return;
@@ -1019,8 +939,7 @@ function frame(nowMs) {
 
   const paused = debugPaused || pausedGame;
   const input = paused ? { throttle: 0, brake: 0, hand: 0, steer: 0 } : getInput();
-  // while the camera glides front → rear on START the car eases off the line by itself;
-  // the controls take over fully as soon as the chase seat settles.
+
   let simInput = input;
   if (camShift && !paused && !debugInput) {
     const k = camShift.t / camShift.dur;
@@ -1042,17 +961,11 @@ function frame(nowMs) {
     emitEffects(dt);
   }
 
-  // world streaming, visuals
   world.update(phys.s);
   updateCar(dt, simInput);
   smoke.floorY = phys.roadY + 0.03;
   smoke.update(paused ? dt * 0.4 : dt);
-  const cameraUpdateDt = Math.max(dt, 0.0001);
-  if (!camState._init) { camState._init = true; }
   updateCamera(paused ? 0.0001 : dt * 1.0);
-  if (paused) {
-    // keep camera fixed while in the garage (no dt drift)
-  }
   weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
@@ -1074,7 +987,6 @@ function frame(nowMs) {
     reverse: phys.reverse,
   }, dt);
 
-  // tail-lamp light trail smeared on the wet tarmac: flares while braking / handbraking, frozen in pause
   if (trail && !paused) {
     trail.carGain = carTrailGain(activeCar);
     trail.update(dt, {
@@ -1086,13 +998,13 @@ function frame(nowMs) {
   frameLog.push({ gap: +frameGap.toFixed(1), cpu: +(performance.now() - fT0).toFixed(1) });
   if (frameLog.length > 60) frameLog.shift();
 
-  // ---------------- adaptive quality (only ever steps down, and only after warm-up)
   fpsEMA = lerp(fpsEMA, rawDt * 1000, 0.04);
   activeSeconds += rawDt;
   qualityTimer += rawDt;
   if (autoQuality && qualityTimer > 2.6 && activeSeconds > 2.6) {
     qualityTimer = 0;
-    if (fpsEMA > 18.6 && qLevel < 2) {
+    const maxQ = PRESET_TIER[qualityPreset] + 1;
+    if (fpsEMA > 18.6 && qLevel < maxQ) {
       qLevel++;
       applyQualityLevel();
     }
@@ -1102,15 +1014,28 @@ function frame(nowMs) {
 
 function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
-  if (qLevel === 0) { stage.setPixelRatio(Math.min(dpr, 1.0)); stage.setQuality(2); }
-  else if (qLevel === 1) { stage.setPixelRatio(Math.min(dpr, 1.0) * 0.84); stage.setQuality(1); }
-  else { stage.setPixelRatio(0.72); stage.setQuality(0); }
-  // low tier rides on the baked pass environment (the cube probe is too costly per update there)
+  const tier = effTier();
+  const presetTier = PRESET_TIER[qualityPreset];
+  let pr;
+  if (tier === 2) pr = Math.min(dpr, 2);
+  else if (tier === 1) pr = Math.min(dpr, 1);
+  else pr = Math.min(dpr, 1) * (qLevel > presetTier ? 0.72 : 0.85);
+  stage.setPixelRatio(pr);
+  stage.setQuality(tier);
   if (stage.probe) {
-    stage.probe.enabled = qLevel < 2;
+    stage.probe.enabled = tier >= 1;
     if (stage.probe.enabled) stage.probe.timer = 1e9;
   }
-  if (window.__touge) window.__touge.quality = qLevel;
+  if (phys) syncReflection(0);
+  syncQualityUi();
+}
+
+function syncQualityUi() {
+  document.querySelectorAll('.q-chip').forEach((b) => {
+    const on = (parseInt(b.dataset.q, 10) || 0) === qualityPreset;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function camYawSnap() {
@@ -1118,7 +1043,6 @@ function camYawSnap() {
   camShift = null;
 }
 
-// ------------------------------------------------------------------ public API / debug
 const api = {
   ready: false,
   version: '2.0',
@@ -1150,11 +1074,18 @@ const api = {
     phys.s = s; phys.d = d;
     camYawSnap();
     if (trail) trail.clear();
-    // make sure the surrounding world is streamed
+
     world.update(s);
     acc = 0;
   },
-  setQuality(q) { autoQuality = false; qLevel = clamp(q, 0, 2); applyQualityLevel(); },
+  setQuality(q) {
+    autoQuality = true;
+    qualityPreset = clamp(Math.round(+q || 0), 0, 2);
+    qLevel = 0; qualityTimer = 0; activeSeconds = 0;
+    applyQualityLevel();
+    try { localStorage.setItem('tougeQuality', String(qualityPreset)); } catch (e) {}
+  },
+  getQuality() { return { preset: qualityPreset, name: PRESET_NAMES[qualityPreset], tier: effTier(), auto: autoQuality }; },
   debug: {
     keys,
     drive(inp) { debugInput = inp; },
@@ -1185,12 +1116,15 @@ const api = {
     get camShift() { return camShift; },
     get titleTime() { return titleTime; },
     setTitleTime(v) { titleTime = +v || 0; },
-    setAutoQuality(v) { autoQuality = !!v; },
+    setAutoQuality(v) { autoQuality = !!v; if (autoQuality && qLevel > 0) { qLevel = 0; applyQualityLevel(); } },
+    get quality() { return qLevel; },
+    get preset() { return qualityPreset; },
+    get tier() { return effTier(); },
     stats() {
       return {
         fps: +(1000 / Math.max(0.01, fpsEMA)).toFixed(1), ms: +fpsEMA.toFixed(1),
         calls: stage.renderer.info.render.calls, tris: stage.renderer.info.render.triangles,
-        chunks: world.chunks.size, queue: world.queue.length, qLevel, pixelRatio: stage.pixelRatio,
+        chunks: world.chunks.size, queue: world.queue.length, qLevel, preset: qualityPreset, presetName: PRESET_NAMES[qualityPreset], tier: effTier(), pixelRatio: stage.pixelRatio,
         tiles: world.tiles ? world.tiles.size : 0, farQ: world._farQueue ? world._farQueue.length : 0,
         buildMs: Math.round(world.buildMs), tileMs: Math.round(world._tileMs || 0), builds: world.buildCount,
         state, paused: garageOpen || pausedGame || debugPaused, pauseMenu: pausedGame, garage: garageOpen,

@@ -1,12 +1,3 @@
-// World-space tail-lamp light trail.
-//
-// Two additive ribbon strips live on the wet tarmac under the car's rear lamps and follow the lamps
-// as the car drives: every frame the lamp contact points on the road are appended as a new
-// cross-section, connected to the previous one. Cross-sections fade out over a short lifetime
-// (AE86 lamps are stronger and linger a little longer than the R34's). Braking / handbrake boosts
-// intensity and width so the trail flares as the tail lamps brighten. Nothing is done in screen
-// space: the trail is real geometry hugging the road surface, so it bends with the road, sweeps
-// sideways in a drift and vanishes behind the car as it fades.
 import * as THREE from 'three';
 
 export const TRAIL_CARS = {
@@ -14,20 +5,20 @@ export const TRAIL_CARS = {
   r34: { lz: -2.48, lx: 0.62, half: 0.21, life: 0.62, power: 0.26 },
 };
 
-const CAP = 96;             // max cross-sections per lamp ribbon
+const CAP = 96;
 const LAMPS = 2;
 const ROAD_HALF = 4.3;
-const STEP = 0.045;         // minimum lamp travel (m) before a new cross-section is appended
+const STEP = 0.045;
 
 function surfY(f, d) {
-  // road ribbon surface: camber fall + centre crown, lifted a few centimetres clear of the tarmac
+
   return f.y + 0.012 - Math.abs(d) * 0.006 + (1 - Math.min(1, Math.abs(d) / ROAD_HALF)) * 0.035 + 0.034;
 }
 
-const TRAIL_VERT = /* glsl */`
-  attribute vec3 aData;       // x = birth time, y = emission intensity, z = lifetime (s)
+const TRAIL_VERT = `
+  attribute vec3 aData;
   uniform float uTime;
-  uniform vec2 uHead;          // newest section's travel coordinate per lamp (uv units)
+  uniform vec2 uHead;
   varying vec2 vUv;
   varying float vFade;
   varying float vInt;
@@ -36,8 +27,7 @@ const TRAIL_VERT = /* glsl */`
     float age = max(0.0, uTime - aData.x);
     float life = max(0.05, aData.z);
     float k = clamp(1.0 - age / life, 0.0, 1.0);
-    // soft tail-off: the smear is strongest right behind the lamp and dissolves quickly behind it;
-    // the head itself feathers in over the first ~2 m of travel so there is no hard cut edge
+
     float rise = smoothstep(0.0, 0.05, age);
     float head = mix(uHead.x, uHead.y, step(0.5, uv.x));
     float lead = smoothstep(0.0, 1.15, head - uv.y);
@@ -47,7 +37,7 @@ const TRAIL_VERT = /* glsl */`
   }
 `;
 
-const TRAIL_FRAG = /* glsl */`
+const TRAIL_FRAG = `
   uniform vec3 uColor;
   uniform float uTime;
   varying vec2 vUv;
@@ -66,7 +56,7 @@ const TRAIL_FRAG = /* glsl */`
     float body = smoothstep(0.0, 0.94, across);
     float core = body * body * body;
     float halo = across * across * 0.34;
-    // wet-asphalt breakup: fine longitudinal streaks that drift slowly along the smear
+
     float n = vnoise(vec2(vUv.x * 6.0 + 2.3, vUv.y * 2.2 - uTime * 0.45));
     float n2 = vnoise(vec2(vUv.x * 17.0 + 5.1, vUv.y * 5.5 - uTime * 0.8));
     float streak = 0.66 + 0.26 * n + 0.14 * n2;
@@ -79,11 +69,11 @@ const TRAIL_FRAG = /* glsl */`
 export class TailTrail {
   constructor(scene) {
     this.time = 0;
-    this.gain = 1.0;            // master multiplier (debug)
-    this.carGain = 1.0;         // per-car multiplier
+    this.gain = 1.0;
+    this.carGain = 1.0;
     this.carId = 'ae86';
-    this.pts = [[], []];        // per-lamp cross-section history
-    this.travel = [0, 0];       // cumulative distance for uv.v
+    this.pts = [[], []];
+    this.travel = [0, 0];
     this.intensity = 0;
     this.boostVis = 0;
 
@@ -91,7 +81,7 @@ export class TailTrail {
     this.pos = new Float32Array(V * 3);
     this.uv = new Float32Array(V * 2);
     this.data = new Float32Array(V * 3);
-    for (let i = 0; i < V; i++) this.data[i * 3] = -1000;   // birth far in the past → fully faded
+    for (let i = 0; i < V; i++) this.data[i * 3] = -1000;
     const idx = new Uint16Array((CAP - 1) * LAMPS * 6);
     let ii = 0;
     for (let i = 0; i < CAP - 1; i++) {
@@ -134,7 +124,6 @@ export class TailTrail {
     this.geometry.setDrawRange(0, 0);
   }
 
-  // Advance the fade clock. `info` null = just let existing trail fade (title / results).
   update(dt, info) {
     this.time += dt;
     if (info) this._emit(dt, info);
@@ -162,7 +151,7 @@ export class TailTrail {
 
     for (let l = 0; l < LAMPS; l++) {
       const side = l === 0 ? -1 : 1;
-      // contact point under this lamp, projected onto the road
+
       const lx = cxp + rx * (cfg.lx * side), lz = czp + rz * (cfg.lx * side);
       road.locate(lx, lz, sHint, loc);
       const fr = loc.frame, dC = loc.d;
@@ -171,7 +160,7 @@ export class TailTrail {
       const pts = this.pts[l];
       const head = pts[pts.length - 1];
       const jump = head ? Math.hypot(cx - head.cx, cz - head.cz) : 1e9;
-      if (head && (jump > 5.5 || this.time - head.t > 0.7)) pts.length = 0;    // teleport / long stop
+      if (head && (jump > 5.5 || this.time - head.t > 0.7)) pts.length = 0;
       const last = pts[pts.length - 1];
       if (last && jump < STEP) continue;
       if (last) this.travel[l] += jump;
@@ -193,7 +182,7 @@ export class TailTrail {
     for (let l = 0; l < LAMPS; l++) {
       const pts = this.pts[l];
       const off = l * CAP * 2;
-      // pts array shifts as it fills: take the last n entries, oldest first
+
       const start = pts.length - n;
       for (let i = 0; i < n; i++) {
         const p = pts[start + i];

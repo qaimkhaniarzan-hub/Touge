@@ -3,7 +3,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { bakeMesh, mergeGeos } from './glb.js';
 import { CAR_URL } from './materials.js';
 
-// ---- glow sprite texture (shared) ----
 let glowTex = null;
 export function getGlowTexture() {
   if (glowTex) return glowTex;
@@ -30,12 +29,11 @@ function glowSprite(color, size, opacity) {
   return s;
 }
 
-// additive cone of light scattering in the wet mountain mist
 export function makeHeadlightBeam(color = 0xffe9c4) {
   const LEN = 17;
   const geo = new THREE.CylinderGeometry(0.09, 2.35, LEN, 22, 6, true);
-  geo.translate(0, -LEN / 2, 0);         // apex at origin, extends toward -Y
-  geo.rotateX(-Math.PI / 2);            // now extends toward +Z
+  geo.translate(0, -LEN / 2, 0);
+  geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const col = new Float32Array(pos.count * 3);
   const c = new THREE.Color(color);
@@ -54,6 +52,15 @@ export function makeHeadlightBeam(color = 0xffe9c4) {
   mesh.renderOrder = 6;
   mesh.frustumCulled = false;
   return mesh;
+}
+
+export function aimBeam(beam, from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  beam.position.copy(from);
+  beam.rotation.order = 'YXZ';
+  beam.rotation.y = Math.atan2(dx, dz);
+  beam.rotation.x = -Math.asin(dy / len);
 }
 
 const WHEELS = {
@@ -82,7 +89,7 @@ function makeBodyMat(kind, src) {
         clearcoat: 0.85, clearcoatRoughness: 0.07, envMapIntensity: 0.5,
         normalScale: src.normalScale ? src.normalScale.clone() : new THREE.Vector2(1, 1),
       });
-      // the panda livery lives in the base colour map; keep it crisp and slightly bright
+
       return m;
     }
     case 'trim':
@@ -167,7 +174,7 @@ export async function loadCar(manager) {
   gltf.scene.updateMatrixWorld(true);
   const S = new THREE.Matrix4().makeScale(100, 100, 100);
 
-  const srcMats = new Map();     // "kind|srcUuid" -> material
+  const srcMats = new Map();
   const getMat = (kind, srcMat, make) => {
     const key = kind + '|' + (srcMat ? srcMat.uuid : 'x');
     if (!srcMats.has(key)) {
@@ -178,7 +185,7 @@ export async function loadCar(manager) {
     return srcMats.get(key);
   };
 
-  const bodyLists = new Map();   // material -> geometries
+  const bodyLists = new Map();
   const wheelLists = { FL: new Map(), FR: new Map(), RL: new Map(), RR: new Map() };
   const v = new THREE.Vector3();
 
@@ -189,7 +196,7 @@ export async function loadCar(manager) {
     const g = bakeMesh(o, mW);
     g.computeBoundingBox();
     if (isWheelMaterial(matName)) {
-      // which corner? nearest wheel centre to the mesh origin
+
       v.setFromMatrixPosition(mW);
       let best = 'FL', bd = 1e9;
       for (const k of ['FL', 'FR', 'RL', 'RR']) {
@@ -197,7 +204,7 @@ export async function loadCar(manager) {
         if (d < bd) { bd = d; best = k; }
       }
       if (matName.includes('Tyre') && g.boundingBox.max.z - g.boundingBox.min.z > 0.9) {
-        // safety: a stray multi-wheel tyre mesh would cover both sides; fall back to all corners
+
       }
       const c = WHEELS[best];
       g.translate(-c.x, -c.y, -c.z);
@@ -216,7 +223,6 @@ export async function loadCar(manager) {
     }
   });
 
-  // ---------------- assemble
   const root = new THREE.Group(); root.name = 'ae86';
   const model = new THREE.Group(); model.name = 'bodyModel';
   root.add(model);
@@ -246,7 +252,6 @@ export async function loadCar(manager) {
     wheels[key] = { steer, spin, center, isFront: key[0] === 'F' };
   }
 
-  // ---------------- lamps: two pop-up headlights + amber corners + fogs + tails
   const lampInfo = {};
   for (const mat of srcMats.values()) {
     if (mat.name === 'frontLamp' || mat.name === 'frontAmber' || mat.name === 'frontFog' || mat.name === 'tailLamp') {
@@ -272,23 +277,21 @@ export async function loadCar(manager) {
   for (const p of indPos) addGlow(sprites.ind, p, 0xffa030, 0.22, 0.5);
   for (const p of tailPos) addGlow(sprites.tail, p, 0xff2a14, 0.36, 0.5);
 
-  // two real spotlights so the wet road ahead catches twin beams
   const headlights = [];
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
+    const from = new THREE.Vector3(side * 0.49, 0.56, 1.98);
+    const to = new THREE.Vector3(side * 0.74, 0.02, 16);
     const sl = new THREE.SpotLight(0xfff0d6, 26, 42, 0.52, 0.85, 1.4);
-    sl.position.set(side * 0.49, 0.56, 1.98);
-    sl.target.position.set(side * 0.52, 0.05, 22);
+    sl.position.copy(from);
+    sl.target.position.copy(to);
     model.add(sl); model.add(sl.target);
     const beam = makeHeadlightBeam(0xffe9c8);
-    beam.position.set(side * 0.49, 0.56, 1.98);
-    beam.rotation.x = 0.055;
-    beam.rotation.y = side * -0.02;
+    aimBeam(beam, from, to);
     model.add(beam);
     headlights.push({ spot: sl, beam });
   }
 
-  // soft contact shadow (ambient occlusion blob under car)
   const sc = document.createElement('canvas'); sc.width = sc.height = 128;
   const sctx = sc.getContext('2d');
   const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 64);
@@ -315,7 +318,6 @@ export async function loadCar(manager) {
   return car;
 }
 
-// Per-frame visual update. st: { steer, vLong, brake, hand, throttle, headlights, wheelspin (0..1) }
 export function updateCarVisual(car, dt, st) {
   car.steerVis += ((st.steer || 0) - car.steerVis) * Math.min(1, dt * 20);
   car.wheelSpin += (st.vLong || 0) / 0.29 * dt;
@@ -335,7 +337,7 @@ export function updateCarVisual(car, dt, st) {
     const k = 0.78 + brake * 0.35;
     s.scale.set(k, k, 1);
   }
-  // headlights toggle (always on for this gloomy pass, kept for garage API)
+
   const on = st.headlights !== false;
   for (const h of car.headlights) { h.spot.visible = on; h.beam.visible = on; }
   for (const s of car.sprites.head) s.visible = on;

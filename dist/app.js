@@ -23448,9 +23448,7 @@ var FUJI = "assets/touge/fuji/";
 var MODELS = "assets/touge/models_opt/";
 var CAR_URL = "assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb";
 var SKY_URL = "assets/touge/sky/kloofendal_misty_morning_puresky_4k.hdr";
-var NOISE_GLSL = (
-  /* glsl */
-  `
+var NOISE_GLSL = `
 vec2 hash22(vec2 p){ p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453123); }
 float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p){
@@ -23464,7 +23462,7 @@ float fbm(vec2 p){
   for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; }
   return s;
 }
-// one scattered elongated petal per cell: 0 outside, 1 at the petal body
+
 float petalLayer(vec2 p, float sc) {
   vec2 q = p * sc;
   vec2 id = floor(q); vec2 f = fract(q) - 0.5;
@@ -23475,30 +23473,23 @@ float petalLayer(vec2 p, float sc) {
   vec2 dv = f - c;
   dv = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * dv;
   float d = length(dv * vec2(1.0, 2.35)) / r;
-  // smoothstep with edge0 > edge1 is undefined in GLSL; use the reciprocal form so petals are solid inside
+
   return 1.0 - smoothstep(0.52, 1.0, d);
 }
-`
-);
+`;
 var shared = {
   uTime: { value: 0 },
   uRain: { value: 1 },
-  // 0..1 falling-rain intensity (rings, shimmer)
   uWet: { value: 1 },
-  // 0..1 road wetness & standing water (rainy pine = 1, sakura = 0.86, fuji = 0.62)
   uPetal: { value: 0 },
-  // 0..1 blossom petal cover: drifts on tarmac, banks and verges
   uGrassTint: { value: new Color(1, 1, 1) },
-  // per-mode terrain albedo multiplier
   uBright: { value: 0 },
-  // per-mode albedo lift (sunlit fuji morning vs brooding rain)
   uHeadlights: { value: 1 },
-  // planar reflection of the pass rendered by StageRenderer (bound to the composer's road shader)
   uReflMap: { value: null },
   uReflMatrix: { value: new Matrix4() },
   uReflOrigin: { value: new Vector3() },
-  // x = strength (0 disables), y = 1/width, z = 1/height, w = mirror plane height
-  uReflParams: { value: new Vector4(0, 1, 1, 0) }
+  uReflParams: { value: new Vector4(0, 1, 1, 0) },
+  uReflBoost: { value: 0 }
 };
 function loadTex(manager, url, srgb = false, repeat = true, aniso = 8) {
   const t = new TextureLoader(manager).load(url);
@@ -23535,6 +23526,7 @@ function createRoadMaterial(manager) {
     uReflMatrix: shared.uReflMatrix,
     uReflOrigin: shared.uReflOrigin,
     uReflParams: shared.uReflParams,
+    uReflBoost: shared.uReflBoost,
     uPatches: { value: patches }
   };
   mat.userData.uniforms = uniforms;
@@ -23543,32 +23535,29 @@ function createRoadMaterial(manager) {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aRoad;\nvarying vec2 vRoad;\nvarying vec3 vReflW;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRoad = aRoad;\nvReflW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 uniform float uTime, uRain, uWet, uPetal, uBright; uniform sampler2D uPatches;
-uniform sampler2D uReflMap; uniform mat4 uReflMatrix; uniform vec3 uReflOrigin; uniform vec4 uReflParams;
+uniform sampler2D uReflMap; uniform mat4 uReflMatrix; uniform vec3 uReflOrigin; uniform vec4 uReflParams; uniform float uReflBoost;
 varying vec2 vRoad; varying vec3 vReflW;
 float g_puddle, g_wet, g_paint, g_rut, g_edge, g_trk, g_halo, g_petal, g_tar;
-${NOISE_GLSL}`).replace(
-      "#include <map_fragment>",
-      /* glsl */
-      `#include <map_fragment>
+${NOISE_GLSL}`).replace("#include <map_fragment>", `#include <map_fragment>
 {
   float lat = vRoad.x, sd = vRoad.y;
   float al = abs(lat);
   float wetAmt = clamp(uWet, 0.0, 1.0);
-  // ---- wetness: rain-soaked asphalt everywhere, shallow standing water in the hollows & ruts
+
   float wn1 = fbm(vec2(lat * 0.38 + 4.0, sd * 0.046));
   float wn2 = fbm(vec2(lat * 1.7 + 1.3, sd * 0.23) + 31.7);
   float wn = wn1 * 0.68 + wn2 * 0.32;
   float rut = exp(-pow((al - 1.55) / 0.5, 2.0)) * (0.45 + 0.55 * smoothstep(0.3, 0.62, fbm(vec2(lat * 1.8, sd * 0.1) + 5.0)));
-  // puddles: elongated water films hugging the ruts & low crown edges (stretched along the road)
+
   float pn = fbm(vec2(lat * 0.92 + 2.0, sd * 0.075) + 11.0);
   float pool = wn * 0.55 + pn * 0.45 + 0.04 * (1.0 - smoothstep(0.0, 2.0, 3.9 - al)) + 0.075 * rut;
-  // the road dries from the crown outwards: thresholds climb as uWet drops below 1
+
   float pThr = mix(0.775, 0.635, smoothstep(0.50, 1.0, wetAmt));
   float puddle = smoothstep(pThr, pThr + 0.06, pool) * smoothstep(0.36, 0.6, wn2 + 0.18);
   puddle *= smoothstep(0.40, 0.95, wetAmt);
   float halo = smoothstep(pThr - 0.05, pThr, pool) * (1.0 - smoothstep(pThr, pThr + 0.06, pool));
   float wet = clamp(wetAmt * (0.74 + 0.2 * rut + 0.12 * wn2), 0.0, 1.0);
-  // ---- road paint: double yellow centre + yellow edge lines, procedural & crisp
+
   float aa = fwidth(lat) * 1.15 + 0.004;
   float mC = 1.0 - smoothstep(0.048, 0.048 + aa, abs(abs(lat) - 0.15));
   float mE = 1.0 - smoothstep(0.062, 0.062 + aa, abs(abs(lat) - 3.72));
@@ -23576,36 +23565,36 @@ ${NOISE_GLSL}`).replace(
   float chip = vnoise(vec2(lat * 13.0, sd * 2.8));
   float grain = vnoise(vec2(lat * 27.0, sd * 24.0));
   float paint = clamp(mC + mE, 0.0, 1.0) * smoothstep(0.16, 0.42, wear + 0.34) * (0.72 + 0.28 * chip);
-  // ---- colours: cold, dark rain-darkened asphalt with visible aggregate
+
   vec3 asph = diffuseColor.rgb;
   float lum = dot(asph, vec3(0.30, 0.52, 0.18));
   asph = mix(asph, vec3(lum), 0.62) * vec3(0.59, 0.67, 0.78);
   asph *= 0.87 + 0.26 * grain;
-  // ---- Fuji Drift tar-patch & crack sheet: mirrored tiling in road space so it never seams
+
   vec2 puv = abs(fract(vec2(lat * 0.078 + 0.21, sd * 0.047 + 0.37)) - 0.5) * 2.0;
   vec3 pt = texture2D(uPatches, puv).rgb;
   float ptL = dot(pt, vec3(0.30, 0.52, 0.18));
-  // the sheet's very dark bands read as bitumen-sealed repair strips; lighter areas as worn resurfacing
+
   float tarZone = smoothstep(0.46, 0.64, fbm(vec2(lat * 0.36 + 1.0, sd * 0.055) + 2.0));
   float tar = smoothstep(0.055, 0.018, ptL) * tarZone;
   float rep = smoothstep(0.16, 0.34, ptL) * smoothstep(0.50, 0.72, fbm(vec2(lat * 0.29 + 4.0, sd * 0.041) + 9.0));
   asph *= 0.76 + 0.42 * smoothstep(0.02, 0.30, ptL);
   asph = mix(asph, asph * 0.42 + vec3(0.004, 0.005, 0.006), tar * 0.82);
   asph = mix(asph, asph * 1.15 + vec3(0.006, 0.007, 0.008), rep * 0.46);
-  // polished wheel paths (darker, hold less water)
+
   float trk = exp(-pow((al - 1.55) / 0.42, 2.0));
   asph *= mix(1.0, 0.86, trk * (0.45 + 0.55 * wn2));
-  // dry mornings lift the tarmac toward a paler, dusty grey
+
   asph *= mix(1.0, 1.14, (1.0 - wet) * 0.62);
   asph *= mix(1.0, 0.44, wet);
   asph *= mix(1.0, 0.40, puddle);
   asph *= mix(1.0, 0.87, halo * 0.75);
-  // tar-sealed cracks & patch seams (ridgelines of low-frequency noise)
+
   float cn = fbm(vec2(lat * 1.05 + 9.0, sd * 0.12));
   float crack = 1.0 - smoothstep(0.0, 0.02, abs(cn - 0.5));
   crack *= smoothstep(0.44, 0.62, fbm(vec2(lat * 0.3 + 2.0, sd * 0.028) + 4.0));
   asph *= 1.0 - crack * 0.46;
-  // damp grit, moss & broken tarmac creeping in from the very edges
+
   float edge = smoothstep(3.52, 4.26, al);
   float en = fbm(vec2(lat * 2.4, sd * 0.55) + 3.0);
   float eg = smoothstep(0.24, 0.62, en + (al - 3.52) * 0.62);
@@ -23615,13 +23604,11 @@ ${NOISE_GLSL}`).replace(
   asph = mix(asph, grit * mix(1.0, 1.7, uBright * 0.6), edgeMix);
   vec3 paintCol = vec3(0.86, 0.50, 0.02) * (0.66 + 0.34 * wear) * mix(1.0, 0.72, edge * 0.6);
   asph = mix(asph, paintCol, paint * 0.96);
-  // ---- fallen blossom petals: soft drifts gather in the gutters and along the crown edges,
-  //      with only a few wind-blown flecks reaching the middle of the lane
+
   float driftN = fbm(vec2(lat * 0.40 + 3.0, sd * 0.085) + 17.0);
   float gutter = smoothstep(2.50, 4.20, al) * (0.40 + 0.60 * fbm(vec2(lat * 0.85, sd * 0.21) + 2.0));
   float drift = smoothstep(0.54, 0.80, driftN + gutter * 0.34 + puddle * 0.07) * uPetal;
-  // individual fallen petals, each with its own position, angle and size; three scales so drifts
-  // break up into real petals instead of blocky noise patches
+
   vec2 rA = vec2(lat * 0.86 - sd * 0.51, lat * 0.51 + sd * 0.86);
   vec2 rB = vec2(lat * 0.94 + sd * 0.34, -lat * 0.34 + sd * 0.94);
   float pA = petalLayer(rA, 3.3);
@@ -23636,11 +23623,7 @@ ${NOISE_GLSL}`).replace(
   diffuseColor.rgb = asph;
   g_puddle = puddle * (1.0 - petalFade * 0.6); g_wet = wet; g_paint = paint * (1.0 - petalFade); g_rut = rut;
   g_edge = edge; g_trk = trk; g_halo = halo; g_petal = petalFade; g_tar = tar;
-}`
-    ).replace(
-      "#include <roughnessmap_fragment>",
-      /* glsl */
-      `#include <roughnessmap_fragment>
+}`).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
 {
   float base = roughnessFactor;
   float wetDrive = smoothstep(0.30, 0.95, clamp(uWet, 0.0, 1.0));
@@ -23654,15 +23637,11 @@ ${NOISE_GLSL}`).replace(
   rough = mix(rough, 0.86, g_edge * 0.55);
   rough = mix(rough, 0.56, g_petal * 0.82);
   roughnessFactor = clamp(rough, 0.035, 1.0);
-}`
-    ).replace(
-      "#include <normal_fragment_maps>",
-      /* glsl */
-      `#include <normal_fragment_maps>
+}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 {
   vec3 gn = normalize(vNormal);
   normal = normalize(mix(normal, gn, clamp(g_puddle * 0.9 + g_wet * 0.22, 0.0, 0.95)));
-  // rain rings + wind shimmer on standing water (rain amount drives them, so dry mornings stay glassy)
+
   vec2 rp = vRoad;
   vec2 rgrad = vec2(0.0);
   float t = uTime;
@@ -23683,10 +23662,8 @@ ${NOISE_GLSL}`).replace(
   float calm = 1.0 - g_petal * 0.65;
   vec3 pw = vec3(rgrad.x * 0.085 + wsh.x * 0.02, 0.0, rgrad.y * 0.085 + wsh.y * 0.02) * uRain * calm;
   normal = normalize(normal + (viewMatrix * vec4(pw, 0.0)).xyz * (g_puddle * 1.0 + g_wet * 0.08));
-}`
-    ).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-  // wet-road mirror sheen: Fresnel-style grazing lift on top of the IBL, then the real-time planar
-  // reflection (car, lamps, guardrail, trees, sky) is blended in where the film of water is strong.
+}`).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+
   {
     vec3 Vw = normalize(vViewPosition);
     float NdotV = clamp(dot(Vw, normal), 0.0, 1.0);
@@ -23702,21 +23679,19 @@ ${NOISE_GLSL}`).replace(
       float rFade = (1.0 - smoothstep(19.0, 46.0, dc)) * (1.0 - smoothstep(0.10, 1.15, dy));
       float wetN = g_puddle * 1.0 + g_wet * 0.50 + g_tar * g_wet * 0.55 + g_paint * g_wet * 0.28 + g_trk * g_wet * 0.20;
       wetN *= (1.0 - g_edge * 0.85) * (1.0 - g_petal * 0.72) * (1.0 - g_halo * 0.2);
-      float Fw = 0.035 + 0.965 * pow(1.0 - NdotV, 3.4);
-      float rW = clamp(wetN * rFade * uReflParams.x * (0.30 + 0.82 * Fw), 0.0, 0.93);
+      float boost = clamp(uReflBoost, 0.0, 1.0);
+      float Fw = 0.035 + 0.965 * pow(1.0 - NdotV, mix(3.4, 2.55, boost));
+      float wScale = mix(0.30 + 0.82 * Fw, 0.50 + 1.45 * Fw, boost);
+      float rW = clamp(wetN * rFade * uReflParams.x * wScale, 0.0, mix(0.93, 0.985, boost));
       if (rW > 0.002 && rc.w > 0.0) {
-        // the surface normal bends the reflected ray (rain ripples, puddle waves, asphalt grain)
-        vec2 rdist = normal.xy * vec2(0.024, 0.044) * (g_wet * 0.55 + g_puddle * 0.85);
-        // standing water is glassy; thin wet film smears the mirror vertically
+        vec2 rdist = normal.xy * vec2(0.024, 0.044) * (g_wet * 0.55 + g_puddle * 0.85) * mix(1.0, 0.55, boost);
         float roughF = 1.0 - clamp(g_puddle * 1.3, 0.0, 1.0);
-        float rBlur = mix(0.0032, 0.0240, roughF) * (1.15 - 0.30 * clamp(g_wet, 0.0, 1.0));
+        float rBlur = mix(0.0032, 0.0240, roughF) * (1.15 - 0.30 * clamp(g_wet, 0.0, 1.0)) * mix(1.0, 0.50, boost);
         vec2 ruv0 = ruv + rdist;
-        // the mirror is small on this tier: never magnify its texels into blocks \u2014 the blur radius
-        // has a floor of ~1.5 mirror texels and the tap pattern is jittered per screen pixel
         vec2 rt = uReflParams.yz;
-        float rad = clamp(max(rBlur, rt.y * 1.35), 0.0, 0.045);
+        float rad = clamp(max(rBlur, rt.y * 1.35), 0.0, 0.045) * (1.0 - 0.74 * boost);
         vec2 jit = vec2(hash22(gl_FragCoord.xy).x, hash22(gl_FragCoord.yx + 7.3).y) - 0.5;
-        vec2 rbase = ruv0 + jit * rt * 1.5;
+        vec2 rbase = ruv0 + jit * rt * mix(1.5, 0.30, boost);
         vec2 oxa = vec2(0.78, 1.32) * rad, oxb = vec2(-0.78, 1.32) * rad;
         vec3 refl = texture2D(uReflMap, clamp(rbase, vec2(0.0), vec2(1.0))).rgb * 0.30;
         float wsum = 0.30;
@@ -23728,14 +23703,23 @@ ${NOISE_GLSL}`).replace(
           wsum += 0.175 * inb;
         }
         refl /= max(wsum, 0.001);
-        // the water film cools the image a touch; thick puddles mirror almost neutrally
+        if (boost > 0.01) {
+          float smear = (rad * 6.0 + rt.y * 1.6) * (0.35 + 0.65 * grazing);
+          vec3 sm1 = texture2D(uReflMap, clamp(rbase + vec2(0.0, smear), vec2(0.0), vec2(1.0))).rgb;
+          vec3 sm2 = texture2D(uReflMap, clamp(rbase - vec2(0.0, smear * 0.55), vec2(0.0), vec2(1.0))).rgb;
+          vec3 sm3 = texture2D(uReflMap, clamp(rbase + vec2(smear * 0.22, smear * 1.9), vec2(0.0), vec2(1.0))).rgb;
+          vec3 sharp = texture2D(uReflMap, clamp(ruv + rdist * 0.3, vec2(0.0), vec2(1.0))).rgb;
+          vec3 wetFilm = refl * 0.72 + sm1 * 0.20 + sm2 * 0.13 + sm3 * 0.08;
+          refl = mix(wetFilm, sharp, boost * (0.22 + 0.42 * grazing) * (1.0 - roughF * 0.5));
+          refl *= 1.0 + boost * (0.10 + 0.30 * grazing);
+        }
         refl *= mix(vec3(0.80, 0.89, 1.0), vec3(0.96, 0.98, 1.0), clamp(g_puddle, 0.0, 1.0));
         reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, refl, rW);
       }
     }
   }`);
   };
-  mat.customProgramCacheKey = () => "touge-road-v13";
+  mat.customProgramCacheKey = () => "touge-road-v14";
   return mat;
 }
 function createTerrainMaterial(manager) {
@@ -23783,42 +23767,39 @@ uniform sampler2D uRockMap; uniform sampler2D uRockNor; uniform sampler2D uRockA
 uniform sampler2D uTurf; uniform sampler2D uDuff; uniform sampler2D uOchiba; uniform sampler2D uScree;
 uniform float uTime, uPetal, uBright, uWet; uniform vec3 uGrassTint; varying vec3 vMix;
 float g_rm, g_floorMix, g_toe, g_roughRock, g_petal;
-${NOISE_GLSL}`).replace(
-      "#include <map_fragment>",
-      /* glsl */
-      `#include <map_fragment>
+${NOISE_GLSL}`).replace("#include <map_fragment>", `#include <map_fragment>
 {
-  // vMix.x = rockiness 0..1, vMix.y = hollow / occlusion darkening, vMix.z = lateral offset (m)
+
   vec2 uv = vMapUv;
   float d = vMix.z;
-  float t = abs(d) - 4.5;                 // distance beyond the asphalt edge
+  float t = abs(d) - 4.5;
   float macro = fbm(uv * 0.33 + vec2(4.1, 1.7));
   float blotch = fbm(uv * 1.7 + 3.0);
   float midn = fbm(uv * 2.9 + 7.4);
   float tuft = fbm(uv * 7.5 + 19.0);
-  // ---- rain-fed mountain grass from the scanned turf
+
   vec3 grass = diffuseColor.rgb;
   float gl = dot(grass, vec3(0.3, 0.55, 0.15));
   grass = mix(grass, vec3(gl), 0.38);
   grass *= vec3(0.31, 0.46, 0.28);
-  // broad colour masses: dark wet green -> paler wind-dried olive on the crests
+
   grass *= mix(vec3(0.54, 0.70, 0.60), vec3(1.16, 1.08, 0.82), smoothstep(0.30, 0.70, macro));
   grass *= mix(0.82, 1.15, smoothstep(0.34, 0.70, blotch));
-  // a second copy of the scan at 2.7x scale breaks up visible tiling
+
   vec3 gd = texture2D(map, uv * 2.7 + vec2(0.37, 0.19)).rgb;
   float gdl = dot(gd, vec3(0.3, 0.55, 0.15));
   grass *= mix(1.0, clamp(gdl / max(gl, 0.03), 0.55, 1.55), 0.40);
-  // Fuji Drift clover-rich turf: two scales layered over the scan for lush spring growth
+
   vec3 turfA = texture2D(uTurf, uv * 0.78 + vec2(0.13, 0.41)).rgb;
   vec3 turfB = texture2D(uTurf, uv * 1.93 + vec2(0.57, 0.09)).rgb;
   float tA = dot(turfA, vec3(0.3, 0.55, 0.15)), tB = dot(turfB, vec3(0.3, 0.55, 0.15));
   vec3 lush = turfA * vec3(0.27, 0.40, 0.26) * (0.75 + 0.55 * clamp(tB / max(tA, 0.04), 0.5, 1.6));
   float lushM = smoothstep(0.34, 0.66, fbm(uv * 0.9 + vec2(2.7, 5.1))) * 0.58 + 0.16;
   grass = mix(grass, lush, clamp(lushM, 0.0, 0.68));
-  // fine tuft mottling + dry straw flecks
+
   grass *= mix(0.78, 1.16, tuft);
   grass = mix(grass, grass * vec3(1.10, 0.97, 0.62), smoothstep(0.58, 0.92, blotch) * 0.40 * (1.0 - vMix.x));
-  // ---- needle litter, duff & fallen leaves under the trees
+
   vec3 floorC = texture2D(uFloorMap, uv * 1.35 + vec2(0.21, 0.47)).rgb;
   float fl = dot(floorC, vec3(0.3, 0.55, 0.15));
   floorC = mix(floorC, vec3(fl), 0.28) * vec3(0.44, 0.52, 0.40);
@@ -23829,7 +23810,7 @@ ${NOISE_GLSL}`).replace(
   floorC = mix(floorC, ochT * vec3(0.56, 0.50, 0.42) * (0.8 + 0.35 * tuft), smoothstep(0.34, 0.70, blotch) * 0.56);
   float floorMix = smoothstep(3.2, 16.0, t) * (0.36 + 0.46 * smoothstep(0.38, 0.72, midn + 0.28 * macro));
   floorMix = clamp(floorMix + clamp(vMix.y, 0.0, 1.0) * 0.95, 0.0, 0.9);
-  // ---- mossy rock strata (second scale + damp moss veining)
+
   vec2 ruv = uv * 1.9 + vec2(0.13, 0.57);
   vec3 rock = texture2D(uRockMap, ruv).rgb;
   float rl = dot(rock, vec3(0.3, 0.5, 0.2));
@@ -23837,24 +23818,24 @@ ${NOISE_GLSL}`).replace(
   float mossM = smoothstep(0.46, 0.72, fbm(uv * 3.2 + 23.0));
   rock = mix(rock, rock * vec3(0.62, 0.86, 0.52) + vec3(0.006, 0.016, 0.004), mossM * 0.55);
   float rm = smoothstep(0.54, 0.88, vMix.x + 0.30 * (midn - 0.5) + 0.16 * (tuft - 0.5));
-  // loose scree: rubble spills out of the cut bank and gathers below rock faces
+
   vec3 scr = texture2D(uScree, uv * 2.05 + vec2(0.41, 0.23)).rgb;
   vec3 scrB = texture2D(uScree, uv * 0.83 + vec2(0.17, 0.71)).rgb;
   vec3 screeC = scr * vec3(0.44, 0.42, 0.40) * (0.72 + 0.52 * dot(scrB, vec3(0.33))) * (0.78 + 0.5 * midn);
   float screeM = smoothstep(0.42, 0.70, fbm(uv * 1.35 + 12.0) + 0.38 * (rm - 0.3));
   vec3 rockMix = mix(rock, screeC, screeM * 0.62);
-  // ---- wet earth & gravel at the verge and along the foot of the cut bank
+
   float toe = d > 0.0 ? 1.0 - smoothstep(-0.2, 2.8, t + (midn - 0.5) * 2.0)
                       : 1.0 - smoothstep(-0.25, 1.5, t + (blotch - 0.5) * 1.6);
   toe = clamp(toe, 0.0, 1.0);
   vec3 earth = mix(vec3(0.088, 0.074, 0.054), vec3(0.050, 0.058, 0.036), midn) * (0.66 + 0.72 * tuft);
   earth *= 0.86 + 0.5 * (macro - 0.5);
-  // ---- compose layers
+
   vec3 col = mix(grass, floorC, floorMix);
   col = mix(col, rockMix, rm);
   col = mix(col, earth, toe * (1.0 - rm * 0.75) * 0.78);
   col *= mix(1.0, 0.52, clamp(vMix.y, 0.0, 1.0));
-  // ---- fallen blossom carpet: soft drifts settle along the verges, in hollows and on the forest floor
+
   float pd = fbm(uv * 0.85 + vec2(3.3, 8.1));
   float nearRoad = 1.0 - smoothstep(1.0, 22.0, t + (blotch - 0.5) * 12.0);
   float hollowBoost = clamp(vMix.y, 0.0, 1.0) * 0.22;
@@ -23865,12 +23846,11 @@ ${NOISE_GLSL}`).replace(
   vec3 petalC = mix(vec3(0.80, 0.54, 0.64), vec3(0.98, 0.84, 0.89), fbm(uv * 7.5 + 1.0)) * 0.84;
   float petalApply = petalDrift * (1.0 - rm * 0.82);
   col = mix(col, petalC, petalApply);
-  // ---- per-mode palette: tint + lift (clear sunlit morning vs brooding rain)
+
   col *= uGrassTint * (1.0 + 0.42 * uBright);
   diffuseColor.rgb = col;
   g_rm = rm; g_floorMix = clamp(floorMix * (1.0 - rm), 0.0, 1.0); g_toe = toe * (1.0 - rm * 0.75); g_roughRock = rm; g_petal = petalApply;
-}`
-    ).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+}`).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
 {
   float rg = roughnessFactor;
   float rr = texture2D(uRockArm, vMapUv * 1.9 + vec2(0.13, 0.57)).g;
@@ -23886,7 +23866,7 @@ ${NOISE_GLSL}`).replace(
     gy.xy *= normalScale;
     vec3 rn = texture2D(uRockNor, ruvN).xyz * 2.0 - 1.0;
     rn.xy *= 1.2;
-    // rock strata take their own relief; grass and soil flatten toward the surface normal
+
     float gk = (1.0 - g_rm) * (1.0 - 0.55 * g_toe);
     vec3 mapN = normalize(mix(vec3(rn.xy, max(rn.z, 0.35)), vec3(gy.xy, 1.0), gk));
     normal = normalize(tbn * mapN);
@@ -24025,12 +24005,12 @@ function createFoliageMaterial(manager) {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float aShade;\nvarying float vShade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvShade = aShade;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vShade;").replace("#include <map_fragment>", `#include <map_fragment>
   {
-    // deep evergreen: pull the scanned lime-green toward cold fir green & apply crown AO
+
     float l = dot(diffuseColor.rgb, vec3(0.25, 0.55, 0.2));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.56, 0.84, 0.55), 0.44);
     diffuseColor.rgb *= mix(0.68, 1.24, vShade);
   }`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-  // soft sky-bounce translucency: shadowed needles keep their texture instead of collapsing to a flat black cutout
+
   totalEmissiveRadiance += diffuseColor.rgb * (0.07 + 0.12 * clamp(vShade, 0.0, 1.0));`);
   };
   mat.customProgramCacheKey = () => "touge-foliage-v5";
@@ -24067,11 +24047,11 @@ function createBlossomMaterial(manager) {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float aShade;\nvarying float vShade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvShade = aShade;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vShade;").replace("#include <map_fragment>", `#include <map_fragment>
   {
-    // somei is a cool pale pink; warm it slightly and let the low boughs sink into shade
+
     float l = dot(diffuseColor.rgb, vec3(0.32, 0.5, 0.18));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(1.06, 0.82, 0.88), 0.22);
     diffuseColor.rgb *= mix(0.62, 1.10, clamp(vShade, 0.0, 1.2));
-    // translucency lift so blossom clouds stay luminous against a dark conifer backdrop
+
     diffuseColor.rgb += vec3(0.055, 0.036, 0.042);
   }`);
   };
@@ -24196,21 +24176,16 @@ var SkyShader = {
     uGlow: { value: 1 },
     uGlowTint: { value: new Color(0.95, 0.88, 0.76) }
   },
-  vertexShader: (
-    /* glsl */
-    `
+  vertexShader: `
     varying vec3 vDir;
     void main() {
       vDir = normalize(position);
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       gl_Position = projectionMatrix * mv;
-      gl_Position.z = gl_Position.w; // always at far plane
+      gl_Position.z = gl_Position.w;
     }
-  `
-  ),
-  fragmentShader: (
-    /* glsl */
-    `
+  `,
+  fragmentShader: `
     uniform float uTime, uClear, uGlow; uniform vec3 uTop, uMid, uHorizon, uSunDir, uGlowTint;
     varying vec3 vDir;
     float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -24223,10 +24198,10 @@ var SkyShader = {
     void main() {
       vec3 d = normalize(vDir);
       float h = clamp(d.y, -0.08, 1.0);
-      // vertical gradient: horizon pale mist, zenith brooding slate
+
       vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
       col = mix(col, uTop, smoothstep(0.16, 0.82, h));
-      // layered cloud deck projected onto the dome (fades out as the mode turns clear)
+
       float cov = 1.0 - smoothstep(0.10, 0.95, uClear);
       vec2 cuv = d.xz / (max(d.y, 0.02) + 0.24);
       float c1 = fbm(cuv * 1.35 + vec2(uTime * 0.006, uTime * 0.003));
@@ -24237,23 +24212,22 @@ var SkyShader = {
       vec3 cloudCol = mix(cloudDark, cloudLit, smoothstep(0.3, 0.85, c2 * 0.55 + c1 * 0.45));
       float cloudAmt = cloud * smoothstep(0.0, 0.18, h) * 0.82 * cov;
       col = mix(col, cloudCol, cloudAmt);
-      // fair-weather wisps & a thin veil drifting high across the clear blue
+
       float wisp = smoothstep(0.54, 0.86, fbm(cuv * 1.15 + vec2(uTime * 0.004 + 3.2, 1.1)));
       wisp *= smoothstep(0.03, 0.24, h) * (1.0 - 0.55 * smoothstep(0.45, 0.9, h));
       col = mix(col, mix(uHorizon, vec3(1.0), 0.5), wisp * 0.34 * uClear);
-      // sun glow (veiled by cloud when overcast) and a clean disc on clear mornings
+
       float sd = max(dot(d, uSunDir), 0.0);
       col += uGlowTint * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.20) * uGlow * (0.55 + 0.45 * (1.0 - cloud * cov));
       col += uGlowTint * pow(sd, 220.0) * 0.45 * uClear;
       col += vec3(1.0, 0.97, 0.90) * pow(sd, 1400.0) * 2.2 * uClear;
-      // heavy horizon haze
+
       col = mix(col, uHorizon, smoothstep(0.10, -0.06, d.y) * mix(0.9, 0.78, uClear));
-      // below the horizon, fade to deep misty valley tone
+
       col = mix(col, uHorizon * mix(0.72, 0.90, uClear), smoothstep(0.0, -0.08, d.y));
       gl_FragColor = vec4(col, 1.0);
     }
   `
-  )
 };
 var VolumetricShader = {
   uniforms: {
@@ -24264,16 +24238,11 @@ var VolumetricShader = {
     uTime: { value: 0 },
     uAspect: { value: 16 / 9 }
   },
-  vertexShader: (
-    /* glsl */
-    `
+  vertexShader: `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-  `
-  ),
-  fragmentShader: (
-    /* glsl */
-    `
+  `,
+  fragmentShader: `
     uniform sampler2D tDiffuse;
     uniform vec2 uSun;
     uniform float uStrength, uMist, uTime, uAspect;
@@ -24295,7 +24264,7 @@ var VolumetricShader = {
         acc += s * m * w; wsum += w;
       }
       acc /= max(wsum, 1e-4);
-      // angular streaks: shafts break up along the azimuth from the sun
+
       float ang = atan(delta.y * uAspect, delta.x);
       float streak = 0.58 + 0.42 * sin(ang * 27.0 + uTime * 0.11) * sin(ang * 9.0 - uTime * 0.17 + 1.3);
       float mask = 1.0 - smoothstep(0.72, 1.45, dist);
@@ -24303,7 +24272,6 @@ var VolumetricShader = {
       gl_FragColor = vec4(base + rays, 1.0);
     }
   `
-  )
 };
 var GradeShader = {
   uniforms: {
@@ -24325,16 +24293,11 @@ var GradeShader = {
     uStreak: { value: 0 },
     uRes: { value: new Vector2(1280, 720) }
   },
-  vertexShader: (
-    /* glsl */
-    `
+  vertexShader: `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-  `
-  ),
-  fragmentShader: (
-    /* glsl */
-    `
+  `,
+  fragmentShader: `
     uniform sampler2D tDiffuse;
     uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
     uniform float uAberration, uStreak, uBloom;
@@ -24347,9 +24310,9 @@ var GradeShader = {
       vec2 uv = clamp(vUv, vec2(0.001), vec2(0.999));
       vec2 c = uv - 0.5;
       float r = length(c * vec2(1.0, 0.82));
-      // ---- lens: lateral chromatic aberration toward the frame edges (violet/green fringing)
+
       vec2 ca = c * (uAberration * 0.0034) * (0.25 + r * r * 3.0);
-      // ---- radial speed streaks toward the frame edges (wet-lens rush)
+
       float blur = uSpeed * smoothstep(0.22, 0.72, r) * 0.028;
       vec3 col = vec3(0.0);
       if (blur > 0.0004) {
@@ -24369,9 +24332,7 @@ var GradeShader = {
         col.g = texture2D(tDiffuse, uv).g;
         col.b = texture2D(tDiffuse, uv - ca).b;
       }
-      // ---- anamorphic highlight streaks: sample the lens buffer along the horizontal axis and
-      // keep only what is already very bright (lamps, wet speculars, sun glint on glass), so the
-      // flares sit on real light sources and never wash the frame.
+
       if (uStreak > 0.001) {
         vec3 st = vec3(0.0); float ws = 0.0;
         for (int i = 1; i <= 8; i++) {
@@ -24386,32 +24347,31 @@ var GradeShader = {
         st /= ws;
         col += st * vec3(0.55, 0.72, 1.0) * uStreak * 0.42;
       }
-      // ---- filmic cinema grade: inky cool shadows, soft warm highlights, controlled contrast
+
       float l = lum(col);
-      // split tone (per-mode palette)
+
       col *= mix(uShadowTint, uHighTint, smoothstep(0.08, 0.72, l));
-      // saturation lift (modest, cinematic)
+
       float l2 = lum(col);
       col = mix(vec3(l2), col, uSat);
-      // filmic S-curve (rich blacks, punchy mids, soft shoulder instead of clipping)
+
       col = max(col, 0.0);
       col = col * (1.0 + col * 0.16) / (1.0 + col * 0.86);
       col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.006));
-      col += uLift; // misty lifted toes
-      // ---- vignette: soft lens falloff
+      col += uLift;
+
       float vd = length(c * vec2(1.04, 1.0));
       float vig = smoothstep(0.86, 0.24, vd);
       col *= mix(1.0, uVig, (1.0 - vig) * uVignette);
-      // ---- fine film grain (larger, softer grain at high ISO)
+
       float g = hash12(floor(uv * uRes * 0.5) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
-      // ---- impact flash
+
       col = mix(col, vec3(1.0, 0.93, 0.85), clamp(uFlash, 0.0, 1.0) * 0.42);
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `
-  )
 };
 var StageRenderer = class {
   constructor(container) {
@@ -24505,11 +24465,6 @@ var StageRenderer = class {
       hide: [],
       onHide: null,
       lastMs: 0
-      // Reflections are rendered at half-res and blurred in the road shader. On the highest tier
-      // the mirror also keeps a soft blurred second plane (the "rough" reflection) built by
-      // re-projecting the main mirror with a wider mip bias / jitter, so wet tarmac has both a
-      // sharp wet sheen and a milky diffuse bounce. On lower tiers the shader's roughness blur
-      // alone covers it.
     };
     this.probe = {
       ready: false,
@@ -24576,25 +24531,29 @@ var StageRenderer = class {
   }
   _applyQuality() {
     const q = this.quality;
+    const R = this.reflection;
     if (this.bloomPass) {
-      this.bloomPass.threshold = 1;
-      this.bloomPass.strength = (q === 2 ? 0.34 : q === 1 ? 0.28 : 0.2) * (this.bloomBase ?? 1);
-      this.bloomPass.radius = q === 2 ? 0.62 : 0.5;
-      this.bloomPass.enabled = true;
+      this.bloomPass.threshold = q === 2 ? 0.86 : 1;
+      this.bloomPass.strength = (q === 2 ? 0.48 : q === 1 ? 0.34 : 0) * (this.bloomBase ?? 1);
+      this.bloomPass.radius = q === 2 ? 0.84 : 0.62;
+      this.bloomPass.enabled = q >= 1;
       this.bloomPass.visible = q >= 1;
     }
-    if (this.smaaPass) this.smaaPass.enabled = q === 2;
-    this.grade.uniforms.uGrain.value = q === 2 ? 0.02 : q === 1 ? 0.017 : 0.012;
-    this.grade.uniforms.uAberration.value = q === 2 ? 0.55 : q === 1 ? 0.38 : 0;
-    this.grade.uniforms.uStreak.value = q === 2 ? 1 : q === 1 ? 0.7 : 0;
+    if (this.smaaPass) this.smaaPass.enabled = q >= 1;
+    if (this.grade) {
+      this.grade.enabled = q >= 1;
+      this.grade.uniforms.uGrain.value = q === 2 ? 0.026 : 0.02;
+      this.grade.uniforms.uAberration.value = q === 2 ? 0.85 : 0.38;
+      this.grade.uniforms.uStreak.value = q === 2 ? 1.35 : 0.7;
+    }
     if (this.volPass) {
       this.volPass.enabled = q >= 1;
-      this.volPass.uniforms.uMist.value = this._mist ?? 0.6;
+      this.volPass.uniforms.uMist.value = (this._mist ?? 0.6) * (q === 2 ? 1.35 : 1);
     }
     this.renderer.shadowMap.enabled = true;
     if (this.sun) {
       this.sun.castShadow = true;
-      const size = q === 2 ? 1024 : 512;
+      const size = q === 2 ? 2048 : q === 1 ? 1024 : 512;
       if (this._shadowSize !== size) {
         if (this.sun.shadow.map) {
           this.sun.shadow.map.dispose();
@@ -24604,11 +24563,10 @@ var StageRenderer = class {
       }
       this.sun.shadow.mapSize.set(size, size);
     }
-    this.grade.uniforms.uGrain.value = q === 0 ? 0.014 : 0.022;
-    const R = this.reflection;
+    shared.uReflBoost.value = q === 2 ? 1 : 0;
     if (R) {
-      R.scale = q === 2 ? 0.4 : q === 1 ? 0.34 : 0.28;
-      R.every = q === 2 ? 2 : q === 1 ? 3 : 4;
+      R.scale = q === 2 ? 1 : q === 1 ? 0.4 : 0.3;
+      R.every = q === 2 ? 1 : q === 1 ? 2 : 4;
       if (this.width > 2) this._sizeReflection();
     }
   }
@@ -24616,7 +24574,6 @@ var StageRenderer = class {
     this.quality = Math.max(0, Math.min(2, q));
     this._applyQuality();
   }
-  // Apply a complete look (sky, fog, exposure, lights, lens grade) from a MODES entry.
   setMode(m) {
     if (!m) return;
     this.mode = m;
@@ -24757,7 +24714,6 @@ var StageRenderer = class {
     P.ready = true;
     return P.texture;
   }
-  // Capture the surroundings around (x, y, z) into the car paint probe. Call at a modest cadence.
   updateProbe(scene, x, y, z) {
     const P = this.probe, r = this.renderer;
     if (!P.ready) return false;
@@ -26710,14 +26666,14 @@ var GLTFParser = class {
       return this.sourceCache[sourceIndex].then((texture) => texture.clone());
     }
     const sourceDef = json.images[sourceIndex];
-    const URL2 = self.URL || self.webkitURL;
+    const URL = self.URL || self.webkitURL;
     let sourceURI = sourceDef.uri || "";
     let isObjectURL = false;
     if (sourceDef.bufferView !== void 0) {
       sourceURI = parser.getDependency("bufferView", sourceDef.bufferView).then(function(bufferView) {
         isObjectURL = true;
         const blob = new Blob([bufferView], { type: sourceDef.mimeType });
-        sourceURI = URL2.createObjectURL(blob);
+        sourceURI = URL.createObjectURL(blob);
         return sourceURI;
       });
     } else if (sourceDef.uri === void 0) {
@@ -26737,7 +26693,7 @@ var GLTFParser = class {
       });
     }).then(function(texture) {
       if (isObjectURL === true) {
-        URL2.revokeObjectURL(sourceURI);
+        URL.revokeObjectURL(sourceURI);
       }
       texture.userData.mimeType = sourceDef.mimeType || getImageURIMimeType(sourceDef.uri);
       return texture;
@@ -27516,14 +27472,11 @@ var smoothstep2 = (a, b, x) => {
 var ROAD_DEFAULTS = {
   ds: 0.5,
   leadIn: 46,
-  // straight lead-in before the first bend (start line sits on it)
   startGrade: 0.1,
   minGrade: 0.08,
   maxGrade: 0.14,
   firstLeg: 132,
-  // long opening traverse: feeds speed into the first hairpin
   maxHeading: 1.38,
-  // rad (~79 deg): keeps every segment pointing downhill and z monotone
   sweepRMin: 34,
   sweepRMax: 82,
   sweepAMin: 0.28,
@@ -27542,20 +27495,16 @@ var ROAD_DEFAULTS = {
   legDeltaMax: 32 * DEG,
   approachRMin: 28,
   approachRMax: 34,
-  // graded cut / fill envelope for the road bench (rise per metre of lateral offset past the shoulder)
   cutSlope: 0.68,
   fillSlope: 0.76,
-  // natural mountainside reference plane the road is benched into
   slope: 0.15,
-  // falls with +Z (fall line)
   tilt: 0.018
-  // rises gently toward +X (valley falls away to the left)
 };
 var KIND = { lead: 0, approach: 1, leg: 2, hairpin: 3, sweeper: 4, bend: 5, s: 6 };
 var CELL = 30;
 var GRID_STRIDE = 2;
 var ROADBED_HALF = 5.2;
-var ROADBED_DROP = 0.08;
+var ROADBED_DROP = 0.18;
 var _near = {};
 var _bd = { lo: 0, hi: 0 };
 var _nearLeg = {};
@@ -27611,7 +27560,6 @@ var RoadPath = class {
   get length() {
     return this._s;
   }
-  // ------------------------------------------------------------------ planning
   _pushPiece(kind, k, len, h0, h1) {
     const o = this.opt;
     let dxds, dzds;
@@ -27649,10 +27597,6 @@ var RoadPath = class {
     this._sinceHairpin = 0;
     this._needStraight = false;
   }
-  // Draw the next straight + turn. Randomised but structured: the heading swings back and forth
-  // across the fall line, straights come in short / medium / long pulls, and hairpins only appear
-  // when the heading leaves room to swing across the fall line and enough road has passed since the
-  // last one (the weighting climbs with distance so the rhythm never stalls).
   _planNext() {
     const o = this.opt, rng = this.rng, HMAX = o.maxHeading;
     const curH = this._planH;
@@ -27778,8 +27722,6 @@ var RoadPath = class {
     this._sinceHairpin += a1 * R1 + a2 * R2;
     if (rng() < 0.45) this._pushPiece("leg", 0, 8 + rng() * 20, hMid - d * a2, hMid - d * a2);
   }
-  // Heading is pinned against the corridor wall on the side we wanted to turn into: relax with a
-  // short straight and a gentle bend back toward the fall line so the next draw has room again.
   _planNextFallback(curH) {
     const rng = this.rng;
     const L = 18 + rng() * 26;
@@ -27807,7 +27749,6 @@ var RoadPath = class {
     this._easeLen = Math.min(14, p.len * 0.5);
     if (p.kind === KIND.lead) this.g[0] = this._segFrom;
   }
-  // ------------------------------------------------------------------ stepping
   ensure(sMax) {
     while (this._s < sMax) {
       if (this._segLeft <= 1e-9) this._beginNext();
@@ -27816,7 +27757,7 @@ var RoadPath = class {
   }
   _advance() {
     const ds = this.ds;
-    let remaining = ds;
+    let remaining = ds, gNow = this._target;
     while (remaining > 1e-9) {
       if (this._segLeft <= 1e-9) this._beginNext();
       const step = Math.min(remaining, this._segLeft);
@@ -27836,6 +27777,7 @@ var RoadPath = class {
       this._s += step;
       this._segLeft -= step;
       remaining -= step;
+      gNow = grade;
     }
     this._count++;
     this.x.push(this._x);
@@ -27843,7 +27785,7 @@ var RoadPath = class {
     this.y.push(this._y);
     this.h.push(this._h);
     this.k.push(this._k);
-    this.g.push(this._target);
+    this.g.push(gNow);
     this.kind.push(this._curKind);
     const i = this._count;
     const rx = -Math.cos(this._h), rz = Math.sin(this._h);
@@ -27855,7 +27797,6 @@ var RoadPath = class {
     this.vside.push(this._vs);
     if (i % GRID_STRIDE === 0) this._gridAdd(i);
   }
-  // +1 when the driver's right is the valley (ground falls away), -1 when the left is.
   valleySide(s) {
     this.ensure(s + 1);
     let i = Math.round(s / this.ds);
@@ -27875,8 +27816,6 @@ var RoadPath = class {
   _cellKey(cx, cz) {
     return (cx + 4096) * 16384 + (cz + 4096);
   }
-  // ------------------------------------------------------------------ frames
-  // Interpolated frame at distance s. out is reused object.
   frameAt(s, out = {}) {
     const ds = this.ds;
     if (s < 0) {
@@ -27911,7 +27850,6 @@ var RoadPath = class {
     out.yaw = out.h;
     return out;
   }
-  // Project a world point (x,z) onto the road near hintS. Returns {s, d, frame}.
   locate(x, z, hintS = 0, out = {}) {
     let s = hintS;
     const f = out.frame || (out.frame = {});
@@ -27935,7 +27873,6 @@ var RoadPath = class {
     out.h = f.h;
     return out;
   }
-  // ------------------------------------------------------------------ terrain heightfield
   _vn2(x, y) {
     const xi = Math.floor(x), yi = Math.floor(y);
     const fx = x - xi, fy = y - yi;
@@ -27948,7 +27885,6 @@ var RoadPath = class {
     const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
     return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
   }
-  // Natural mountain face (world y) before the road is benched into it.
   naturalHeight(x, z) {
     const o = this.opt;
     const nx = x + this._nx, nz = z + this._nz;
@@ -27958,7 +27894,6 @@ var RoadPath = class {
     h += (this._vn2(nx * 0.09 + 1.7, nz * 0.09 + 2.2) - 0.5) * 0.85;
     return h;
   }
-  // Nearest road sample within a 16 m radius (spatial hash, 3x3 cells). Returns null if none.
   nearest(x, z, out = _near) {
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
     let best = -1, bd2 = 1e9;
@@ -27992,8 +27927,6 @@ var RoadPath = class {
     out.dist = Math.abs(d);
     return out;
   }
-  // Road surface info for one stored sample, relative to the world point (x, z). The road height
-  // is continued along the sample's local tangent so the bench is smooth between samples.
   _locateAt(i, x, z, out) {
     const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
     const dx = x - this.x[i], dz = z - this.z[i];
@@ -28008,16 +27941,10 @@ var RoadPath = class {
     out.dist = Math.sqrt(dx * dx + dz * dz);
     return out;
   }
-  // Cut / fill limits one road sample imposes on the ground at (x, z): the ground may not rise
-  // above the sample's cut-bank ceiling nor fall below its embankment floor, and the constraint
-  // eases back to the natural face between t = 12.4 and 24.4 m past the shoulder (so a sample has
-  // no effect beyond 29.6 m - inside the 30 m radius the 3x3 hash cells guarantee). Under the
-  // asphalt and gravel shoulder (e <= ROADBED_HALF) the ceiling and floor meet at the bench.
-  _boundsAt(i, x, z, hn, out) {
-    const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
+  _boundsAt(i, x, z, hn, nsh, nch, out) {
     const dx = x - this.x[i], dz = z - this.z[i];
     const e = Math.sqrt(dx * dx + dz * dz);
-    const bench = this.y[i] - this.g[i] * (dx * sh + dz * ch) - ROADBED_DROP;
+    const bench = this.y[i] - this.g[i] * (dx * nsh + dz * nch) - ROADBED_DROP;
     if (e <= ROADBED_HALF) {
       out.lo = bench;
       out.hi = bench;
@@ -28033,22 +27960,11 @@ var RoadPath = class {
     out.hi = hiS + (hn - hiS) * w;
     out.lo = loS + (hn - loS) * w;
   }
-  // World terrain height at (x, z): a natural mountain face benched into the roadbed wherever
-  // the road runs. Every road sample within reach constrains the ground (see _boundsAt): the
-  // ground is clamped between the highest embankment floor and the lowest cut-bank ceiling. When
-  // two switchback legs both bench the same hillside this intersection is a continuous function
-  // of position - the ground pinned under the upper leg's bank slopes smoothly down to the lower
-  // leg's bench, with no seam where the nearest-sample label flips. If the two limits cross (the
-  // strip between a road and the one above it is too narrow for both toes to fit), the cut
-  // ceiling wins so the roadbed itself is never pushed up.
-  // `out.legs` = samples that constrained the ground, `out.seam` = 1 when another sample changed
-  // the height the nearest sample alone would have given, `out.dy` = natural height minus the
-  // nearest road surface height.
   terrainAt(x, z, out = {}) {
     const hn = this.naturalHeight(x, z);
     out.hn = hn;
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
-    let best = -1, bd2 = 1e18, lo = -1e9, hi = 1e9, legs = 0;
+    let best = -1, bd2 = 1e18;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
@@ -28061,15 +27977,10 @@ var RoadPath = class {
             bd2 = d2;
             best = i;
           }
-          if (d2 > ENV_R2) continue;
-          this._boundsAt(i, x, z, hn, _bd);
-          if (_bd.lo > lo) lo = _bd.lo;
-          if (_bd.hi < hi) hi = _bd.hi;
-          legs++;
         }
       }
     }
-    if (legs === 0) {
+    if (best < 0) {
       out.y = hn;
       out.near = false;
       out.s = -1;
@@ -28084,6 +27995,31 @@ var RoadPath = class {
       return out;
     }
     const near = this._locateAt(best, x, z, _nearLeg);
+    const nsh = Math.sin(this.h[best]), nch = Math.cos(this.h[best]);
+    const benchNear = near.y - ROADBED_DROP;
+    let lo = -1e9, hi = 1e9, legs = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
+        if (!arr) continue;
+        for (let n = 0; n < arr.length; n++) {
+          const i = arr[n];
+          const ddx = this.x[i] - x, ddz = this.z[i] - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 > ENV_R2) continue;
+          const e = Math.sqrt(d2);
+          if (e <= ROADBED_HALF) {
+            if (benchNear > lo) lo = benchNear;
+            if (benchNear < hi) hi = benchNear;
+          } else {
+            this._boundsAt(i, x, z, hn, nsh, nch, _bd);
+            if (_bd.lo > lo) lo = _bd.lo;
+            if (_bd.hi < hi) hi = _bd.hi;
+          }
+          legs++;
+        }
+      }
+    }
     out.near = true;
     out.s = near.s;
     out.d = near.d;
@@ -28093,8 +28029,9 @@ var RoadPath = class {
     out.k = near.k;
     out.h = near.h;
     const y = hi < hn ? hi : lo > hn ? lo : hn;
-    this._boundsAt(best, x, z, hn, _bd);
-    out.seam = Math.abs(y - (_bd.hi < hn ? _bd.hi : _bd.lo > hn ? _bd.lo : hn)) > 0.05 ? 1 : 0;
+    this._boundsAt(best, x, z, hn, nsh, nch, _bd);
+    const nearOnlyH = near.dist <= ROADBED_HALF ? benchNear : _bd.hi < hn ? _bd.hi : _bd.lo > hn ? _bd.lo : hn;
+    out.seam = Math.abs(y - nearOnlyH) > 0.05 ? 1 : 0;
     out.legs = legs;
     out.y = y;
     return out;
@@ -28108,11 +28045,6 @@ var MODES = {
     idx: 0,
     num: "01",
     name: "RAINY PINES",
-    short: "MIST RUN",
-    desc: "Low cloud, wet asphalt, dense fir plantation",
-    kicker: "SEKIYADO PASS / MIST DESCENT",
-    sub: "Wet asphalt, low cloud, an empty pass and a long way down.",
-    message: ["SEKIYADO PASS", "WET ASPHALT / LOW CLOUD"],
     fog: 8885914,
     fogDensity: 58e-4,
     exposure: 0.8,
@@ -28121,15 +28053,10 @@ var MODES = {
     sun: { color: 15134448, intensity: 0.58, offset: [-17, 52, 15] },
     rim: { color: 9678268, intensity: 0.3 },
     rain: 1,
-    // falling rain / splashes
     wet: 1,
-    // road wetness & standing water
     refl: 1,
-    // strength of the planar road mirror (0..1)
     petals: 0,
-    // airborne petals
     petalFloor: 0,
-    // petal drifts on tarmac, banks and verges
     sakura: 0,
     fuji: false,
     mist: 14673380,
@@ -28147,11 +28074,6 @@ var MODES = {
     idx: 1,
     num: "02",
     name: "CHERRY BLOSSOM",
-    short: "PETAL DRIZZLE",
-    desc: "Soft drizzle, cherry canopy, petal drifts",
-    kicker: "SEKIYADO PASS / BLOSSOM DESCENT",
-    sub: "Soft drizzle over wet tarmac. Petals drift across the racing line.",
-    message: ["SEKIYADO PASS", "BLOSSOM DRIZZLE / PETAL DRIFT"],
     fog: 11773099,
     fogDensity: 51e-4,
     exposure: 0.85,
@@ -28181,11 +28103,6 @@ var MODES = {
     idx: 2,
     num: "03",
     name: "FUJI VISTA",
-    short: "CLEAR MORNING",
-    desc: "Clear spring morning, snow-capped Fuji on the horizon",
-    kicker: "SEKIYADO PASS / FUJI VIEWPOINT",
-    sub: "Clear morning. Mount Fuji beyond the treeline, the tarmac washed clean.",
-    message: ["SEKIYADO PASS", "CLEAR SKIES / FUJI IN VIEW"],
     fog: 10336719,
     fogDensity: 29e-4,
     exposure: 0.9,
@@ -28916,24 +28833,19 @@ function makeFujiMaterial(tex) {
     fog: false,
     side: DoubleSide,
     uniforms: { uMap: { value: tex }, uHaze: { value: new Color(13821684) } },
-    vertexShader: (
-      /* glsl */
-      `
+    vertexShader: `
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-    `
-    ),
-    fragmentShader: (
-      /* glsl */
-      `
+    `,
+    fragmentShader: `
       uniform sampler2D uMap; uniform vec3 uHaze; varying vec2 vUv;
       void main() {
-        // crop to the cone and its cloud shoulders
+
         vec2 uv = vec2(0.12 + vUv.x * 0.76, 0.02 + vUv.y * 0.96);
         vec3 c = texture2D(uMap, uv).rgb;
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c = mix(vec3(l), c, 0.94);
-        // morning haze washes the foot of the mountain and softens the artwork's blue
+
         float foot = smoothstep(0.66, 0.0, vUv.y);
         c = mix(c, uHaze * 0.86, clamp(0.08 + foot * 0.55, 0.0, 0.74));
         c *= vec3(0.97, 0.98, 1.0);
@@ -28942,7 +28854,6 @@ function makeFujiMaterial(tex) {
         gl_FragColor = vec4(c * 0.96, ex * ey * 0.98);
       }
     `
-    )
   });
 }
 var UNIT_BOX = new BoxGeometry(1, 1, 1);
@@ -28999,17 +28910,11 @@ function appendProp(dst, geo, matrix, r, g, b) {
 }
 var TUFT_REG = [
   { u0: 0, u1: 0.5, v0: 0.75, v1: 1 },
-  // tall meadow grass
   { u0: 0.5, u1: 1, v0: 0.75, v1: 1 },
-  // sedge
   { u0: 0.5, u1: 1, v0: 0.5, v1: 0.75 },
-  // mugwort
   { u0: 0, u1: 0.5, v0: 0.25, v1: 0.5 },
-  // daisies
   { u0: 0.5, u1: 1, v0: 0.25, v1: 0.5 },
-  // yellow alpine flowers
   { u0: 0.5, u1: 1, v0: 0, v1: 0.25 }
-  // lupins
 ];
 function pushTuftCard(pos, nor, uv, idx, m, w, h, reg, ny) {
   const base = pos.length / 3;
@@ -29053,6 +28958,10 @@ function makeWorldKit(manager, assets) {
     sakuraMid: buildSakuraMid(23),
     sakuraFar: buildSakuraFar(27)
   };
+  kit.metalDS = kit.metalMat.clone();
+  kit.metalDS.side = DoubleSide;
+  kit.metalDS.envMap = kit.metalMat.envMap;
+  kit.reflMat = new MeshStandardMaterial({ color: 14278112, roughness: 0.35, metalness: 0.2, emissive: 2237478 });
   kit.near.foliage.userData.owned = false;
   kit.near.trunk.userData.owned = false;
   kit.mid.foliage.userData.owned = false;
@@ -29144,7 +29053,6 @@ var WorldStreamer = class {
     k.barkMat.color.copy(k._baseBark).multiplyScalar(1 + 0.25 * br);
     k.blossomMat.color.copy(k._baseBlossom);
   }
-  // Switch scenery mode: repaint the backdrop and rebuild streamed chunks around the player.
   setMode(id, playerS = START_S) {
     if (!MODES[id]) return;
     const changed = this.mode !== id;
@@ -29225,9 +29133,6 @@ var WorldStreamer = class {
       ch.midFlag = mid;
     }
   }
-  // Reflection / probe passes are tiny and heavily blurred, so drop the expensive near-field dressing
-  // (dense boughs, ferns, grass tufts, small rocks) and keep the mid/far silhouettes, guardrail,
-  // terrain and sky. Cuts the auxiliary passes to roughly a third of the visible triangle load.
   _applyAuxLods(active) {
     for (const [, ch] of this.chunks) {
       for (const m of ch.nearOnly) m.visible = active ? false : !!ch.nearFlag;
@@ -29242,7 +29147,6 @@ var WorldStreamer = class {
   _frameAt(s, out) {
     return this.road.frameAt(s, out);
   }
-  // ------------------------------------------------------------ terrain tiles (world-space heightfield)
   _initTerrain() {
     this.terrainGroup = new Group();
     this.terrainGroup.name = "terrainTiles";
@@ -29270,9 +29174,6 @@ var WorldStreamer = class {
       t: !near.has(tileKey(tx, tz + 1))
     };
   }
-  // High-resolution benched corridor tile: 64 m tile, 2 m grid, sampled from road.terrainAt().
-  // A one-cell skirt feeds continuous normals; edges facing a far tile are snapped to the far
-  // grid's 8 m chords (both tiers then describe the same straight edges and no cracks can open).
   _buildNearTile(tx, tz, snap) {
     const t0 = performance.now();
     const road = this.road, q = {};
@@ -29370,7 +29271,6 @@ var WorldStreamer = class {
     this._tileMs += performance.now() - t0;
     return { kind: "near", tx, tz, mesh, snap };
   }
-  // Coarse natural mountainside tile: 128 m tile, 8 m grid (+1 skirt cell for continuous normals).
   _buildFarTile(tx, tz, mask = 0) {
     const t0 = performance.now();
     const road = this.road;
@@ -29438,7 +29338,6 @@ var WorldStreamer = class {
     this._tileMs += performance.now() - t0;
     return { kind: "far", tx, tz, mesh, mask };
   }
-  // Work out which tiles cover the streamed road stretch; build/drop/upgrade as needed.
   _syncTiles(sMin, sMax, immediate) {
     const road = this.road;
     const near = /* @__PURE__ */ new Set(), far = /* @__PURE__ */ new Set();
@@ -29517,20 +29416,15 @@ var WorldStreamer = class {
       if (o.isMesh && o.geometry && o.geometry.userData && o.geometry.userData.owned !== false && !o.geometry.userData.shared) o.geometry.dispose();
     });
   }
-  // Hide the road ribbons while the mirrored reflection pass is rendered (avoids sampling the
-  // reflection target from inside the road shader and keeps the wet film out of the mirror image).
   setReflectionPass(on) {
     this._applyAuxLods(on);
     for (const m of this.roadMeshes) m.visible = !on;
     this.auxRefl = on;
   }
-  // Lighter dressing while the car environment cube is captured (keeps the road so the probe's
-  // lower hemisphere is not black, but drops the near-field vegetation the 64 px faces can't show).
   setProbePass(on) {
     this._applyAuxLods(on);
     if (!this.auxRefl) for (const m of this.roadMeshes) m.visible = true;
   }
-  // Instanced three-tier tree set (near cards + trunk / mid cards / far solid crowns).
   _addTreeSet(group, trees, spec) {
     const n = trees.length;
     if (!n) return null;
@@ -29561,7 +29455,6 @@ var WorldStreamer = class {
     }
     return { near, mid, far };
   }
-  // ------------------------------------------------------------ chunk construction
   _buildChunk(ci) {
     const t0 = performance.now();
     let tm = t0;
@@ -29671,7 +29564,7 @@ var WorldStreamer = class {
               const g2 = sampleGround(d, f);
               px = g2.x;
               pz = g2.z;
-              py = Math.max(g2.y + 0.045, f.y - 0.105);
+              py = Math.max(g2.y + 0.045, f.y - 0.15);
             }
             pos.push(px, py, pz);
             uv.push(uList[j] * 1.25, s * 0.95);
@@ -29696,84 +29589,92 @@ var WorldStreamer = class {
     lap("shoulder");
     {
       const GUARD_MAG = 4.27;
-      const railSide = road.valleySide(c0 + CHUNK * 0.5) || 1;
-      if (!kit.metalDS) {
-        kit.metalDS = kit.metalMat.clone();
-        kit.metalDS.side = DoubleSide;
-        kit.metalDS.envMap = kit.metalMat.envMap;
-      }
       const prof = [[0, 0], [0.08, 0.05], [0.22, 0.082], [0.36, 0.058], [0.5, 0.014], [0.64, 0.058], [0.78, 0.082], [0.92, 0.05], [1, 0]];
       const stepS = 1;
       const rows = Math.ceil(CHUNK / stepS);
-      const rowS = [];
-      for (let r = -1; r <= rows + 1; r++) rowS.push(c0 + r * stepS);
+      const rowS = [], rowSide = [];
+      for (let r = -1; r <= rows + 1; r++) {
+        const s = c0 + r * stepS;
+        rowS.push(s);
+        rowSide.push(road.valleySide(s) > 0 ? 1 : -1);
+      }
       const nR = rowS.length, nC = prof.length;
-      const pos = new Float32Array(nR * nC * 3), uv = new Float32Array(nR * nC * 2);
-      const idx = [];
-      const f = {};
-      for (let r = 0; r < nR; r++) {
-        const s = rowS[r];
-        road.frameAt(s, f);
-        for (let j = 0; j < nC; j++) {
-          const fy = prof[j][0], bulge = prof[j][1];
-          const d = railSide * (GUARD_MAG - bulge);
-          const y = 0.4 + fy * 0.33;
-          const k = r * nC + j;
-          pos[k * 3] = f.x + f.rx * d;
-          pos[k * 3 + 1] = f.y + y;
-          pos[k * 3 + 2] = f.z + f.rz * d;
-          uv[k * 2] = s * 0.4;
-          uv[k * 2 + 1] = fy;
+      const runs = [];
+      let r0 = 0;
+      for (let r = 1; r <= nR; r++) {
+        if (r === nR || rowSide[r] !== rowSide[r0]) {
+          if (r - r0 >= 3) runs.push([r0, r - 1, rowSide[r0]]);
+          r0 = r;
         }
       }
-      for (let r = 0; r < nR - 1; r++) for (let j = 0; j < nC - 1; j++) {
-        const a = r * nC + j, b = a + 1, c = a + nC, d = c + 1;
-        if (railSide < 0) idx.push(a, b, c, b, d, c);
-        else idx.push(a, c, b, b, c, d);
+      const pos = [], uv = [], idx = [];
+      const postXf = [], reflXf = [];
+      const f = {};
+      for (const [ra, rb, side] of runs) {
+        const base = pos.length / 3;
+        const nr = rb - ra + 1;
+        for (let r = ra; r <= rb; r++) {
+          const s = rowS[r];
+          road.frameAt(s, f);
+          for (let j = 0; j < nC; j++) {
+            const fy = prof[j][0], bulge = prof[j][1];
+            const d = side * (GUARD_MAG - bulge);
+            pos.push(f.x + f.rx * d, f.y + 0.4 + fy * 0.33, f.z + f.rz * d);
+            uv.push(s * 0.4, fy);
+          }
+        }
+        for (let r = 0; r < nr - 1; r++) for (let j = 0; j < nC - 1; j++) {
+          const a = base + r * nC + j, b = a + 1, c = a + nC, d = c + 1;
+          if (side < 0) idx.push(a, b, c, b, d, c);
+          else idx.push(a, c, b, b, c, d);
+        }
+        for (let s = rowS[ra] + 0.4; s <= rowS[rb] - 0.1; s += 4) {
+          road.frameAt(s, f);
+          postXf.push(f.x + f.rx * side * (GUARD_MAG + 0.075), f.y + 0.27, f.z + f.rz * side * (GUARD_MAG + 0.075), f.h);
+        }
+        for (let s = rowS[ra] + 1.6; s <= rowS[rb] - 0.4; s += 16) {
+          road.frameAt(s, f);
+          reflXf.push(f.x + f.rx * side * (GUARD_MAG - 0.085), f.y + 0.62, f.z + f.rz * side * (GUARD_MAG - 0.085), f.h);
+        }
       }
-      const g = new BufferGeometry();
-      g.setAttribute("position", new BufferAttribute(pos, 3));
-      g.setAttribute("uv", new BufferAttribute(uv, 2));
-      g.setIndex(idx);
-      g.computeVertexNormals();
-      const rail = new Mesh(g, kit.metalDS);
-      rail.castShadow = true;
-      rail.receiveShadow = true;
-      rail.name = "guardrail";
-      group.add(rail);
-      const postGeo = new BoxGeometry(0.085, 0.86, 0.15);
-      const nPost = Math.floor(CHUNK / 4);
-      const posts = new InstancedMesh(postGeo, kit.metalMat, nPost);
-      const m = this._m;
-      for (let k = 0; k < nPost; k++) {
-        const s = c0 + 1.3 + k * 4;
-        road.frameAt(s, f);
-        const d = railSide * (GUARD_MAG + 0.075);
-        const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
-        this._q.setFromEuler(this._e.set(0, f.h, 0));
-        m.compose(this._v.set(fx, f.y + 0.27, fz), this._q, this._s.set(1, 1, 1));
-        posts.setMatrixAt(k, m);
+      if (pos.length) {
+        const g = new BufferGeometry();
+        g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+        g.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        const rail = new Mesh(g, kit.metalDS);
+        rail.castShadow = true;
+        rail.receiveShadow = true;
+        rail.name = "guardrail";
+        group.add(rail);
+        const postGeo = new BoxGeometry(0.085, 0.86, 0.15);
+        const posts = new InstancedMesh(postGeo, kit.metalMat, postXf.length);
+        const m = this._m;
+        for (let k = 0; k < postXf.length; k++) {
+          const p = postXf[k];
+          this._q.setFromEuler(this._e.set(0, p[3], 0));
+          m.compose(this._v.set(p[0], p[1], p[2]), this._q, this._s.set(1, 1, 1));
+          posts.setMatrixAt(k, m);
+        }
+        posts.instanceMatrix.needsUpdate = true;
+        posts.castShadow = true;
+        posts.receiveShadow = true;
+        posts.computeBoundingSphere?.();
+        posts.name = "railPosts";
+        group.add(posts);
+        const reflGeo = new BoxGeometry(0.06, 0.09, 0.03);
+        const refl = new InstancedMesh(reflGeo, kit.reflMat, reflXf.length);
+        for (let k = 0; k < reflXf.length; k++) {
+          const p = reflXf[k];
+          this._q.setFromEuler(this._e.set(0, p[3], 0));
+          m.compose(this._v.set(p[0], p[1], p[2]), this._q, this._s.set(1, 1, 1));
+          refl.setMatrixAt(k, m);
+        }
+        refl.instanceMatrix.needsUpdate = true;
+        refl.computeBoundingSphere?.();
+        group.add(refl);
       }
-      posts.instanceMatrix.needsUpdate = true;
-      posts.castShadow = true;
-      posts.receiveShadow = true;
-      posts.computeBoundingSphere?.();
-      group.add(posts);
-      const reflGeo = new BoxGeometry(0.06, 0.09, 0.03);
-      if (!kit.reflMat) kit.reflMat = new MeshStandardMaterial({ color: 14278112, roughness: 0.35, metalness: 0.2, emissive: 2237478 });
-      const nRefl = Math.floor(CHUNK / 16);
-      const refl = new InstancedMesh(reflGeo, kit.reflMat, nRefl);
-      for (let k = 0; k < nRefl; k++) {
-        const s = c0 + 3.1 + k * 16;
-        road.frameAt(s, f);
-        const d = railSide * (GUARD_MAG - 0.085);
-        const fx = f.x + f.rx * d, fz = f.z + f.rz * d;
-        this._q.setFromEuler(this._e.set(0, f.h, 0));
-        m.compose(this._v.set(fx, f.y + 0.62, fz), this._q, this._s.set(1, 1, 1));
-        refl.setMatrixAt(k, m);
-      }
-      refl.instanceMatrix.needsUpdate = true;
-      group.add(refl);
     }
     lap("rail");
     {
@@ -30326,6 +30227,14 @@ function makeHeadlightBeam(color = 16771524) {
   mesh.frustumCulled = false;
   return mesh;
 }
+function aimBeam(beam, from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  beam.position.copy(from);
+  beam.rotation.order = "YXZ";
+  beam.rotation.y = Math.atan2(dx, dz);
+  beam.rotation.x = -Math.asin(dy / len);
+}
 var WHEELS = {
   FL: new Vector3(0.68, 0.305, 1.275),
   FR: new Vector3(-0.68, 0.305, 1.275),
@@ -30595,15 +30504,15 @@ async function loadCar(manager) {
   const headlights = [];
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
+    const from = new Vector3(side * 0.49, 0.56, 1.98);
+    const to = new Vector3(side * 0.74, 0.02, 16);
     const sl = new SpotLight(16773334, 26, 42, 0.52, 0.85, 1.4);
-    sl.position.set(side * 0.49, 0.56, 1.98);
-    sl.target.position.set(side * 0.52, 0.05, 22);
+    sl.position.copy(from);
+    sl.target.position.copy(to);
     model.add(sl);
     model.add(sl.target);
     const beam = makeHeadlightBeam(16771528);
-    beam.position.set(side * 0.49, 0.56, 1.98);
-    beam.rotation.x = 0.055;
-    beam.rotation.y = side * -0.02;
+    aimBeam(beam, from, to);
     model.add(beam);
     headlights.push({ spot: sl, beam });
   }
@@ -30998,15 +30907,15 @@ async function loadR34(manager) {
   const headlights = [];
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
+    const from = new Vector3(side * 0.6, 0.7, 2.16);
+    const to = new Vector3(side * 0.88, 0.02, 17);
     const sl = new SpotLight(16773334, 26, 42, 0.52, 0.85, 1.4);
-    sl.position.set(side * 0.6, 0.7, 2.16);
-    sl.target.position.set(side * 0.63, 0.05, 22);
+    sl.position.copy(from);
+    sl.target.position.copy(to);
     root.add(sl);
     root.add(sl.target);
     const beam = makeHeadlightBeam(16771528);
-    beam.position.set(side * 0.6, 0.7, 2.16);
-    beam.rotation.x = 0.05;
-    beam.rotation.y = side * -0.02;
+    aimBeam(beam, from, to);
     root.add(beam);
     headlights.push({ spot: sl, beam });
   }
@@ -31285,13 +31194,11 @@ var CarPhysics = class {
     this.bump = 0;
     this._dbg = { omegaCmd: null, bT: 0, into: 0, Fy: 0, FyF: 0, FyR: 0, Dr: 0, Df: 0, sliding: 0 };
   }
-  // input: {throttle 0..1, brake 0..1, hand 0..1, steer -1..1 (+1 = right)}
   step(dt, input, road, hintS = this.s) {
     this.events.length = 0;
     const h = Math.min(Math.max(dt, 1e-4), 0.05) / SUBSTEPS;
     for (let k = 0; k < SUBSTEPS; k++) this._sub(h, input, road, hintS);
   }
-  // deterministic road micro-relief under a wheel (metres), used for ride motion only
   _relief(s, d) {
     return 52e-4 * Math.sin(1.13 * s + 0.29 * d + 1.6 * Math.sin(0.28 * s)) + 34e-4 * Math.cos(1.97 * s + 0.93 * d + 0.86 * Math.sin(0.72 * d)) + 42e-4 * Math.sin(0.64 * s - 0.81 * d) * Math.sin(0.19 * s + 1.13 * d) + 16e-4 * Math.sin(4.31 * s + 1.7 * d);
   }
@@ -31455,6 +31362,8 @@ var CarPhysics = class {
     const useF = clamp4(Math.abs(FxF) / Math.max(frontCap, 1), 0, 1);
     let latR = Math.sqrt(Math.max(0.015, 1 - P.longGrip * useR * useR));
     latR *= 1 - P.handGrip * handAmt;
+    const brakeDrift = clamp4((brk - 0.06) / 0.74, 0, 1) * smooth(0.25, 0.9, Math.abs(inSteer)) * clamp4((Math.abs(vLong) - 5.5) / 5, 0, 1);
+    latR *= 1 - 0.26 * brakeDrift;
     const latF = Math.sqrt(Math.max(0.02, 1 - 0.86 * useF * useF));
     const rearSteer = P.rearSteer ? -clamp4(this.omega * Math.abs(vLong) * 22e-4, -1, 1) * P.rearSteer * dirS : 0;
     const FyF = -magic(alphaF, P.BF, P.CF, P.EF) * Df * latF;
@@ -31494,22 +31403,29 @@ var CarPhysics = class {
     const omegaKin = -vLong * Math.tan(delta) / L;
     let omega = lerp3(omegaKin, this.omega + omegaDot * dt, fast);
     let dbgOmegaCmd = null, dbgBT = 0, dbgInto = 0;
-    const canAssist = this.assist > 0 && !this.reverse && Math.abs(vLong) > 4 && speed > 5 && Math.abs(betaPrev) > 0.075;
+    const canAssist = this.assist > 0 && !this.reverse && Math.abs(vLong) > 4 && speed > 5 && (Math.abs(betaPrev) > 0.075 || brakeDrift > 0.2);
     if (canAssist) {
-      const dir = Math.sign(betaPrev);
+      const dir = Math.abs(betaPrev) > 0.02 ? Math.sign(betaPrev) : -Math.sign(inSteer);
       const into = -inSteer * dir;
       const power = clamp4((thr - 0.12) / 0.55, 0, 1);
       const throttled = power > 0.02;
       let tgt;
-      if (into >= 0) tgt = throttled ? (0.16 + 0.26 * into) * (0.5 + 0.5 * power) : 0.07 + 0.05 * into;
-      else tgt = throttled ? Math.max(0.015, 0.16 * (1 - Math.abs(into)) * (0.4 + 0.6 * power)) : 0.03;
+      if (throttled) {
+        if (into >= 0) tgt = (0.16 + 0.26 * into) * (0.5 + 0.5 * power);
+        else tgt = Math.max(0.015, 0.16 * (1 - Math.abs(into)) * (0.4 + 0.6 * power));
+        if (brakeDrift > 0.02 && into > 0) tgt += 0.12 * brakeDrift * into;
+      } else if (brakeDrift > 0.02 && into > 0) {
+        tgt = 0.07 + 0.28 * brakeDrift * (0.45 + 0.55 * into);
+      } else if (into >= 0) tgt = 0.07 + 0.05 * into;
+      else tgt = 0.03;
       if (handAmt > 0.05) tgt += 0.12 * handAmt * (into >= 0 ? 1 : -0.6);
       tgt = Math.max(0, tgt);
       const bT = dir * tgt;
       const err = betaPrev - bT;
-      const omegaCmd = clamp4(-(Fy / MASS) / Math.max(vLong, 4) - err * 4.6, -2.4, 2.4);
-      const gain = this.assist * (throttled ? 1 : 0.72) * (into < 0 ? 1.55 : 1);
-      const engage = clamp4((Math.abs(betaPrev) - 0.075) / 0.07, 0, 1);
+      const omegaCmd = clamp4(-(Fy / MASS) / Math.max(vLong, 4) - err * (5 + 1.8 * brakeDrift), -2.4, 2.4);
+      const gain = this.assist * (throttled ? 1 : 0.72) * (into < 0 ? 1.55 : 1) * (1 + 0.3 * brakeDrift);
+      const seed = brakeDrift > 0 ? clamp4((brakeDrift - 0.2) / 0.25, 0, 1) * clamp4((Math.abs(betaPrev) - 4e-3) / 0.03, 0, 1) * clamp4(into, 0, 1) : 0;
+      const engage = Math.max(clamp4((Math.abs(betaPrev) - 0.075) / 0.07, 0, 1), seed);
       const resp = (1 - Math.exp(-dt * (4.4 + 3.2 * slidingPrev) * gain)) * engage;
       omega += (omegaCmd - omega) * resp;
       dbgOmegaCmd = omegaCmd;
@@ -31698,7 +31614,8 @@ var CarPhysics = class {
       scrape: this.scrape,
       heave: this.heave,
       pitch: this.pitch,
-      roll: this.roll
+      roll: this.roll,
+      brakeDrift
     };
   }
 };
@@ -31737,9 +31654,7 @@ function makeRain(count = 2800) {
       uOpacity: { value: 0.26 },
       uColor: { value: new Color(12372690) }
     },
-    vertexShader: (
-      /* glsl */
-      `
+    vertexShader: `
       attribute vec3 aOffset; attribute float aSpeed; attribute float aLen;
       uniform float uTime; uniform vec3 uCam; uniform vec3 uWind;
       varying vec2 vUv; varying float vFade;
@@ -31759,19 +31674,16 @@ function makeRain(count = 2800) {
         float wid = 0.008 + aLen * 0.0085;
         vec3 vp = vc.xyz + side * position.x * wid + vdir * (position.y - 0.5) * len;
         float d = length(vc.xyz);
-        // fade at the lens, soften into the mist far ahead
+
         vFade = smoothstep(0.7, 2.4, d) * (1.0 - smoothstep(24.0, 36.0, d) * 0.55);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
       }
-    `
-    ),
-    fragmentShader: (
-      /* glsl */
-      `
+    `,
+    fragmentShader: `
       uniform float uOpacity; uniform vec3 uColor;
       varying vec2 vUv; varying float vFade;
       void main() {
-        // tapered streak: bright head, thin tail
+
         float a = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
         float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
         a *= across * across;
@@ -31779,7 +31691,6 @@ function makeRain(count = 2800) {
         gl_FragColor = vec4(col, a * uOpacity * vFade);
       }
     `
-    )
   });
   const mesh = new Mesh(geo, mat);
   mesh.frustumCulled = false;
@@ -31812,28 +31723,23 @@ var SplashField = class {
       blending: AdditiveBlending,
       side: DoubleSide,
       uniforms: {},
-      vertexShader: (
-        /* glsl */
-        `
+      vertexShader: `
         attribute vec3 iPos; attribute vec3 iData;
         varying vec2 vUv; varying float vAge; varying float vAlpha;
         void main() {
           vUv = uv; vAge = iData.y; vAlpha = iData.z;
-          // flat ring lying on the road surface (plane x -> x, plane y -> z)
+
           vec3 wp = iPos + vec3(position.x, 0.0, position.y) * iData.x;
           gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
         }
-      `
-      ),
-      fragmentShader: (
-        /* glsl */
-        `
+      `,
+      fragmentShader: `
         varying vec2 vUv; varying float vAge; varying float vAlpha;
         void main() {
           float d = length(vUv - 0.5) * 2.0;
           float k = vAge;
           float rad = mix(0.10, 0.84, sqrt(k));
-          // expanding ring + quick central crown that dies early
+
           float ring = smoothstep(0.24, 0.0, abs(d - rad)) * (1.0 - smoothstep(0.78, 1.0, rad));
           float core = (1.0 - smoothstep(0.0, rad + 0.02, d)) * (1.0 - smoothstep(0.0, 0.42, k));
           float fade = (1.0 - k) * (1.0 - k);
@@ -31841,7 +31747,6 @@ var SplashField = class {
           gl_FragColor = vec4(vec3(0.70, 0.80, 0.86), a);
         }
       `
-      )
     });
     this.mesh = new Mesh(geo, mat);
     this.mesh.frustumCulled = false;
@@ -31931,9 +31836,7 @@ function makePetals(count = 520) {
       uAmount: { value: 0 },
       uTint: { value: new Color(1, 0.82, 0.88) }
     },
-    vertexShader: (
-      /* glsl */
-      `
+    vertexShader: `
       attribute vec3 aOff; attribute vec4 aSeed;
       uniform float uTime, uAmount; uniform vec3 uCam;
       varying vec2 vUv; varying float vShade; varying float vAlpha;
@@ -31943,7 +31846,7 @@ function makePetals(count = 520) {
         float sz = aSeed.y;
         float fall = 0.55 + aSeed.x * 0.75;
         vec3 p = aOff;
-        // wind drift + sinusoidal flutter; wrap in a 32 x 14 x 32 box centred on the camera
+
         p.x += sin(uTime * (0.7 + aSeed.w * 0.5) + ph) * 0.85 + uTime * 0.55;
         p.z += cos(uTime * (0.55 + aSeed.x * 0.4) + ph * 1.7) * 0.7 + uTime * 0.28;
         p.y -= uTime * fall;
@@ -31952,7 +31855,7 @@ function makePetals(count = 520) {
         p.y = mod(p.y, 14.0) - 3.5;
         vec3 world = uCam + p;
         vec4 vc = viewMatrix * vec4(world, 1.0);
-        // tumble: spin the quad around its normal and flutter the ribbon in 3D
+
         float sp = uTime * (1.6 + aSeed.z * 2.6) + aSeed.z * 6.283;
         vec3 lp = vec3(position.x, position.y, 0.0);
         lp.y *= 0.62 + 0.25 * sin(sp * 0.7);
@@ -31964,15 +31867,12 @@ function makePetals(count = 520) {
         vShade = 0.72 + 0.28 * sin(sp * 1.3 + ph);
         gl_Position = projectionMatrix * vc;
       }
-    `
-    ),
-    fragmentShader: (
-      /* glsl */
-      `
+    `,
+    fragmentShader: `
       uniform vec3 uTint;
       varying vec2 vUv; varying float vShade; varying float vAlpha;
       void main() {
-        // petal: rounded teardrop with a pinch at the base
+
         vec2 q = (vUv - 0.5) * 2.0;
         float r = length(q * vec2(1.0, 0.86));
         float notch = smoothstep(0.10, 0.0, length(q - vec2(0.0, 0.62))) * 0.35;
@@ -31982,7 +31882,6 @@ function makePetals(count = 520) {
         gl_FragColor = vec4(col, a * vAlpha);
       }
     `
-    )
   });
   const mesh = new Mesh(geo, mat);
   mesh.frustumCulled = false;
@@ -32066,7 +31965,6 @@ var Weather = class {
     this.rain.material.uniforms.uOpacity.value = 0.26 * this.rainAmt;
     this.rain.visible = this.rainAmt > 0.01;
   }
-  // Apply a MODES entry: rain streaks, splash spawn rate, mist tint/coverage and airborne petals.
   setMode(m) {
     if (!m) return;
     this.setRainAmount(m.rain);
@@ -32221,14 +32119,12 @@ var SmokeSystem = class {
         uFogColor: { value: new Color(fogColor) },
         uFogDensity: { value: fogDensity }
       },
-      vertexShader: (
-        /* glsl */
-        `
+      vertexShader: `
         attribute vec3 iPos; attribute vec4 iData; attribute vec3 iTint;
         uniform float uFogDensity;
         varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog; varying float vNear;
         void main() {
-          // iData.w picks a random mirror/flip so repeated puffs never look stamped
+
           vUv = vec2(mix(uv.x, 1.0 - uv.x, step(0.5, iData.w)), mix(uv.y, 1.0 - uv.y, step(0.5, fract(iData.w * 7.31))));
           vAlpha = iData.z; vTint = iTint;
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
@@ -32238,30 +32134,26 @@ var SmokeSystem = class {
           gl_Position = projectionMatrix * mv;
           float d = length(mv.xyz);
           vFog = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-          vNear = smoothstep(0.45, 2.2, d);   // never let a card swallow the lens
+          vNear = smoothstep(0.45, 2.2, d);
         }
-      `
-      ),
-      fragmentShader: (
-        /* glsl */
-        `
+      `,
+      fragmentShader: `
         uniform sampler2D uMap; uniform vec3 uFogColor;
         varying vec2 vUv; varying float vAlpha; varying vec3 vTint; varying float vFog; varying float vNear;
         void main() {
           float shape = texture2D(uMap, vUv).a;
           if (shape < 0.004) discard;
-          // fake volume: the cloud is brighter on top where it faces the sky, cooler underneath
+
           float up = smoothstep(0.06, 0.94, vUv.y);
           float shade = texture2D(uMap, vUv + vec2(0.0, 0.055)).a;
           float lit = clamp(0.42 + 0.46 * up + 0.30 * (shade - shape), 0.22, 1.15);
           vec3 albedo = vTint * mix(vec3(0.72, 0.80, 0.88), vec3(1.10, 1.09, 1.06), lit);
-          // thin edges pick up more of the mist
+
           vec3 col = mix(uFogColor, albedo, clamp(0.86 - vFog * 0.35, 0.0, 1.0));
           float a = shape * vAlpha * vNear * (1.0 - vFog * 0.5);
           gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
         }
       `
-      )
     });
     this.mesh = new Mesh(geo, mat);
     this.mesh.frustumCulled = false;
@@ -32297,7 +32189,6 @@ var SmokeSystem = class {
     scene.add(this.sparkPoints);
     for (let i = 0; i < N_SP; i++) this.sparks.list.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, heat: 1 });
   }
-  // keep tyre smoke haze-matched to the active scenery mode
   setFog(color, density) {
     this.mesh.material.uniforms.uFogColor.value.set(color);
     this.mesh.material.uniforms.uFogDensity.value = density;
@@ -32354,7 +32245,6 @@ var SmokeSystem = class {
     p.b = t[2];
     return p;
   }
-  // thick white tyre smoke from a wheel contact patch
   tyreSmoke(x, y, z, carVx, carVz, sidex, sidez, strength = 1) {
     const r = this.rng;
     const n = strength > 0.9 ? 2 : 1;
@@ -32364,7 +32254,6 @@ var SmokeSystem = class {
         x + (r() - 0.5) * 0.42,
         y + 0.08 + r() * 0.14,
         z + (r() - 0.5) * 0.48,
-        // carry most of the car's velocity so the plume hangs in frame behind the car
         carVx * 0.52 + sidex * spread * 0.8 + (r() - 0.5) * 0.8,
         0.34 + r() * 0.74,
         carVz * 0.52 + sidez * spread * 0.8 + (r() - 0.5) * 0.8,
@@ -32383,7 +32272,6 @@ var SmokeSystem = class {
       );
     }
   }
-  // low, wide wisp that rolls along the tarmac and hangs behind the car
   tyreMist(x, y, z, carVx, carVz, sidex, sidez, strength = 1) {
     const r = this.rng;
     this._emit(
@@ -32407,7 +32295,6 @@ var SmokeSystem = class {
       }
     );
   }
-  // fine rain spray thrown up behind the tyres at speed (rooster tails)
   spray(x, y, z, carVx, carVz, strength = 1) {
     const r = this.rng;
     this._emit(
@@ -32431,7 +32318,6 @@ var SmokeSystem = class {
       }
     );
   }
-  // impact dust / debris puff
   burst(x, y, z, nx, nz, strength = 1) {
     const r = this.rng;
     const n = Math.min(10, 3 + Math.floor(strength * 1.6));
@@ -32574,12 +32460,10 @@ var STEP = 0.045;
 function surfY(f, d) {
   return f.y + 0.012 - Math.abs(d) * 6e-3 + (1 - Math.min(1, Math.abs(d) / ROAD_HALF2)) * 0.035 + 0.034;
 }
-var TRAIL_VERT = (
-  /* glsl */
-  `
-  attribute vec3 aData;       // x = birth time, y = emission intensity, z = lifetime (s)
+var TRAIL_VERT = `
+  attribute vec3 aData;
   uniform float uTime;
-  uniform vec2 uHead;          // newest section's travel coordinate per lamp (uv units)
+  uniform vec2 uHead;
   varying vec2 vUv;
   varying float vFade;
   varying float vInt;
@@ -32588,8 +32472,7 @@ var TRAIL_VERT = (
     float age = max(0.0, uTime - aData.x);
     float life = max(0.05, aData.z);
     float k = clamp(1.0 - age / life, 0.0, 1.0);
-    // soft tail-off: the smear is strongest right behind the lamp and dissolves quickly behind it;
-    // the head itself feathers in over the first ~2 m of travel so there is no hard cut edge
+
     float rise = smoothstep(0.0, 0.05, age);
     float head = mix(uHead.x, uHead.y, step(0.5, uv.x));
     float lead = smoothstep(0.0, 1.15, head - uv.y);
@@ -32597,11 +32480,8 @@ var TRAIL_VERT = (
     vInt = aData.y;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
-`
-);
-var TRAIL_FRAG = (
-  /* glsl */
-  `
+`;
+var TRAIL_FRAG = `
   uniform vec3 uColor;
   uniform float uTime;
   varying vec2 vUv;
@@ -32620,7 +32500,7 @@ var TRAIL_FRAG = (
     float body = smoothstep(0.0, 0.94, across);
     float core = body * body * body;
     float halo = across * across * 0.34;
-    // wet-asphalt breakup: fine longitudinal streaks that drift slowly along the smear
+
     float n = vnoise(vec2(vUv.x * 6.0 + 2.3, vUv.y * 2.2 - uTime * 0.45));
     float n2 = vnoise(vec2(vUv.x * 17.0 + 5.1, vUv.y * 5.5 - uTime * 0.8));
     float streak = 0.66 + 0.26 * n + 0.14 * n2;
@@ -32628,8 +32508,7 @@ var TRAIL_FRAG = (
     vec3 col = mix(uColor, vec3(1.0, 0.25, 0.085), core * 0.45);
     gl_FragColor = vec4(col, a);
   }
-`
-);
+`;
 var TailTrail = class {
   constructor(scene) {
     this.time = 0;
@@ -32699,7 +32578,6 @@ var TailTrail = class {
     this.intensity = 0;
     this.geometry.setDrawRange(0, 0);
   }
-  // Advance the fade clock. `info` null = just let existing trail fade (title / results).
   update(dt, info) {
     this.time += dt;
     if (info) this._emit(dt, info);
@@ -32804,11 +32682,7 @@ var GameAudio = class {
     this.started = false;
     this.volume = 0.62;
     this.muted = false;
-    this.synthOn = true;
     this.ready = false;
-    this.musicEl = null;
-    this.musicSrcNode = null;
-    this.musicTitle = "";
     this.levels = { engine: 0, screech: 0, wind: 0 };
   }
   ensure() {
@@ -32827,9 +32701,6 @@ var GameAudio = class {
       comp.release.value = 0.22;
       master.connect(comp);
       comp.connect(ctx.destination);
-      this.musicBus = ctx.createGain();
-      this.musicBus.gain.value = 1;
-      this.musicBus.connect(master);
       const len = Math.floor(ctx.sampleRate * 2.1);
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const d = buf.getChannelData(0);
@@ -32961,17 +32832,9 @@ var GameAudio = class {
     });
     this.started = true;
   }
-  setVolume(v) {
-    this.volume = clamp3(v, 0, 1);
-    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
-  }
   setMuted(m) {
     this.muted = !!m;
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
-  }
-  setSynth(on) {
-    this.synthOn = !!on;
-    if (this.synthBus) this.synthBus.gain.setTargetAtTime(this.synthOn ? 1 : 0, this.ctx.currentTime, 0.05);
   }
   update(s, dt) {
     if (!this.ready || !this.started || this.ctx.state !== "running") return;
@@ -32993,55 +32856,6 @@ var GameAudio = class {
     this.wG.gain.setTargetAtTime(clamp3(speed / 42, 0, 1.2) * 0.11, t, 0.08);
     this.sG.gain.setTargetAtTime(clamp3(speed / 30, 0, 1.1) * 0.075 + scr * 0.04, t, 0.06);
     this.levels = { engine: engGain, screech: scr, wind: speed };
-  }
-  // ---------------- soundtrack element
-  _ensureMusicBus() {
-    this.ensure();
-    this.musicEl = new Audio();
-    this.musicEl.loop = true;
-    this.musicEl.preload = "auto";
-    this.musicEl.crossOrigin = "anonymous";
-    this.musicEl.addEventListener("error", () => {
-      if (this.onMusicError) this.onMusicError("Unable to load that audio source");
-    });
-    try {
-      this.musicSrcNode = this.ctx.createMediaElementSource(this.musicEl);
-      this.musicSrcNode.connect(this.musicBus);
-    } catch (e) {
-    }
-  }
-  _setMusicSrc(src) {
-    if (!this.musicEl) this._ensureMusicBus();
-    this.musicEl.src = src;
-    this.musicEl.load();
-  }
-  loadMusicFile(file) {
-    if (!file) return;
-    this._setMusicSrc(URL.createObjectURL(file));
-    this.musicTitle = file.name;
-    this.musicEl.play().catch(() => {
-    });
-  }
-  loadMusicUrl(url) {
-    this._setMusicSrc(url);
-    this.musicTitle = url.split("/").pop() || url;
-    this.musicEl.play().catch(() => {
-    });
-  }
-  playMusic() {
-    if (this.musicEl && this.musicEl.src) this.musicEl.play().catch(() => {
-    });
-  }
-  pauseMusic() {
-    if (this.musicEl) this.musicEl.pause();
-  }
-  stopMusic() {
-    if (this.musicEl) {
-      this.musicEl.pause();
-      this.musicEl.removeAttribute("src");
-      this.musicEl.load();
-      this.musicTitle = "";
-    }
   }
 };
 
@@ -33079,29 +32893,11 @@ var UI = class {
       "startBtn",
       "restartBtn",
       "garagePanel",
-      "garageShade",
       "garageClose",
-      "garageResetBtn",
-      "garageMuteBtn",
-      "garageAudioStatus",
       "carFileBtn",
-      "carResetBtn",
       "carFileInput",
-      "audioFileBtn",
-      "audioSynthBtn",
-      "audioFileInput",
-      "audioUrlInput",
-      "audioUrlBtn",
-      "musicPlayBtn",
-      "musicPauseBtn",
-      "volumeSlider",
-      "volumeValue",
-      "synthToggle",
       "resultsGarageBtn",
-      "dropOverlay",
       "crashFlash",
-      "grain",
-      "vignette",
       "titleBackdrop",
       "finalScore",
       "finalBest",
@@ -33110,11 +32906,9 @@ var UI = class {
       "pauseScreen",
       "pauseModes",
       "pauseMuteBtn",
-      "studioTag",
       "studioTitle",
       "specYear",
       "specName",
-      "specChassis",
       "specEngine",
       "specPower",
       "specWeight",
@@ -33146,8 +32940,6 @@ var UI = class {
     this._last = { rpmLit: -1, gear: "", speed: "", rpm: "", time: "", score: "", runFill: -1 };
     this._msgTimer = 0;
     this._toastTimer = 0;
-    if (this.el.grain) this.el.grain.style.display = "none";
-    if (this.el.vignette) this.el.vignette.style.display = "none";
   }
   setLoading(text) {
     if (this.el.loadStatus) this.el.loadStatus.textContent = text;
@@ -33164,7 +32956,6 @@ var UI = class {
     const el = this.el[name] || $(name);
     if (el) el.classList.toggle("is-hidden", !on);
   }
-  // Fill the garage spec sheet + studio caption for the selected car.
   setStudioSpecs(id, s) {
     if (!s) return;
     const e = this.el;
@@ -33173,7 +32964,6 @@ var UI = class {
     };
     set("specYear", s.year);
     set("specName", s.name);
-    set("specChassis", s.chassis);
     set("specEngine", s.engine);
     set("specPower", s.power);
     set("specWeight", s.weight);
@@ -33182,7 +32972,6 @@ var UI = class {
     set("specTorque", s.torque);
     set("specDrive", s.drive);
     set("specGear", s.gearbox);
-    set("studioTag", s.tag || "");
     set("studioTitle", s.title || s.code || "");
     const w = s.weights || {};
     const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
@@ -33272,7 +33061,6 @@ var UI = class {
       this.el.garagePanel.classList.toggle("open", on);
       this.el.garagePanel.setAttribute("aria-hidden", on ? "false" : "true");
     }
-    if (this.el.garageShade) this.el.garageShade.classList.toggle("open", on);
   }
   showResults(data) {
     if (!this.el.resultsScreen) return;
@@ -33382,7 +33170,6 @@ var SPECS = {
     title: "TRUENO AE86",
     year: "1985",
     code: "AE86",
-    chassis: "GT-APEX \xB7 3-door liftback",
     power: 128,
     torque: 149,
     weight: 940,
@@ -33391,9 +33178,6 @@ var SPECS = {
     drive: "RWD",
     gearbox: "5MT",
     engine: "4A-GE 1.6L NA \xB7 16V DOHC",
-    livery: "Panda / High-Tech Two-Tone",
-    tag: "THE PASS ORIGINAL",
-    blurb: "Featherweight notchback with a welded rear diff and a 7,600 rpm 4A-GE. Slow in a straight line, untouchable in the hairpins: lift, flick, hold the slide with the throttle and countersteer.",
     weights: { power: 0.42, zero: 0.5, grip: 0.72, drift: 0.94, weight: 1 }
   },
   r34: {
@@ -33401,7 +33185,6 @@ var SPECS = {
     title: "SKYLINE GT-R R34",
     year: "2001",
     code: "BNR34",
-    chassis: "V\xB7spec II \xB7 Bayside Blue",
     power: 328,
     torque: 392,
     weight: 1570,
@@ -33410,9 +33193,6 @@ var SPECS = {
     drive: "AWD ATTESA E-TS",
     gearbox: "6MT",
     engine: "RB26DETT 2.6L Twin-Turbo I6",
-    livery: "Bayside Blue Pearl",
-    tag: "TWIN-TURBO HEAVYWEIGHT",
-    blurb: "Twin-turbo straight-six, Super HICAS rear steer and ATTESA torque split. Far more power and grip than the hatchback: it pulls out of the hairpins like a slingshot, but it is 630 kg heavier and needs a firmer hand to break traction.",
     weights: { power: 0.92, zero: 0.88, grip: 0.86, drift: 0.66, weight: 0.56 }
   }
 };
@@ -33616,7 +33396,6 @@ var CarStudio = class {
     if (car2.blob) car2.blob.visible = true;
     this.car = null;
   }
-  // Show `car` in the studio (call when the garage opens or the selected car changes).
   show(car2) {
     if (!car2) return;
     if (this.active && this.car === car2) return;
@@ -33710,8 +33489,8 @@ var camLoc = {};
 var IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 var keys = /* @__PURE__ */ Object.create(null);
 var CAMS = [
-  { back: 5.45, height: 1.98, look: 5, lookUp: 0.86, fov: 59, side: 1.15, fovAdd: 9 },
-  { back: 4.85, height: 1.52, look: 4, lookUp: 0.78, fov: 62, side: 0.8, fovAdd: 9 },
+  { back: 4.45, height: 1.74, look: 4.6, lookUp: 0.82, fov: 54, side: 1, fovAdd: 9 },
+  { back: 3.95, height: 1.34, look: 3.6, lookUp: 0.76, fov: 57, side: 0.72, fovAdd: 9 },
   { bumper: true, fov: 64, fovAdd: 8 }
 ];
 var camState = {
@@ -33836,10 +33615,10 @@ async function boot() {
     loadR34(manager)
   ]);
   bootLog.models = Math.round(performance.now() - bootT0);
-  ui.setLoading("PLANTING THE PINES");
+  ui.setLoading("LOADING THE PASS");
   const kit = makeWorldKit(manager, assets);
   bootLog.kit = Math.round(performance.now() - bootT0);
-  if (!loadedFired) await Promise.race([allLoaded, new Promise((r) => setTimeout(r, 9e3))]);
+  if (!loadedFired) await allLoaded;
   bootLog.textures = Math.round(performance.now() - bootT0);
   const scene = stage.scene;
   world = new WorldStreamer(scene, kit, assets);
@@ -33864,6 +33643,11 @@ async function boot() {
     savedMode = localStorage.getItem("tougeMode") || "pine";
   } catch (e) {
   }
+  try {
+    const qp = parseInt(localStorage.getItem("tougeQuality"), 10);
+    if (qp >= 0 && qp <= 2) qualityPreset = qp;
+  } catch (e) {
+  }
   const modeParam = (qs.get("mode") || "").toLowerCase();
   const initialMode = MODES[modeParam] ? modeParam : MODES[savedMode] ? savedMode : "pine";
   buildModeButtons();
@@ -33876,16 +33660,19 @@ async function boot() {
   studio = new CarStudio(stage.renderer, stage.scene, stage.renderer.domElement);
   ui.setStudioSpecs(activeCar, SPECS[activeCar]);
   bootLog.world = Math.round(performance.now() - bootT0);
+  applyQualityLevel();
   ui.setLoading("WARMING THE ENGINE");
   await warmupRender();
   stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
   stage.probe.timer = 0;
   applyHeroCamera(0);
   try {
-    studio.show(cars[activeCar]);
-    studio.render();
+    for (const id of ["ae86", "r34"]) {
+      if (!cars[id]) continue;
+      studio.show(cars[id]);
+      studio.render();
+    }
     studio.hide();
-    if (cars[activeCar]) cars[activeCar].root.visible = true;
   } catch (e) {
     console.warn("studio warm", e);
     try {
@@ -33893,6 +33680,7 @@ async function boot() {
     } catch (e2) {
     }
   }
+  for (const k in cars) cars[k].root.visible = k === activeCar;
   bootLog.warm = Math.round(performance.now() - bootT0);
   window.Touge = api;
   window.__touge = api.debug;
@@ -33904,8 +33692,6 @@ async function boot() {
   ui.setTitleMode(true);
   ui.showScreen("startScreen", true);
   ui.showHud(false);
-  const audioStatus = document.getElementById("garageAudioStatus");
-  if (audioStatus) audioStatus.textContent = "Synth engine, wind and tyres.";
   ready = true;
   api.ready = true;
   window.TOUGE_READY = true;
@@ -33918,28 +33704,28 @@ async function warmupRender() {
   const wlog = window.__warmLog = [];
   const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
   const r = stage.renderer;
-  const detached = [];
-  const detach = (o, par) => {
-    if (o && par) {
-      par.remove(o);
-      detached.push([par, o]);
+  const extra = [];
+  const dropExtra = () => {
+    for (const mesh of extra) {
+      if (mesh.parent) mesh.parent.remove(mesh);
+      mesh.geometry.dispose();
     }
+    extra.length = 0;
   };
   try {
     applyHeroCamera(0);
     world.updateLOD(phys.s, true);
-    const hidden = [];
     stage.scene.traverse((o) => {
-      if (o.parent && o.visible === false && o.name !== "sun.target") hidden.push([o.parent, o]);
       if (o.isLight && o.castShadow) stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     });
-    stage.scene.updateMatrixWorld(true);
-    const skip = /* @__PURE__ */ new Set();
-    for (const [par, o] of hidden) {
-      if (skip.has(o)) continue;
-      detach(o, par);
-      o.traverse((c) => skip.add(c));
+    for (const m of Object.values(world.kit)) {
+      if (!m || !m.isMaterial) continue;
+      const mesh = new Mesh(new PlaneGeometry(0.05, 0.05), m);
+      mesh.name = "warmKit";
+      stage.scene.add(mesh);
+      extra.push(mesh);
     }
+    stage.scene.updateMatrixWorld(true);
     stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     weather.update(8e-3, stage.camera, world.road, phys.s);
     stage.scene.updateMatrixWorld(true);
@@ -33949,6 +33735,7 @@ async function warmupRender() {
     const mats = r.compile(stage.scene, stage.camera);
     const total = Math.max(1, mats.size);
     let polled = false;
+    const tStart = performance.now();
     while (mats.size) {
       for (const m of [...mats]) {
         const pr = r.properties.get(m).currentProgram;
@@ -33969,18 +33756,24 @@ async function warmupRender() {
         mark("queued");
         wlog[wlog.length - 1].push(total);
       }
-      if (mats.size) {
-        ui.setLoading(`WARMING THE ENGINE  \xB7  ${Math.round((total - mats.size) / total * 100)}%`);
-        await new Promise((res) => setTimeout(res, 16));
+      if (!mats.size) break;
+      if (performance.now() - tStart > 45e3) {
+        wlog.push(["timeout", Math.round(performance.now() - tw), mats.size]);
+        break;
       }
+      ui.setLoading(`WARMING THE ENGINE  \xB7  ${Math.round((total - mats.size) / total * 100)}%`);
+      await new Promise((res) => setTimeout(res, 16));
     }
+    dropExtra();
     r.setRenderTarget(null);
     mark("linked");
-    ui.setLoading("LIGHTING THE PIT LANE");
+    ui.setLoading("WARMING THE ENGINE");
     applyHeroCamera(0);
+    stage.setQuality(2);
     stage.render(0.016);
     document.body.classList.add("hero-live");
     mark("render1");
+    stage.setQuality(effTier());
     applyHeroCamera(0.4);
     stage.render(0.016);
     mark("render2");
@@ -33988,15 +33781,15 @@ async function warmupRender() {
     console.warn("warmup", e);
     try {
       r.setRenderTarget(null);
+      stage.setQuality(effTier());
     } catch (e2) {
     }
   }
-  for (const [p, o] of detached) p.add(o);
+  dropExtra();
   world.updateLOD(phys.s, true);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   applyHeroCamera(0);
 }
-var warmActive = null;
 function applyProbeToCars(tex) {
   for (const id of ["ae86", "r34"]) {
     const c = cars[id];
@@ -34029,7 +33822,7 @@ function setupReflections() {
   const P = stage.probe;
   const tex = stage.initProbe();
   if (tex) applyProbeToCars(tex);
-  P.enabled = qLevel < 2;
+  P.enabled = true;
   P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
@@ -34037,18 +33830,21 @@ function setupReflections() {
 var reflMul = 1;
 function syncReflection(dt) {
   const R = stage.reflection, P = stage.probe;
+  const tier = effTier();
+  const ultra = tier === 2;
   R.planeY = phys.roadY + 0.028;
   R.ox = phys.x;
   R.oz = phys.z;
-  R.strength = (MODES[activeMode].refl ?? 1) * reflMul;
-  R.enabled = reflMul > 0;
+  R.strength = (MODES[activeMode].refl ?? 1) * reflMul * (ultra ? 1.15 : 1);
+  R.enabled = reflMul > 0 && tier >= 1;
   shared.uReflParams.value.x = R.strength;
+  shared.uReflBoost.value = ultra ? 1 : 0;
   if (P.enabled && P.ready) {
     P.timer += dt;
-    const interval = qLevel === 0 ? 0.9 : 1.9;
-    const reach = qLevel === 0 ? 14 : 24;
+    const interval = ultra ? 0 : 0.9;
+    const reach = ultra ? 0.3 : 14;
     const moved = Math.hypot(phys.x - P.lastX, phys.z - P.lastZ);
-    if (P.timer >= interval || moved > reach) {
+    if (ultra || P.timer >= interval || moved > reach) {
       if (stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z)) P.timer = 0;
     }
   }
@@ -34066,8 +33862,8 @@ function buildModeButtons() {
       b.type = "button";
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", id === activeMode ? "true" : "false");
-      b.title = m.desc;
-      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span><span class="mode-desc">${m.short}</span>`;
+      b.title = m.name;
+      b.innerHTML = `<span class="mode-num">${m.num}</span><span class="mode-name">${m.name}</span>`;
       b.addEventListener("click", () => {
         applyMode(id);
         b.blur();
@@ -34077,18 +33873,11 @@ function buildModeButtons() {
   }
 }
 function syncModeUi() {
-  const m = MODES[activeMode];
   for (const b of document.querySelectorAll(".mode-btn")) {
     const on = b.dataset.mode === activeMode;
     b.classList.toggle("is-active", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
   }
-  const kick = document.querySelector("#startScreen .kicker");
-  if (kick) kick.innerHTML = `<i></i> ${m.kicker}`;
-  const sub = document.getElementById("startSub");
-  if (sub) sub.textContent = m.sub;
-  const foot = document.querySelector("#startScreen .start-footer .meta");
-  if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
 }
 function applyMode(id, opts = {}) {
   if (!MODES[id]) return;
@@ -34113,7 +33902,7 @@ function applyMode(id, opts = {}) {
     localStorage.setItem("tougeMode", id);
   } catch (e) {
   }
-  if (changed && state !== "title" && !opts.silent && ui) ui.toast(`${m.name} \xB7 ${m.short}`, true, 1.6);
+  if (changed && state !== "title" && !opts.silent && ui) ui.toast(m.name, true, 1.4);
 }
 function newRun(seed) {
   run.seed = seed >>> 0 || 1;
@@ -34152,16 +33941,8 @@ function newRun(seed) {
   }
 }
 function startRun() {
-  if (state === "playing") return;
+  if (!ready || state === "playing") return;
   audio.start();
-  if (warmActive) {
-    const p = warmActive;
-    p.then(() => {
-      if (warmActive === p) warmActive = null;
-      startRun();
-    });
-    return;
-  }
   if (state !== "title") return;
   if (garageOpen) toggleGarage(false);
   if (pausedGame) setPaused(false);
@@ -34177,8 +33958,7 @@ function startRun() {
   fpsEMA = 16.7;
   qualityTimer = 0;
   activeSeconds = 0;
-  const mm = MODES[activeMode].message;
-  ui.showMessage(mm[0], `DESCENT ${run.seedLabel}  \xB7  ${mm[1]}`, "", 2.3);
+  ui.showMessage("DESCENT", `SEED ${run.seedLabel}`, "", 2);
 }
 function setPaused(on) {
   if (!ready) return;
@@ -34234,7 +34014,7 @@ function restartRun() {
   fpsEMA = 16.7;
   qualityTimer = 0;
   activeSeconds = 0;
-  ui.showMessage("NEW DESCENT", `DESCENT ${run.seedLabel}  \xB7  ${MODES[activeMode].short}`, "", 2);
+  ui.showMessage("NEW DESCENT", `SEED ${run.seedLabel}`, "", 1.8);
 }
 function resetToCheckpoint() {
   if (state !== "playing" || !ready || pausedGame) return;
@@ -34244,7 +34024,6 @@ function resetToCheckpoint() {
   camState.camYaw = phys.yaw;
   camState.snap = true;
   camState.shake = 0;
-  if (run.chain > 20) run.banked = run.banked, run.chain = 0;
   run.chain = 0;
   run.chainTimer = 0;
   run.combo = 0;
@@ -34371,10 +34150,11 @@ function syncAudioMute() {
   const silent = muted || garageOpen || pausedGame || state === "title";
   if (audio) audio.setMuted(silent);
   const label = muted ? "UNMUTE AUDIO" : "MUTE AUDIO";
-  const b = document.getElementById("garageMuteBtn");
-  if (b) b.textContent = muted ? "AUDIO MUTED \xB7 UNMUTE" : label;
   const pm = document.getElementById("pauseMuteBtn");
-  if (pm) pm.textContent = muted ? "AUDIO OFF" : "AUDIO ON";
+  if (pm) {
+    pm.textContent = muted ? "AUDIO OFF" : "AUDIO ON";
+    pm.title = label;
+  }
 }
 function toggleMute() {
   muted = !muted;
@@ -34418,24 +34198,14 @@ function wireUi() {
   on("pauseRestartBtn", "click", () => restartRun());
   on("pauseQuitBtn", "click", () => quitToTitle());
   on("pauseMuteBtn", "click", () => toggleMute());
-  on("garageResetBtn", "click", () => {
-    toggleGarage(false);
-    resetToCheckpoint();
-  });
   on("garageClose", "click", () => toggleGarage(false));
-  on("garageShade", "click", () => toggleGarage(false));
-  on("garageMuteBtn", "click", () => toggleMute());
   on("carAe86Btn", "click", () => {
     setCar("ae86");
-    ui.toast("AE86 PANDA SELECTED", true, 1.1);
+    ui.toast("AE86 SELECTED", true, 1.1);
   });
   on("carR34Btn", "click", () => {
     setCar("r34");
-    ui.toast("SKYLINE GT-R R34 SELECTED", true, 1.1);
-  });
-  on("carResetBtn", "click", () => {
-    setCar("ae86");
-    ui.toast("AE86 PANDA SELECTED", true, 1.1);
+    ui.toast("R34 SELECTED", true, 1.1);
   });
   on("carFileBtn", "click", () => document.getElementById("carFileInput")?.click());
   on("carFileInput", "change", (e) => {
@@ -34443,89 +34213,33 @@ function wireUi() {
     if (f) ui.toast("CUSTOM RIG IMPORT IS DISABLED IN THIS BUILD", false, 2.2);
     e.target.value = "";
   });
-  on("audioFileBtn", "click", () => document.getElementById("audioFileInput")?.click());
-  on("audioFileInput", "change", (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    audio.start();
-    audio.loadMusicFile(f);
-    document.getElementById("garageAudioStatus").textContent = `Now playing: ${f.name}`;
-    ui.toast("SOUNDTRACK LOADED", true);
-    e.target.value = "";
-  });
-  on("audioUrlBtn", "click", () => {
-    const inp = document.getElementById("audioUrlInput");
-    const url = inp && inp.value.trim();
-    if (!url) {
-      ui.toast("PASTE AN AUDIO URL FIRST");
-      return;
-    }
-    audio.start();
-    audio.onMusicError = (m) => ui.toast(m.toUpperCase());
-    audio.loadMusicUrl(url);
-    document.getElementById("garageAudioStatus").textContent = `Streaming: ${url}`;
-    ui.toast("STREAMING SOUNDTRACK", true);
-  });
-  on("audioSynthBtn", "click", () => {
-    audio.start();
-    audio.stopMusic();
-    ui.toast("SYNTH ENGINE ONLY", true);
-    document.getElementById("garageAudioStatus").textContent = "Synth engine, wind and tyres.";
-  });
-  on("musicPlayBtn", "click", () => {
-    audio.start();
-    audio.playMusic();
-  });
-  on("musicPauseBtn", "click", () => audio.pauseMusic());
-  on("volumeSlider", "input", (e) => {
-    const v = parseFloat(e.target.value) || 0;
-    audio.setVolume(v);
-    document.getElementById("volumeValue").textContent = Math.round(v * 100) + "%";
-  });
-  on("synthToggle", "change", (e) => audio.setSynth(e.target.checked));
   on("resultsGarageBtn", "click", () => {
     ui.showScreen("resultsScreen", false);
     toggleGarage(true);
   });
-  const drop = document.getElementById("dropOverlay");
-  let dragDepth = 0;
-  window.addEventListener("dragenter", (e) => {
-    e.preventDefault();
-    dragDepth++;
-    if (drop) drop.classList.add("active");
-  });
-  window.addEventListener("dragover", (e) => {
-    e.preventDefault();
-  });
-  window.addEventListener("dragleave", (e) => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0 && drop) drop.classList.remove("active");
-  });
-  window.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dragDepth = 0;
-    if (drop) drop.classList.remove("active");
-    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!file) return;
-    if (/^audio\//.test(file.type) || /\.(mp3|ogg|wav|m4a|flac)$/i.test(file.name)) {
-      audio.start();
-      audio.loadMusicFile(file);
-      document.getElementById("garageAudioStatus").textContent = `Now playing: ${file.name}`;
-      ui.toast("SOUNDTRACK LOADED", true);
-    } else {
-      ui.toast("DROP AN AUDIO FILE (.MP3 / .OGG / .WAV)", false, 2.2);
-    }
+  document.querySelectorAll(".q-chip").forEach((b) => {
+    b.addEventListener("click", () => {
+      const p = clamp3(parseInt(b.dataset.q, 10) || 0, 0, 2);
+      api.setQuality(p);
+      ui.toast(`QUALITY ${PRESET_NAMES[p]}`, false, 0.9);
+    });
   });
   document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
-    if (b.id !== "carFileBtn" && b.id !== "audioFileBtn") b.blur();
+    if (b.id !== "carFileBtn") b.blur();
   }));
 }
 var lastTime = performance.now() / 1e3;
 var acc = 0;
 var fpsEMA = 16.7;
 var qualityTimer = 0;
+var qualityPreset = 1;
 var qLevel = 0;
 var autoQuality = true;
+var PRESET_TIER = [0, 1, 2];
+var PRESET_NAMES = ["LOW", "NORMAL", "ULTRA"];
+function effTier() {
+  return Math.max(0, PRESET_TIER[qualityPreset] - qLevel);
+}
 var activeSeconds = 0;
 var frameCounter = 0;
 function handleImpactEvents() {
@@ -34860,13 +34574,7 @@ function frame(nowMs) {
   updateCar(dt, simInput);
   smoke.floorY = phys.roadY + 0.03;
   smoke.update(paused ? dt * 0.4 : dt);
-  const cameraUpdateDt = Math.max(dt, 1e-4);
-  if (!camState._init) {
-    camState._init = true;
-  }
   updateCamera(paused ? 1e-4 : dt * 1);
-  if (paused) {
-  }
   weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
@@ -34915,7 +34623,8 @@ function frame(nowMs) {
   qualityTimer += rawDt;
   if (autoQuality && qualityTimer > 2.6 && activeSeconds > 2.6) {
     qualityTimer = 0;
-    if (fpsEMA > 18.6 && qLevel < 2) {
+    const maxQ = PRESET_TIER[qualityPreset] + 1;
+    if (fpsEMA > 18.6 && qLevel < maxQ) {
       qLevel++;
       applyQualityLevel();
     }
@@ -34924,21 +34633,27 @@ function frame(nowMs) {
 }
 function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
-  if (qLevel === 0) {
-    stage.setPixelRatio(Math.min(dpr, 1));
-    stage.setQuality(2);
-  } else if (qLevel === 1) {
-    stage.setPixelRatio(Math.min(dpr, 1) * 0.84);
-    stage.setQuality(1);
-  } else {
-    stage.setPixelRatio(0.72);
-    stage.setQuality(0);
-  }
+  const tier = effTier();
+  const presetTier = PRESET_TIER[qualityPreset];
+  let pr;
+  if (tier === 2) pr = Math.min(dpr, 2);
+  else if (tier === 1) pr = Math.min(dpr, 1);
+  else pr = Math.min(dpr, 1) * (qLevel > presetTier ? 0.72 : 0.85);
+  stage.setPixelRatio(pr);
+  stage.setQuality(tier);
   if (stage.probe) {
-    stage.probe.enabled = qLevel < 2;
+    stage.probe.enabled = tier >= 1;
     if (stage.probe.enabled) stage.probe.timer = 1e9;
   }
-  if (window.__touge) window.__touge.quality = qLevel;
+  if (phys) syncReflection(0);
+  syncQualityUi();
+}
+function syncQualityUi() {
+  document.querySelectorAll(".q-chip").forEach((b) => {
+    const on = (parseInt(b.dataset.q, 10) || 0) === qualityPreset;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
 }
 function camYawSnap() {
   camState.camYaw = phys.yaw;
@@ -35009,9 +34724,19 @@ var api = {
     acc = 0;
   },
   setQuality(q) {
-    autoQuality = false;
-    qLevel = clamp3(q, 0, 2);
+    autoQuality = true;
+    qualityPreset = clamp3(Math.round(+q || 0), 0, 2);
+    qLevel = 0;
+    qualityTimer = 0;
+    activeSeconds = 0;
     applyQualityLevel();
+    try {
+      localStorage.setItem("tougeQuality", String(qualityPreset));
+    } catch (e) {
+    }
+  },
+  getQuality() {
+    return { preset: qualityPreset, name: PRESET_NAMES[qualityPreset], tier: effTier(), auto: autoQuality };
   },
   debug: {
     keys,
@@ -35104,6 +34829,19 @@ var api = {
     },
     setAutoQuality(v) {
       autoQuality = !!v;
+      if (autoQuality && qLevel > 0) {
+        qLevel = 0;
+        applyQualityLevel();
+      }
+    },
+    get quality() {
+      return qLevel;
+    },
+    get preset() {
+      return qualityPreset;
+    },
+    get tier() {
+      return effTier();
     },
     stats() {
       return {
@@ -35114,6 +34852,9 @@ var api = {
         chunks: world.chunks.size,
         queue: world.queue.length,
         qLevel,
+        preset: qualityPreset,
+        presetName: PRESET_NAMES[qualityPreset],
+        tier: effTier(),
         pixelRatio: stage.pixelRatio,
         tiles: world.tiles ? world.tiles.size : 0,
         farQ: world._farQueue ? world._farQueue.length : 0,

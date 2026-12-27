@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { rng32 } from './glb.js';
 
-// ---------------------------------------------------------------- rain streaks
 function makeRain(count = 2800) {
   const rng = rng32(4242);
   const base = new THREE.PlaneGeometry(1, 1);
@@ -27,7 +26,7 @@ function makeRain(count = 2800) {
       uWind: { value: new THREE.Vector3(2.6, 0, 1.1) }, uOpacity: { value: 0.26 },
       uColor: { value: new THREE.Color(0xbccad2) },
     },
-    vertexShader: /* glsl */`
+    vertexShader: `
       attribute vec3 aOffset; attribute float aSpeed; attribute float aLen;
       uniform float uTime; uniform vec3 uCam; uniform vec3 uWind;
       varying vec2 vUv; varying float vFade;
@@ -47,16 +46,16 @@ function makeRain(count = 2800) {
         float wid = 0.008 + aLen * 0.0085;
         vec3 vp = vc.xyz + side * position.x * wid + vdir * (position.y - 0.5) * len;
         float d = length(vc.xyz);
-        // fade at the lens, soften into the mist far ahead
+
         vFade = smoothstep(0.7, 2.4, d) * (1.0 - smoothstep(24.0, 36.0, d) * 0.55);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
       }
     `,
-    fragmentShader: /* glsl */`
+    fragmentShader: `
       uniform float uOpacity; uniform vec3 uColor;
       varying vec2 vUv; varying float vFade;
       void main() {
-        // tapered streak: bright head, thin tail
+
         float a = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
         float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
         a *= across * across;
@@ -72,7 +71,6 @@ function makeRain(count = 2800) {
   return mesh;
 }
 
-// ---------------------------------------------------------------- rain impact ripples on the tarmac
 class SplashField {
   constructor(scene, count = 90) {
     this.N = count;
@@ -83,7 +81,7 @@ class SplashField {
     geo.setAttribute('position', base.attributes.position);
     geo.setAttribute('uv', base.attributes.uv);
     this.aPos = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
-    this.aData = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); // size, age01, alpha
+    this.aData = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.aPos.setUsage(THREE.DynamicDrawUsage); this.aData.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('iPos', this.aPos);
     geo.setAttribute('iData', this.aData);
@@ -93,23 +91,23 @@ class SplashField {
       transparent: true, depthWrite: false, depthTest: true, fog: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       uniforms: {},
-      vertexShader: /* glsl */`
+      vertexShader: `
         attribute vec3 iPos; attribute vec3 iData;
         varying vec2 vUv; varying float vAge; varying float vAlpha;
         void main() {
           vUv = uv; vAge = iData.y; vAlpha = iData.z;
-          // flat ring lying on the road surface (plane x -> x, plane y -> z)
+
           vec3 wp = iPos + vec3(position.x, 0.0, position.y) * iData.x;
           gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
         }
       `,
-      fragmentShader: /* glsl */`
+      fragmentShader: `
         varying vec2 vUv; varying float vAge; varying float vAlpha;
         void main() {
           float d = length(vUv - 0.5) * 2.0;
           float k = vAge;
           float rad = mix(0.10, 0.84, sqrt(k));
-          // expanding ring + quick central crown that dies early
+
           float ring = smoothstep(0.24, 0.0, abs(d - rad)) * (1.0 - smoothstep(0.78, 1.0, rad));
           float core = (1.0 - smoothstep(0.0, rad + 0.02, d)) * (1.0 - smoothstep(0.0, 0.42, k));
           float fade = (1.0 - k) * (1.0 - k);
@@ -159,9 +157,6 @@ class SplashField {
   }
 }
 
-// ---------------------------------------------------------------- drifting blossom petals
-// Soft pink petal flakes tumbling through the near field: a single instanced draw, fully GPU animated
-// (no per-frame CPU loop), wrapping in a box around the camera.
 function makePetals(count = 520) {
   const rng = rng32(31337);
   const base = new THREE.PlaneGeometry(1, 1);
@@ -172,10 +167,10 @@ function makePetals(count = 520) {
   const off = new Float32Array(count * 3), sd = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) {
     off[i * 3] = rng() * 32; off[i * 3 + 1] = rng() * 14; off[i * 3 + 2] = rng() * 32;
-    sd[i * 4] = rng();                 // fall speed / phase
-    sd[i * 4 + 1] = 0.055 + rng() * 0.075; // size
-    sd[i * 4 + 2] = rng();             // spin phase
-    sd[i * 4 + 3] = rng();             // sway / brightness
+    sd[i * 4] = rng();
+    sd[i * 4 + 1] = 0.055 + rng() * 0.075;
+    sd[i * 4 + 2] = rng();
+    sd[i * 4 + 3] = rng();
   }
   geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3));
   geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(sd, 4));
@@ -188,7 +183,7 @@ function makePetals(count = 520) {
       uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uAmount: { value: 0 },
       uTint: { value: new THREE.Color(1.0, 0.82, 0.88) },
     },
-    vertexShader: /* glsl */`
+    vertexShader: `
       attribute vec3 aOff; attribute vec4 aSeed;
       uniform float uTime, uAmount; uniform vec3 uCam;
       varying vec2 vUv; varying float vShade; varying float vAlpha;
@@ -198,7 +193,7 @@ function makePetals(count = 520) {
         float sz = aSeed.y;
         float fall = 0.55 + aSeed.x * 0.75;
         vec3 p = aOff;
-        // wind drift + sinusoidal flutter; wrap in a 32 x 14 x 32 box centred on the camera
+
         p.x += sin(uTime * (0.7 + aSeed.w * 0.5) + ph) * 0.85 + uTime * 0.55;
         p.z += cos(uTime * (0.55 + aSeed.x * 0.4) + ph * 1.7) * 0.7 + uTime * 0.28;
         p.y -= uTime * fall;
@@ -207,7 +202,7 @@ function makePetals(count = 520) {
         p.y = mod(p.y, 14.0) - 3.5;
         vec3 world = uCam + p;
         vec4 vc = viewMatrix * vec4(world, 1.0);
-        // tumble: spin the quad around its normal and flutter the ribbon in 3D
+
         float sp = uTime * (1.6 + aSeed.z * 2.6) + aSeed.z * 6.283;
         vec3 lp = vec3(position.x, position.y, 0.0);
         lp.y *= 0.62 + 0.25 * sin(sp * 0.7);
@@ -220,11 +215,11 @@ function makePetals(count = 520) {
         gl_Position = projectionMatrix * vc;
       }
     `,
-    fragmentShader: /* glsl */`
+    fragmentShader: `
       uniform vec3 uTint;
       varying vec2 vUv; varying float vShade; varying float vAlpha;
       void main() {
-        // petal: rounded teardrop with a pinch at the base
+
         vec2 q = (vUv - 0.5) * 2.0;
         float r = length(q * vec2(1.0, 0.86));
         float notch = smoothstep(0.10, 0.0, length(q - vec2(0.0, 0.62))) * 0.35;
@@ -242,7 +237,6 @@ function makePetals(count = 520) {
   return mesh;
 }
 
-// ---------------------------------------------------------------- low mist sheets
 let mistTex = null;
 function getMistTexture() {
   if (mistTex) return mistTex;
@@ -275,7 +269,7 @@ export class Weather {
     this.time = 0;
     this.spawnAcc = 0;
     this._f = {};
-    // drifting mist sheets
+
     const rng = rng32(909);
     this.mists = [];
     const tex = getMistTexture();
@@ -304,7 +298,6 @@ export class Weather {
     this.rain.visible = this.rainAmt > 0.01;
   }
 
-  // Apply a MODES entry: rain streaks, splash spawn rate, mist tint/coverage and airborne petals.
   setMode(m) {
     if (!m) return;
     this.setRainAmount(m.rain);
@@ -339,7 +332,7 @@ export class Weather {
       s.position.set(cx + m.x, cy + m.y + Math.sin(this.time * 0.21 + m.ph) * 0.6, cz + m.z);
       s.material.opacity = m.base * this.mistScale * (0.8 + 0.2 * Math.sin(this.time * 0.33 + m.ph));
     }
-    // rain impacts on the tarmac ahead of the car (uses the real road frame, so rings sit on the surface)
+
     if (road && playerS !== undefined) {
       this.spawnAcc += dt * 78 * this.rainAmt;
       let guard = 0;

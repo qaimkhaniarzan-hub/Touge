@@ -13,17 +13,16 @@ export class UI {
     this.el = {};
     for (const id of ['hud', 'rpmBars', 'gearHud', 'speedHud', 'rpmHud', 'timeHud', 'totalScoreHud', 'runFill', 'resetBtn',
       'centerMessage', 'centerTitle', 'centerSub', 'toast', 'startScreen', 'resultsScreen', 'loadingScreen', 'loadStatus',
-      'startBtn', 'restartBtn', 'garagePanel', 'garageShade', 'garageClose', 'garageResetBtn', 'garageMuteBtn',
-      'garageAudioStatus', 'carFileBtn', 'carResetBtn', 'carFileInput', 'audioFileBtn', 'audioSynthBtn', 'audioFileInput',
-      'audioUrlInput', 'audioUrlBtn', 'musicPlayBtn', 'musicPauseBtn', 'volumeSlider', 'volumeValue', 'synthToggle',
-      'resultsGarageBtn', 'dropOverlay', 'crashFlash', 'grain', 'vignette', 'titleBackdrop', 'finalScore', 'finalBest', 'finalTime', 'finalSpeed',
+      'startBtn', 'restartBtn', 'garagePanel', 'garageClose',
+      'carFileBtn', 'carFileInput',
+      'resultsGarageBtn', 'crashFlash', 'titleBackdrop', 'finalScore', 'finalBest', 'finalTime', 'finalSpeed',
       'pauseScreen', 'pauseModes', 'pauseMuteBtn',
-      'studioTag', 'studioTitle', 'specYear', 'specName', 'specChassis', 'specEngine', 'specPower', 'specWeight',
+      'studioTitle', 'specYear', 'specName', 'specEngine', 'specPower', 'specWeight',
       'specZero', 'specTop', 'specTorque', 'specDrive', 'specGear',
       'specBarPower', 'specBarGrip', 'specBarDrift', 'specBarWeight']) {
       this.el[id] = $(id);
     }
-    // rpm ladder
+
     const bars = this.el.rpmBars;
     this.bars = [];
     const N = 14;
@@ -38,9 +37,6 @@ export class UI {
     this.N = N;
     this._last = { rpmLit: -1, gear: '', speed: '', rpm: '', time: '', score: '', runFill: -1 };
     this._msgTimer = 0; this._toastTimer = 0;
-    // the in-engine lens grade already supplies grain & vignette
-    if (this.el.grain) this.el.grain.style.display = 'none';
-    if (this.el.vignette) this.el.vignette.style.display = 'none';
   }
 
   setLoading(text) { if (this.el.loadStatus) this.el.loadStatus.textContent = text; }
@@ -60,16 +56,14 @@ export class UI {
     if (el) el.classList.toggle('is-hidden', !on);
   }
 
-  // Fill the garage spec sheet + studio caption for the selected car.
   setStudioSpecs(id, s) {
     if (!s) return;
     const e = this.el;
     const set = (k, v) => { if (e[k]) e[k].textContent = v; };
-    set('specYear', s.year); set('specName', s.name); set('specChassis', s.chassis);
+    set('specYear', s.year); set('specName', s.name);
     set('specEngine', s.engine); set('specPower', s.power); set('specWeight', s.weight);
     set('specZero', s.zero.toFixed(2)); set('specTop', s.top); set('specTorque', s.torque);
     set('specDrive', s.drive); set('specGear', s.gearbox);
-    set('studioTag', s.tag || '');
     set('studioTitle', s.title || s.code || '');
     const w = s.weights || {};
     const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
@@ -138,7 +132,6 @@ export class UI {
       this.el.garagePanel.classList.toggle('open', on);
       this.el.garagePanel.setAttribute('aria-hidden', on ? 'false' : 'true');
     }
-    if (this.el.garageShade) this.el.garageShade.classList.toggle('open', on);
   }
 
   showResults(data) {

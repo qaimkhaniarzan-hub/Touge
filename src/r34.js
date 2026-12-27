@@ -1,10 +1,6 @@
-// Nissan Skyline GT-R R34 (V·spec II) — second playable car.
-// Model, atlases and PBR maps come from Diffusion Studio's "Fuji Drift" (MIT licence);
-// see assets/touge/r34/README.md and LICENSE-fuji-drift.txt. The GLB was reduced from
-// ~302k to ~101k triangles with gltfpack so it fits the same budget as the AE86.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { getGlowTexture, makeHeadlightBeam } from './car.js';
+import { getGlowTexture, makeHeadlightBeam, aimBeam } from './car.js';
 
 const BASE = './assets/touge/r34/';
 const WHEEL_RADIUS = 0.3266;
@@ -27,8 +23,6 @@ function loadDataTex(manager, file, repeat) {
   return t;
 }
 
-// Rebuild the 28 GLB materials with the tuned Fuji Drift PBR look, simplified so they
-// work with the scene PMREM environment instead of a per-car cube probe.
 function finishR34(scene, maps) {
   const cache = new Map();
   const tailMats = [];
@@ -161,7 +155,7 @@ function finishR34(scene, maps) {
       case 'Plate • enamel':
         return S({ name, map, color: 0xffffff, roughness: 0.45, metalness: 0.0, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.08, envMapIntensity: 0.7 });
       default:
-        // unknown: keep the GLB material, just lift it to the scene environment
+
         if ('envMapIntensity' in src) src.envMapIntensity = 1.0;
         return src;
     }
@@ -196,7 +190,7 @@ export async function loadR34(manager) {
   };
 
   const root = new THREE.Group(); root.name = 'r34';
-  // the GLB faces -Z; flip so the car faces +Z like the AE86 / our yaw convention
+
   const flip = new THREE.Group(); flip.name = 'r34Flip'; flip.rotation.y = Math.PI; root.add(flip);
   const model = new THREE.Group(); model.name = 'r34Model'; flip.add(model);
   gltf.scene.updateMatrixWorld(true);
@@ -204,8 +198,6 @@ export async function loadR34(manager) {
 
   const { tailMats, headMats } = finishR34(gltf.scene, maps);
 
-  // wheels: Upright.XX steers (with caliper + disc), Wheel.XX spins on local X.
-  // GLTFLoader strips dots from node names (Upright.FL -> UprightFL), so try both spellings.
   const byName = (n) => gltf.scene.getObjectByName(n) || gltf.scene.getObjectByName(n.replace(/\./g, ''));
   const wheels = {};
   for (const k of ['FL', 'FR', 'RL', 'RR']) {
@@ -220,7 +212,6 @@ export async function loadR34(manager) {
     if (o.isMesh && o.geometry.index) triCount += o.geometry.index.count / 3;
   });
 
-  // lights live in root space (+Z forward): quad round tail lamps, HID headlamps
   const headPos = [new THREE.Vector3(0.60, 0.70, 2.19), new THREE.Vector3(-0.60, 0.70, 2.19)];
   const tailPos = [new THREE.Vector3(0.63, 0.82, -2.26), new THREE.Vector3(-0.63, 0.82, -2.26)];
   const sprites = { head: [], tail: [] };
@@ -238,19 +229,18 @@ export async function loadR34(manager) {
   const headlights = [];
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
+    const from = new THREE.Vector3(side * 0.60, 0.70, 2.16);
+    const to = new THREE.Vector3(side * 0.88, 0.02, 17);
     const sl = new THREE.SpotLight(0xfff0d6, 26, 42, 0.52, 0.85, 1.4);
-    sl.position.set(side * 0.60, 0.70, 2.16);
-    sl.target.position.set(side * 0.63, 0.05, 22);
+    sl.position.copy(from);
+    sl.target.position.copy(to);
     root.add(sl); root.add(sl.target);
     const beam = makeHeadlightBeam(0xffe9c8);
-    beam.position.set(side * 0.60, 0.70, 2.16);
-    beam.rotation.x = 0.05;
-    beam.rotation.y = side * -0.02;
+    aimBeam(beam, from, to);
     root.add(beam);
     headlights.push({ spot: sl, beam });
   }
 
-  // soft contact shadow under the car
   const sc = document.createElement('canvas'); sc.width = sc.height = 128;
   const sctx = sc.getContext('2d');
   const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 64);
@@ -269,7 +259,6 @@ export async function loadR34(manager) {
   };
 }
 
-// Per-frame R34 visual update (same contract as updateCarVisual in car.js).
 export function updateR34Visual(car, dt, st) {
   car.steerVis += ((st.steer || 0) - car.steerVis) * Math.min(1, dt * 20);
   car.wheelSpin += (st.vLong || 0) / WHEEL_RADIUS * dt;
@@ -277,7 +266,7 @@ export function updateR34Visual(car, dt, st) {
     const w = car.wheels[k];
     if (!w || !w.steer || !w.spin) continue;
     if (w.isFront) w.steer.rotation.y = -car.steerVis;
-    // the car was authored facing -Z, so forward roll is a negative rotation about local X
+
     w.spin.rotation.x = -(car.wheelSpin + (k === 'RL' || k === 'RR' ? (car.rearSpin || 0) : 0));
   }
   const brake = Math.max(st.brake || 0, (st.hand || 0) * 0.85);

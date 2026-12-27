@@ -2,23 +2,17 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clamp } from './glb.js';
 
-// ------------------------------------------------------------------ white-studio car showcase
-// The garage is not a menu over the forest: the active car is lifted out of the stage and parked
-// in a seamless white photo studio (soft studio IBL via RoomEnvironment + key/fill/rim lights,
-// shadow catcher + contact shadow), slowly turning on a turntable. Drag to orbit, wheel to zoom.
 export const SPECS = {
   ae86: {
-    name: 'SPRINTER TRUENO AE86', title: 'TRUENO AE86', year: '1985', code: 'AE86', chassis: 'GT-APEX · 3-door liftback',
+    name: 'SPRINTER TRUENO AE86', title: 'TRUENO AE86', year: '1985', code: 'AE86',
     power: 128, torque: 149, weight: 940, zero: 6.57, top: 198, drive: 'RWD', gearbox: '5MT',
-    engine: '4A-GE 1.6L NA · 16V DOHC', livery: 'Panda / High-Tech Two-Tone', tag: 'THE PASS ORIGINAL',
-    blurb: 'Featherweight notchback with a welded rear diff and a 7,600 rpm 4A-GE. Slow in a straight line, untouchable in the hairpins: lift, flick, hold the slide with the throttle and countersteer.',
+    engine: '4A-GE 1.6L NA · 16V DOHC',
     weights: { power: 0.42, zero: 0.50, grip: 0.72, drift: 0.94, weight: 1.0 },
   },
   r34: {
-    name: 'SKYLINE GT-R R34 V·spec II', title: 'SKYLINE GT-R R34', year: '2001', code: 'BNR34', chassis: 'V·spec II · Bayside Blue',
+    name: 'SKYLINE GT-R R34 V·spec II', title: 'SKYLINE GT-R R34', year: '2001', code: 'BNR34',
     power: 328, torque: 392, weight: 1570, zero: 4.02, top: 256, drive: 'AWD ATTESA E-TS', gearbox: '6MT',
-    engine: 'RB26DETT 2.6L Twin-Turbo I6', livery: 'Bayside Blue Pearl', tag: 'TWIN-TURBO HEAVYWEIGHT',
-    blurb: 'Twin-turbo straight-six, Super HICAS rear steer and ATTESA torque split. Far more power and grip than the hatchback: it pulls out of the hairpins like a slingshot, but it is 630 kg heavier and needs a firmer hand to break traction.',
+    engine: 'RB26DETT 2.6L Twin-Turbo I6',
     weights: { power: 0.92, zero: 0.88, grip: 0.86, drift: 0.66, weight: 0.56 },
   },
 };
@@ -45,7 +39,6 @@ export class CarStudio {
     this.camera = new THREE.PerspectiveCamera(29, 16 / 9, 0.1, 160);
     this.scene.add(this.camera);
 
-    // studio IBL: a neutral white room with large soft boxes
     const pmrem = new THREE.PMREMGenerator(renderer);
     const room = new RoomEnvironment();
     this.envRT = pmrem.fromScene(room, 0.035);
@@ -53,7 +46,6 @@ export class CarStudio {
     pmrem.dispose();
     room.traverse?.((o) => { if (o.geometry) o.geometry.dispose?.(); if (o.material) o.material.dispose?.(); });
 
-    // lights: neutral key from front-left, cool fill from the right, hot rim from behind
     this.hemi = new THREE.HemisphereLight(0xffffff, 0xcfcbc4, 0.62); this.scene.add(this.hemi);
     this.key = new THREE.DirectionalLight(0xfff8ef, 2.35);
     this.key.position.set(4.2, 6.4, 5.2); this.key.castShadow = true;
@@ -69,7 +61,6 @@ export class CarStudio {
     this.low = new THREE.DirectionalLight(0xfff3e2, 0.42);
     this.low.position.set(3.2, 0.7, 2.0); this.scene.add(this.low);
 
-    // shadow catcher (real cast shadow on invisible floor) + soft contact pool
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.17 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.name = 'studioFloor';
     this.scene.add(floor);
@@ -80,13 +71,11 @@ export class CarStudio {
     this.contact.rotation.x = -Math.PI / 2; this.contact.position.y = 0.003; this.contact.renderOrder = 1;
     this.scene.add(this.contact);
 
-    // orbit / turntable state
     this.orbit = { yaw: 0.62, pitch: 0.215, zoom: 1.0, idle: 0, dragging: false, lx: 0, ly: 0 };
     this.view = { dist: 10.9, ty: 0.52, phone: 0 };
     this.autoRotate = 0.17;
     this.resetView(true);
 
-    // pointer orbit + wheel zoom (only while the studio is active)
     this.dom.addEventListener('pointerdown', (e) => {
       if (!this.active || e.button !== 0) return;
       this.orbit.dragging = true; this.orbit.lx = e.clientX; this.orbit.ly = e.clientY; this.orbit.idle = 0;
@@ -127,7 +116,7 @@ export class CarStudio {
     this.car = car; this.kind = car.kind === 'r34' ? 'r34' : 'ae86';
     this.envStates = []; this.hidden = [];
     car.root.getWorldPosition?.(new THREE.Vector3());
-    // lift the car out of the fogged mountain and into the studio
+
     this.scene.add(car.root);
     car.root.position.set(0, 0, 0); car.root.rotation.set(0, 0, 0);
     car.root.visible = true;
@@ -153,7 +142,7 @@ export class CarStudio {
         }
       }
     });
-    // reset wheel steer/spin so the car sits square on its turntable
+
     for (const k of ['FL', 'FR', 'RL', 'RR']) {
       const w = car.wheels && car.wheels[k];
       if (!w) continue;
@@ -178,7 +167,6 @@ export class CarStudio {
     this.car = null;
   }
 
-  // Show `car` in the studio (call when the garage opens or the selected car changes).
   show(car) {
     if (!car) return;
     if (this.active && this.car === car) return;
@@ -217,15 +205,14 @@ export class CarStudio {
     cam.aspect = vw / vh;
     cam.fov = vh < 560 ? 36 : 31;
     cam.updateProjectionMatrix();
-    // on wide screens the spec panel covers the right side: shift the framing so the car sits in
-    // the centre of the free area on the left
+
     const panelW = Math.min(410, vw * 0.94);
     const panelFrac = clamp(vw > 720 ? panelW / vw : 0, 0, 0.5);
     const dist = this.view.dist * o.zoom * (vw < 760 ? 1.32 : 1.0);
     const cp = Math.cos(o.pitch), sp = Math.sin(o.pitch);
     const cx = Math.sin(o.yaw) * cp * dist, cz = Math.cos(o.yaw) * cp * dist, cy = this.view.ty + sp * dist;
     cam.position.set(cx, cy, cz);
-    // camera-right vector and horizontal half extent at the target distance
+
     const rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw);
     const halfW = Math.tan((cam.fov * Math.PI / 180) * 0.5) * cam.aspect * dist;
     const tx = panelFrac * halfW * 1.0 * rx;

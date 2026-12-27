@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import { rng32 } from './glb.js';
 
-// Atlas regions of the Poly Haven fir twig sheet (2048px, v up):
-//  - big branch fan (lower centre cluster): a complete drooping bough
-//  - narrow upright sprig (top centre): leader / tip growth
 const UV_BOUGH = { u0: 0.298, u1: 0.648, vBot: 0.192, vTop: 0.603 };
 const UV_BOUGH_B = { u0: 0.612, u1: 0.966, vBot: 0.192, vTop: 0.603 };
 const UV_SPRIG = { u0: 0.528, u1: 0.594, vBot: 0.754, vTop: 0.918 };
@@ -21,8 +18,6 @@ function pushCard(pos, nor, uv, shade, idx, quads, matrix, normal, region, sh) {
   idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
 }
 
-// Detailed conifer: tapered trunk + whorls of drooping alpha-cut branch fans (two crossed cards each)
-// + a dense leader sprig. Normalised: base y=0, tip y~1.03, bottom crown radius ~0.34.
 export function buildConiferNear(seed = 7) {
   const rnd = rng32(seed);
   const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
@@ -35,7 +30,7 @@ export function buildConiferNear(seed = 7) {
 
   function addBough(y, phi, len, droop, roll, region, shade) {
     const W = len * 1.22;
-    // quad: stem at origin, spreads along +X, fan width along Y (before roll)
+
     q[0].set(0.0, -W * 0.5, 0); q[1].set(0.0, W * 0.5, 0);
     q[2].set(len, W * 0.5, 0); q[3].set(len, -W * 0.5, 0);
     mT.makeTranslation(0, y, 0);
@@ -43,7 +38,7 @@ export function buildConiferNear(seed = 7) {
     mRz.makeRotationZ(-droop);
     mRx.makeRotationX(roll);
     m.copy(mT).multiply(mRy).multiply(mRz).multiply(mRx);
-    // soft outward/upward shading normal (trees read as volume, not flat cards)
+
     n.set(0.16, 0.86, 0.28).applyMatrix4(mRx); n.applyMatrix4(mRz); n.applyMatrix4(mRy).normalize();
     pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, region, shade);
   }
@@ -52,7 +47,7 @@ export function buildConiferNear(seed = 7) {
   for (let i = 0; i < WHORLS; i++) {
     const t = i / (WHORLS - 1);
     const y = 0.06 + 0.92 * Math.pow(t, 0.97);
-    // classic fir silhouette: dense full skirt, widest low down, tapering to a spire
+
     const R = 0.20 * Math.pow(1 - t * 0.93, 0.82) * (0.88 + 0.12 * (1 - t));
     const nB = i < 2 ? 7 : (i < 6 ? 6 : (i < 9 ? 5 : 4));
     const phase = i * 1.17 + rnd() * 0.7;
@@ -67,7 +62,7 @@ export function buildConiferNear(seed = 7) {
       addBough(y + (rnd() - 0.5) * 0.022, phi + 0.11, len * (0.86 + 0.18 * rnd()), droop + 0.09, -roll, region, shade * 0.9);
     }
   }
-  // leader tip: crossed upright sprigs
+
   for (let c = 0; c < 2; c++) {
     const phi = c * Math.PI * 0.5 + 0.3;
     q[0].set(0, 0, -0.06); q[1].set(0, 0, 0.06); q[2].set(0.005, 0.26, 0.052); q[3].set(0.005, 0.26, -0.052);
@@ -78,7 +73,6 @@ export function buildConiferNear(seed = 7) {
     pushCard(fpos, fnor, fuv, fshade, fidx, q, m, n, UV_SPRIG, 1.05);
   }
 
-  // trunk: tapered 7-gon with a gentle organic bend
   const SIDES = 7, RINGS = 6;
   const radii = [0.046, 0.032, 0.023, 0.016, 0.011, 0.006, 0.0035];
   const ys = [0.0, 0.14, 0.34, 0.55, 0.74, 0.9, 1.0];
@@ -117,7 +111,7 @@ export function buildConiferNear(seed = 7) {
 }
 
 export function buildConiferMid(seed = 9) {
-  // medium-distance fir: same drooping bough cards, fewer whorls/branches per whorl
+
   const rnd = rng32(seed);
   const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
   const mT = new THREE.Matrix4(), mRy = new THREE.Matrix4(), mRz = new THREE.Matrix4(), mRx = new THREE.Matrix4();
@@ -167,7 +161,6 @@ export function buildConiferMid(seed = 9) {
   return { foliage };
 }
 
-// Distant conifer: 8 ragged, drooping skirt tiers + apex, vertex-shaded dark evergreen.
 export function buildConiferFar(seed = 11) {
   const rnd = rng32(seed);
   const pos = [], nor = [], uv = [], col = [], idx = [];
@@ -212,15 +205,11 @@ export function buildConiferFar(seed = 11) {
   return g;
 }
 
-// ====================================================================== cherry / sakura
-// Fuji Drift "somei" sheet (1254px, alpha): two painted boughs, top half = full bough,
-// bottom half = airy drooping spray. Regions are in UV space (v up).
 const BLOSSOM_REG = [
   { vBot: 0.505, vTop: 0.995 },
   { vBot: 0.005, vTop: 0.495 },
 ];
 
-// Curved 3-column card: stem at the local origin, arching out along +X, u 0..1 across the bough.
 function pushBlossom(pos, nor, uv, shade, idx, len, w, lift, matrix, normal, reg, sh) {
   const base = pos.length / 3;
   const v = new THREE.Vector3();
@@ -268,7 +257,7 @@ function sakuraCrown(rnd, fpos, fnor, fuv, fshade, fidx, cards, radius, liftBias
     const shade = 0.52 + 0.46 * t + (rnd() - 0.5) * 0.16;
     addCard(y, phi, len, droop, roll, region, shade);
   }
-  // upright sprays that close the crown dome
+
   const tops = Math.max(3, Math.round(cards * 0.22));
   for (let k = 0; k < tops; k++) {
     const phi = k * 2.1 + 0.4 + rnd() * 0.5;
@@ -285,7 +274,7 @@ function sakuraTrunk(tpos, tnor, tuv, tidx, ys, radii, sides, bendX, bendZ) {
     for (let s = 0; s <= sides; s++) {
       const a = (s / sides) * Math.PI * 2;
       const cx = Math.cos(a), cz = Math.sin(a);
-      // buttressed roots flare at the base
+
       const flare = r === 0 ? 1 + 0.22 * Math.sin(a * 5.0 + 0.7) : 1.0;
       tpos.push(cx * rad * flare + bx, y, cz * rad * flare + bz);
       tnor.push(cx, 0.12, cz);
@@ -298,8 +287,6 @@ function sakuraTrunk(tpos, tnor, tuv, tidx, ys, radii, sides, bendX, bendZ) {
   }
 }
 
-// Wild mountain cherry, near LOD: gnarled trunk + airy tiers of blossom boughs.
-// Normalised: base y=0, crown top ~1.05, crown radius ~0.40.
 export function buildSakuraNear(seed = 21) {
   const rnd = rng32(seed);
   const fpos = [], fnor = [], fuv = [], fshade = [], fidx = [];
@@ -347,7 +334,6 @@ export function buildSakuraMid(seed = 23) {
   return { foliage, trunk };
 }
 
-// Distant cherry: a dome of overlapping vertex-coloured blossom puffs, alpha-free and cheap.
 export function buildSakuraFar(seed = 27) {
   const rnd = rng32(seed);
   const pos = [], nor = [], uv = [], col = [], idx = [];
@@ -380,14 +366,14 @@ export function buildSakuraFar(seed = 27) {
     col.push(0.92, 0.74, 0.82);
     for (let s = 0; s < SEG; s++) idx.push(base + s * 2 + 1, base + (s + 1) * 2 + 1, apex);
   }
-  // dark heart under the canopy so the tiers read as one volume from below
+
   for (let s = 0; s <= SEG; s++) {
     const a = (s / SEG) * Math.PI * 2, cx = Math.cos(a), sz = Math.sin(a);
     pos.push(cx * 0.30, 0.46, sz * 0.30); nor.push(cx * 0.2, -1, sz * 0.2); uv.push(s / SEG, 0.1); col.push(0.30, 0.17, 0.22);
   }
   {
     const base = pos.length / 3 - (SEG + 1), apex = base;
-    // fan from a centre point slightly below (append centre, then fan)
+
     pos.push(0, 0.415, 0); nor.push(0, -1, 0); uv.push(0.5, 0.1); col.push(0.26, 0.14, 0.19);
     for (let s = 0; s < SEG; s++) idx.push(apex + SEG + 1, base + s + 1, base + s);
   }
@@ -402,7 +388,6 @@ export function buildSakuraFar(seed = 27) {
   return g;
 }
 
-// Low twiggy shrub card cluster (alpha-cut fir sprigs) for road verges.
 export function buildShrubCard() {
   const pos = [], nor = [], uv = [], shade = [], idx = [];
   const q = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];

@@ -1,5 +1,3 @@
-// Minimal zero-dependency static server for local play / QA.
-// Usage: node serve.cjs [port]   (default 8777, serves the repo folder on 127.0.0.1)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
