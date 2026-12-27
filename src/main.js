@@ -230,10 +230,17 @@ async function warmupRender() {
     stage.scene.traverse((o) => {
       if (o.isLight && o.castShadow) stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
     });
-    for (const m of Object.values(world.kit)) {
-      if (!m || !m.isMaterial) continue;
+    const warmMats = new Set();
+    for (const m of Object.values(world.kit)) if (m && m.isMaterial) warmMats.add(m);
+    stage.scene.traverse((o) => {
+      const mm = o.material;
+      if (!mm) return;
+      for (const m of Array.isArray(mm) ? mm : [mm]) if (m && m.isMaterial) warmMats.add(m);
+    });
+    for (const m of warmMats) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.05), m);
       mesh.name = 'warmKit';
+      mesh.frustumCulled = false;
       stage.scene.add(mesh);
       extra.push(mesh);
     }
@@ -268,14 +275,36 @@ async function warmupRender() {
     ui.setLoading('WARMING THE ENGINE');
     applyHeroCamera(0);
     stage.setQuality(2);
-    stage.render(0.016);
+    const startMode = activeMode;
+    for (const id of [...MODE_ORDER.filter((m) => m !== startMode), startMode]) {
+      if (activeMode !== id) applyMode(id, { silent: true });
+      for (const cid of ['ae86', 'r34']) {
+        for (const k in cars) {
+          const c = cars[k], on = k === cid;
+          c.root.visible = true;
+          c.root.position.set(phys.x, phys.roadY + 0.028, phys.z);
+          c.root.rotation.y = phys.yaw;
+          const st = { steer: 0, vLong: 0, brake: 0, hand: 0, headlights: on };
+          if (c.kind === 'r34') updateR34Visual(c, 0.016, st); else updateCarVisual(c, 0.016, st);
+        }
+        world.updateLOD(phys.s, true);
+        stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+        stage.render(0.016);
+      }
+      stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
+    }
+    applyQualityLevel();
+    for (const k in cars) cars[k].root.visible = k === activeCar;
+    updateCar(0.016, IDLE_INPUT);
+    world.updateLOD(phys.s, true);
+    stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    syncReflection(0);
+    applyHeroCamera(0.4);
     document.body.classList.add('hero-live');
     mark('render1');
-    stage.setQuality(effTier());
-    applyHeroCamera(0.4);
     stage.render(0.016);
     mark('render2');
-  } catch (e) { console.warn('warmup', e); try { r.setRenderTarget(null); stage.setQuality(effTier()); } catch (e2) {} }
+  } catch (e) { console.warn('warmup', e); try { r.setRenderTarget(null); applyQualityLevel(); } catch (e2) {} }
   dropExtra();
   world.updateLOD(phys.s, true);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });

@@ -33,4 +33,42 @@
   --green: #4fbf55;
   --line: rgba(242, 240, 234, 0.16);
   --line-ink: rgba(11, 13, 14, 0.13);
-  --font-d: "Barlow Condensed", "Bahnschrift", "DIN A</style>title></title></head></html>""
+  --font-d: "Barlow Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", "Segoe UI", sans-serif;
+  --font-b: "Barlow", "Bahnschrift", "Segoe UI", sans-serif;
+  --font-jp: "Matcha Style", "Yu Mincho", "MS Mincho", serif;
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f11; }
+body {
+  color: var(--paper);
+  font-family: var(--font-b);
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+img { -webkit-user-drag: none; }
+::selection { background: var(--amber); color: var(--ink); }
+
+#stage { position: fixed; inset: 0; z-index: 0; background: #0b0f11; }
+#stage canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+
+#vignette, #grain, #speedLines, #crashFlash, #cinemaBars { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+#vignette { display: none; }
+#grain { display: none; }
+#speedLines { --speed: 0; opacity: var(--speed); background: repeating-conic-gradient(from 2deg at 50% 48%, transparent 0deg 3.2deg, rgba(242, 240, 234, 0.45) 3.4deg 3.6deg, transparent 3.8deg 9.7deg); -webkit-mask-image: radial-gradient(circle at 50% 48%, transparent 0 36%, #000 66%, #000 100%); mask-image: radial-gradient(circle at 50% 48%, transparent 0 36%, #000 66%, #000 100%); mix-blend-mode: screen; z-index: 3; }
+#crashFlash { opacity: 0; background: radial-gradient(ellipse at 50% 45%, transparent 28%, rgba(226, 58, 46, 0.7) 100%); z-index: 4; }
+#cinemaBars { display: none; }
+
+/* ====================================================================== static fallback artwork (only while the first live frame warms up) */
+#titleBackdrop { position: fixed; inset: 0; z-index: 5; overflow: hidden; background: #0b0f11; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 1.1s ease, visibility 1.1s ease; }
+body.title-mode #titleBackdrop { opacity: 1; visibility: visible; }
+body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
+#titleBackdrop .tb-fallback { position: absolute; inset: 0; }
+#titleBackdrop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% center; }
+#titleBackdrop .tb-fg { object-position: 62% center; }
+
+/* ====================================================================== screens / shared bits */
+.screen { positio</style>title></title></head></html>""
