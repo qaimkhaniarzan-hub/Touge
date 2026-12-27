@@ -94,7 +94,7 @@ Adaptive quality still protects weaker GPUs: while driving, if the smoothed fram
 
 ### Startup
 
-Boot loads both cars and the world kit in parallel, builds the first tiles synchronously, creates the composer, then runs `warmupRender()`: every material in the scene (including hidden cars, the Fuji billboard and every foliage / sakura material from `world.kit`) is compiled through `KHR_parallel_shader_compile` with live progress, followed by real warm frames for each scenery mode and each car in the gameplay lighting. Nothing is compiled lazily later, so switching mode, car or chunk never hitches or flashes black foliage. The studio warms both cars after that. `window.__bootLog` / `window.__warmLog` record the phase timings.
+Boot loads both cars and the world kit in parallel, builds the first tiles synchronously, creates the composer, then runs `warmupRender()`: every material in the scene (including hidden cars, the Fuji billboard and every foliage / sakura material from `world.kit`) is compiled through `KHR_parallel_shader_compile` with live progress, followed by real warm frames and a cube-probe pass for every scenery mode and each car in the gameplay lighting. The selected quality preset is restored after the warm loop, so LOW boots straight into its no-post tier, and the studio warms both cars after that. Mode switches and scenery changes never compile anything later; the only lazy compiles left are one or two invisible depth-only shadow shaders for world foliage on the first car switch. `window.__bootLog` / `window.__warmLog` record the phase timings.
 
 ## Debug / API
 

@@ -71,4 +71,31 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 #titleBackdrop .tb-fg { object-position: 62% center; }
 
 /* ====================================================================== screens / shared bits */
-.screen { positio</style>title></title></head></html>""
+.screen { position: fixed; inset: 0; z-index: 10; transition: opacity 0.55s ease, visibility 0.55s ease; }
+.screen.is-hidden, .is-hidden { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+
+.kicker { display: inline-flex; align-items: center; gap: 10px; font: 600 10px/1 var(--font-b); letter-spacing: 0.26em; text-transform: uppercase; color: var(--amber); }
+.kicker i { display: inline-block; width: 18px; height: 1px; background: currentColor; opacity: 0.6; }
+
+.brand { display: flex; align-items: center; gap: 11px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55); }
+.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; font-family: var(--font-jp); font-size: 19px; line-height: 1; color: var(--ink); background: var(--amber); border-radius: 2px; }
+.brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
+.brand-copy small { display: block; margin-top: 4px; font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); }
+
+.primary-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 26px;
+  height: 56px; padding: 0 20px 0 22px; cursor: pointer; border: 0; border-radius: 2px;
+  background: var(--amber); color: var(--ink);
+  transition: background 0.2s ease, transform 0.2s ease, color 0.2s ease;
+}
+.primary-btn:hover { background: var(--paper); transform: translateY(-1px); }
+.primary-btn:active { transform: translateY(0); }
+.primary-btn .btn-k { font: 800 italic 21px/1 var(--font-d); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.primary-btn .btn-arrow { font: 700 22px/1 var(--font-d); transition: transform 0.2s ease; }
+.primary-btn:hover .btn-arrow { transform: translateX(4px); }
+
+.ghost-btn {
+  display: inline-flex; align-items: center; gap: 9px;
+  height: 56px; padding: 0 18px; cursor: pointer; text-align: left;
+  border: 1px solid var(--paper-30); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
+  backdrop-filter: blur(8px); transitio</style>title></title></head></html>""
