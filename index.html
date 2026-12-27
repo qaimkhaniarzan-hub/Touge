@@ -457,14 +457,12 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 <section class="screen pause-screen is-hidden" id="pauseScreen">
   <div class="pause-bg"></div>
   <div class="pause-panel">
-    <div class="kicker"><i></i> PAUSED</div>
     <h2 class="pause-title">HOLD THE LINE</h2>
     <div class="pause-row">
       <button class="primary-btn" id="pauseResumeBtn" type="button"><span class="btn-k">RESUME DESCENT</span><span class="btn-arrow">&rarr;</span></button>
       <button class="ghost-btn" id="pauseGarageBtn" type="button"><span>GARAGE</span></button>
     </div>
     <div class="pause-modes">
-      <div class="pause-label"><span>SCENERY</span><b id="pauseModeName">RAINY PINES</b></div>
       <div class="mode-select" id="pauseModes" role="radiogroup" aria-label="Scenery"></div>
     </div>
     <div class="pause-actions">
@@ -478,7 +476,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 <!-- ============================================================ results -->
 <section class="screen results-screen is-hidden" id="resultsScreen">
   <div class="results-card">
-    <div class="kicker" id="resultsKicker"><i></i> RUN COMPLETE</div>
     <h2 id="resultsTitle">DESCENT<br>CLEARED</h2>
     <div class="results-grid">
       <div class="result-cell"><span>FINAL SCORE</span><strong id="finalScore">0</strong></div>
@@ -527,7 +524,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="spec-bar drift"><span>DRIFT</span><i><b id="specBarDrift"></b></i></div>
       <div class="spec-bar weight"><span>WEIGHT</span><i><b id="specBarWeight"></b></i></div>
     </div>
-    <p id="garageCarStatus">1985 Sprinter Trueno AE86</p>
     <div class="garage-actions"><button class="quiet-btn" id="carResetBtn" type="button">RESET AE86</button><button class="quiet-btn" id="carFileBtn" type="button">IMPORT RIG</button></div>
   </section>
 
@@ -554,6 +550,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 <noscript><div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#0b0f11;color:#f2f0ea;font-family:Barlow,sans-serif">This game needs JavaScript enabled.</div></noscript>
 
-<script type="module" src="./dist/app.js?v=127"></script>
+<script type="module" src="./dist/app.js?v=128"></script>
 </body>
 </html>

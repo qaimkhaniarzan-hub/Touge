@@ -6,8 +6,8 @@
   "scripts": {
     "build": "esbuild src/main.js --bundle --format=esm --target=es2020 --minify --sourcemap --outfile=dist/app.js",
     "watch": "esbuild src/main.js --bundle --format=esm --target=es2020 --sourcemap --outfile=dist/app.js --watch",
-    "start": "node serve.js",
-    "dev": "node serve.js"
+    "start": "node serve.cjs",
+    "dev": "node serve.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.14.0",

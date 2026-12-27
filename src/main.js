@@ -384,10 +384,6 @@ function syncModeUi() {
   if (sub) sub.textContent = m.sub;
   const foot = document.querySelector('#startScreen .start-footer .meta');
   if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
-  const pm = document.getElementById('pauseModeName');
-  if (pm) pm.textContent = `${m.name} · ${m.short}`;
-  const pose = document.getElementById('pauseModeSub');
-  if (pose) pose.textContent = m.desc;
 }
 
 function applyMode(id, opts = {}) {
@@ -570,14 +566,6 @@ window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 // ------------------------------------------------------------------ garage / audio wiring
-const CAR_BLURB = {
-  ae86: () => {
-    return '1985 <b>Sprinter Trueno AE86</b> · panda livery, welded diff.';
-  },
-  r34: () => {
-    return '2001 <b>Skyline GT-R R34</b> · Bayside Blue. Model &amp; maps: Diffusion Studio (MIT).';
-  },
-};
 // per-car strength of the tail-lamp light trail (the AE86's red lamps leave the strongest smear)
 const TRAIL_DEFAULT = { ae86: 1.0, r34: 0.55 };
 const trailGainOverride = {};
@@ -604,8 +592,6 @@ function setCar(id) {
   if (ae) ae.classList.toggle('on', id === 'ae86');
   if (r34) r34.classList.toggle('on', id === 'r34');
   document.body.classList.toggle('car-r34', id === 'r34');
-  const st = document.getElementById('garageCarStatus');
-  if (st) st.innerHTML = CAR_BLURB[id]();
   if (ui && ui.setStudioSpecs && SPECS[id]) ui.setStudioSpecs(id, SPECS[id]);
   camState.snap = true;
   if (stage.probe && stage.probe.ready) stage.probe.timer = 1e9;

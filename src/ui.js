@@ -13,11 +13,11 @@ export class UI {
     this.el = {};
     for (const id of ['hud', 'rpmBars', 'gearHud', 'speedHud', 'rpmHud', 'timeHud', 'totalScoreHud', 'runFill', 'resetBtn',
       'centerMessage', 'centerTitle', 'centerSub', 'toast', 'startScreen', 'resultsScreen', 'loadingScreen', 'loadStatus',
-      'startBtn', 'restartBtn', 'garagePanel', 'garageShade', 'garageClose', 'garageResetBtn', 'garageMuteBtn', 'garageCarStatus',
+      'startBtn', 'restartBtn', 'garagePanel', 'garageShade', 'garageClose', 'garageResetBtn', 'garageMuteBtn',
       'garageAudioStatus', 'carFileBtn', 'carResetBtn', 'carFileInput', 'audioFileBtn', 'audioSynthBtn', 'audioFileInput',
       'audioUrlInput', 'audioUrlBtn', 'musicPlayBtn', 'musicPauseBtn', 'volumeSlider', 'volumeValue', 'synthToggle',
       'resultsGarageBtn', 'dropOverlay', 'crashFlash', 'grain', 'vignette', 'titleBackdrop', 'finalScore', 'finalBest', 'finalTime', 'finalSpeed',
-      'pauseScreen', 'pauseModes', 'pauseModeName', 'pauseModeSub', 'pauseMuteBtn',
+      'pauseScreen', 'pauseModes', 'pauseMuteBtn',
       'studioTag', 'studioTitle', 'specYear', 'specName', 'specChassis', 'specEngine', 'specPower', 'specWeight',
       'specZero', 'specTop', 'specTorque', 'specDrive', 'specGear',
       'specBarPower', 'specBarGrip', 'specBarDrift', 'specBarWeight']) {

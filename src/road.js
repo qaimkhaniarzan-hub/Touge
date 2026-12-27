@@ -57,6 +57,11 @@ export const ROADBED_HALF = 5.2;   // flat roadbed half width (road + gravel sho
 export const ROADBED_DROP = 0.08;  // roadbed sits this far below the road centreline surface
 const _near = {};
 const _sf = {};
+// scratch for the terrain envelope query (see _boundsAt / terrainAt)
+const _bd = { lo: 0, hi: 0 };
+const _nearLeg = {};
+const ENV_R = ROADBED_HALF + 24.4;                 // a road sample constrains the ground up to this distance
+const ENV_R2 = ENV_R * ENV_R;
 
 export class RoadPath {
   constructor(seed = 19860708, opts = {}) {
@@ -93,6 +98,7 @@ export class RoadPath {
 
     // spatial hash of road samples for terrain queries
     this._grid = new Map();
+    this._parts = new Map(); // run id -> { first, last, lo, hi } heading range of that stretch of road
     this._gridAdd(0);
 
     this._planInitial();
@@ -457,41 +463,96 @@ export class RoadPath {
     return out;
   }
 
-  // World terrain height at (x, z): road shoulder profile near the pass, natural mountain face
-  // elsewhere. out = { y, near, s, d, roadY, k, h }.
-  terrainAt(x, z, out = {}) {
-    const hn = this.naturalHeight(x, z);
-    const n = this.nearest(x, z, _near);
-    out.hn = hn;
-    if (!n) {
-      out.y = hn; out.near = false; out.s = -1; out.d = 1e6; out.dist = 1e6;
-      out.roadY = hn; out.dy = 0; out.k = 0; out.h = 0;
-      return out;
-    }
-    const e = n.dist;
-    const dy = hn - n.y;
-    out.near = true; out.s = n.s; out.d = n.d; out.dist = e; out.roadY = n.y; out.dy = dy; out.k = n.k; out.h = n.h;
-    // flat roadbed under the asphalt and gravel shoulder
-    const bench = n.y - ROADBED_DROP;
-    if (e <= ROADBED_HALF) { out.y = bench; return out; }
+  // Road surface info for one stored sample, relative to the world point (x, z). The road height
+  // is continued along the sample's local tangent so the bench is smooth between samples.
+  _locateAt(i, x, z, out) {
+    const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
+    const dx = x - this.x[i], dz = z - this.z[i];
+    const along = dx * sh + dz * ch;
+    out.s = i * this.ds; out.x = this.x[i]; out.z = this.z[i];
+    out.y = this.y[i] - this.g[i] * along;
+    out.h = h; out.k = this.k[i];
+    out.d = dx * (-ch) + dz * sh; out.dist = Math.sqrt(dx * dx + dz * dz);
+    return out;
+  }
+
+  // Cut / fill limits one road sample imposes on the ground at (x, z): the ground may not rise
+  // above the sample's cut-bank ceiling nor fall below its embankment floor, and the constraint
+  // eases back to the natural face between t = 12.4 and 24.4 m past the shoulder (so a sample has
+  // no effect beyond 29.6 m - inside the 30 m radius the 3x3 hash cells guarantee). Under the
+  // asphalt and gravel shoulder (e <= ROADBED_HALF) the ceiling and floor meet at the bench.
+  _boundsAt(i, x, z, hn, out) {
+    const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
+    const dx = x - this.x[i], dz = z - this.z[i];
+    const e = Math.sqrt(dx * dx + dz * dz);
+    const bench = (this.y[i] - this.g[i] * (dx * sh + dz * ch)) - ROADBED_DROP;
+    if (e <= ROADBED_HALF) { out.lo = bench; out.hi = bench; return; }
     const t = e - ROADBED_HALF;
     const o = this.opt;
-    // Graded cut / fill envelope. Instead of dragging the natural hillside down to the bench over a
-    // few metres (which turned any spur beside a bend into a vertical cliff), the ground leaves the
-    // roadbed on a fixed workable slope: a cut bank rises at cutSlope on the uphill side, an
-    // embankment falls at fillSlope on the downhill side. Each has a rounded toe so the shoulder
-    // rolls into the bank. The envelope only applies where it actually cuts or fills; wherever the
-    // natural face is gentler the ground simply follows the natural slope (min / max).
-    // The constraint is eased back into the raw natural face over t = 12.4 .. 24.4 m (e <= 29.6 m),
-    // inside the 30 m cell radius where nearest() is guaranteed to keep the same road sample, so the
-    // height field stays continuous across tile edges and cell borders while any residual step is
-    // spread over twelve metres instead of a cliff.
-    const kc = o.cutSlope, kf = o.fillSlope;
-    const rise = kc * (t - 1.15 * (1 - Math.exp(-t / 1.15)));
-    const fall = kf * (t - 1.25 * (1 - Math.exp(-t / 1.25)));
-    const env = dy >= 0 ? Math.min(hn, bench + rise) : Math.max(hn, bench - fall);
-    const w = smoothstep(12.4, 24.4, t);         // e = 17.6 .. 29.6 m: envelope → natural
-    out.y = w <= 0 ? env : (w >= 1 ? hn : env + (hn - env) * w);
+    // A sample only cuts where the natural ground is above its roadbed, and only fills where the
+    // natural ground is below it (the other limit is simply the natural ground, i.e. no limit).
+    // Cut ceiling and fill floor. Rounded toe: exponential for the first few metres, then the
+    // straight cut/fill slope. A sample never raises its ceiling above the natural face nor
+    // lowers its floor below it (so an inactive side just equals hn and fails to bind anything
+    // on the other side - the terrainAt clause only uses hi when hi < hn and lo when lo > hn).
+    // The constraint then eases into the natural face over t = 12.4 .. 24.4 m (e = 17.6 .. 29.6 m):
+    // a sample has no effect past 29.6 m, inside the 30 m radius the 3x3 hash cells always cover.
+    const rise = o.cutSlope * (t - 1.15 + (t < 6 ? 1.15 * Math.exp(-t / 1.15) : 0));
+    const fall = o.fillSlope * (t - 1.25 + (t < 6 ? 1.25 * Math.exp(-t / 1.25) : 0));
+    const top = bench + rise, bot = bench - fall;
+    const hiS = top < hn ? top : hn, loS = bot > hn ? bot : hn;
+    const w = smoothstep(12.4, 24.4, t);
+    out.hi = hiS + (hn - hiS) * w;
+    out.lo = loS + (hn - loS) * w;
+  }
+
+  // World terrain height at (x, z): a natural mountain face benched into the roadbed wherever
+  // the road runs. Every road sample within reach constrains the ground (see _boundsAt): the
+  // ground is clamped between the highest embankment floor and the lowest cut-bank ceiling. When
+  // two switchback legs both bench the same hillside this intersection is a continuous function
+  // of position - the ground pinned under the upper leg's bank slopes smoothly down to the lower
+  // leg's bench, with no seam where the nearest-sample label flips. If the two limits cross (the
+  // strip between a road and the one above it is too narrow for both toes to fit), the cut
+  // ceiling wins so the roadbed itself is never pushed up.
+  // `out.legs` = samples that constrained the ground, `out.seam` = 1 when another sample changed
+  // the height the nearest sample alone would have given, `out.dy` = natural height minus the
+  // nearest road surface height.
+  terrainAt(x, z, out = {}) {
+    const hn = this.naturalHeight(x, z);
+    out.hn = hn;
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+    let best = -1, bd2 = 1e18, lo = -1e9, hi = 1e9, legs = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
+        if (!arr) continue;
+        for (let n = 0; n < arr.length; n++) {
+          const i = arr[n];
+          const ddx = this.x[i] - x, ddz = this.z[i] - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < bd2) { bd2 = d2; best = i; }
+          if (d2 > ENV_R2) continue;
+          this._boundsAt(i, x, z, hn, _bd);
+          if (_bd.lo > lo) lo = _bd.lo;
+          if (_bd.hi < hi) hi = _bd.hi;
+          legs++;
+        }
+      }
+    }
+    if (legs === 0) {
+      out.y = hn; out.near = false; out.s = -1; out.d = 1e6; out.dist = 1e6;
+      out.roadY = hn; out.dy = 0; out.k = 0; out.h = 0; out.legs = 0; out.seam = 0;
+      return out;
+    }
+    const near = this._locateAt(best, x, z, _nearLeg);
+    out.near = true; out.s = near.s; out.d = near.d; out.dist = near.dist;
+    out.roadY = near.y; out.dy = hn - near.y; out.k = near.k; out.h = near.h;
+    // hi <= hn <= lo by construction (an inactive side equals hn): cut wins when both bind
+    const y = hi < hn ? hi : (lo > hn ? lo : hn);
+    this._boundsAt(best, x, z, hn, _bd);
+    out.seam = Math.abs(y - (_bd.hi < hn ? _bd.hi : (_bd.lo > hn ? _bd.lo : hn))) > 0.05 ? 1 : 0;
+    out.legs = legs;
+    out.y = y;
     return out;
   }
 }

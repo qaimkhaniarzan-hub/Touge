@@ -31,7 +31,8 @@ float petalLayer(vec2 p, float sc) {
   vec2 dv = f - c;
   dv = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * dv;
   float d = length(dv * vec2(1.0, 2.35)) / r;
-  return smoothstep(1.0, 0.52, d);
+  // smoothstep with edge0 > edge1 is undefined in GLSL; use the reciprocal form so petals are solid inside
+  return 1.0 - smoothstep(0.52, 1.0, d);
 }
 `;
 
@@ -271,7 +272,7 @@ ${NOISE_GLSL}`)
     }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v12';
+  mat.customProgramCacheKey = () => 'touge-road-v13';
   return mat;
 }
 

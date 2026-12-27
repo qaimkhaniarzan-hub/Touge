@@ -23475,7 +23475,8 @@ float petalLayer(vec2 p, float sc) {
   vec2 dv = f - c;
   dv = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * dv;
   float d = length(dv * vec2(1.0, 2.35)) / r;
-  return smoothstep(1.0, 0.52, d);
+  // smoothstep with edge0 > edge1 is undefined in GLSL; use the reciprocal form so petals are solid inside
+  return 1.0 - smoothstep(0.52, 1.0, d);
 }
 `
 );
@@ -23734,7 +23735,7 @@ ${NOISE_GLSL}`).replace(
     }
   }`);
   };
-  mat.customProgramCacheKey = () => "touge-road-v12";
+  mat.customProgramCacheKey = () => "touge-road-v13";
   return mat;
 }
 function createTerrainMaterial(manager) {
@@ -24183,6 +24184,7 @@ var _rrot = new Matrix4();
 var _rplane = new Plane();
 var _rclip = new Vector4();
 var _rq = new Vector4();
+var _rawSun = new Vector3();
 var SkyShader = {
   uniforms: {
     uTime: { value: 0 },
@@ -24253,6 +24255,56 @@ var SkyShader = {
   `
   )
 };
+var VolumetricShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSun: { value: new Vector2(0.5, 0.5) },
+    uStrength: { value: 0 },
+    uMist: { value: 0.6 },
+    uTime: { value: 0 },
+    uAspect: { value: 16 / 9 }
+  },
+  vertexShader: (
+    /* glsl */
+    `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `
+  ),
+  fragmentShader: (
+    /* glsl */
+    `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uSun;
+    uniform float uStrength, uMist, uTime, uAspect;
+    varying vec2 vUv;
+    float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    void main() {
+      vec3 base = texture2D(tDiffuse, vUv).rgb;
+      if (uStrength <= 0.001) { gl_FragColor = vec4(base, 1.0); return; }
+      vec2 delta = vUv - uSun;
+      float dist = length(delta);
+      const int N = 20;
+      vec3 acc = vec3(0.0); float wsum = 0.0;
+      for (int i = 1; i <= N; i++) {
+        float fi = float(i) / float(N);
+        vec2 uv = vUv - delta * fi * 0.88;
+        vec3 s = texture2D(tDiffuse, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+        float m = smoothstep(0.92, 1.9, lum(s));
+        float w = 1.0 - fi; w *= w;
+        acc += s * m * w; wsum += w;
+      }
+      acc /= max(wsum, 1e-4);
+      // angular streaks: shafts break up along the azimuth from the sun
+      float ang = atan(delta.y * uAspect, delta.x);
+      float streak = 0.58 + 0.42 * sin(ang * 27.0 + uTime * 0.11) * sin(ang * 9.0 - uTime * 0.17 + 1.3);
+      float mask = 1.0 - smoothstep(0.72, 1.45, dist);
+      vec3 rays = acc * vec3(1.0, 0.965, 0.90) * streak * mask * uStrength * (0.35 + 0.75 * uMist);
+      gl_FragColor = vec4(base + rays, 1.0);
+    }
+  `
+  )
+};
 var GradeShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -24267,7 +24319,11 @@ var GradeShader = {
     uHighTint: { value: new Vector3(1.045, 1.012, 0.955) },
     uLift: { value: new Vector3(4e-3, 8e-3, 0.01) },
     uContrast: { value: 1.045 },
-    uVig: { value: 0.76 }
+    uVig: { value: 0.76 },
+    uBloom: { value: 0 },
+    uAberration: { value: 0.55 },
+    uStreak: { value: 0 },
+    uRes: { value: new Vector2(1280, 720) }
   },
   vertexShader: (
     /* glsl */
@@ -24281,6 +24337,8 @@ var GradeShader = {
     `
     uniform sampler2D tDiffuse;
     uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
+    uniform float uAberration, uStreak, uBloom;
+    uniform vec2 uRes;
     uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -24288,8 +24346,10 @@ var GradeShader = {
     void main() {
       vec2 uv = clamp(vUv, vec2(0.001), vec2(0.999));
       vec2 c = uv - 0.5;
-      // radial speed streaks toward the frame edges (wet-lens rush)
       float r = length(c * vec2(1.0, 0.82));
+      // ---- lens: lateral chromatic aberration toward the frame edges (violet/green fringing)
+      vec2 ca = c * (uAberration * 0.0034) * (0.25 + r * r * 3.0);
+      // ---- radial speed streaks toward the frame edges (wet-lens rush)
       float blur = uSpeed * smoothstep(0.22, 0.72, r) * 0.028;
       vec3 col = vec3(0.0);
       if (blur > 0.0004) {
@@ -24298,14 +24358,33 @@ var GradeShader = {
           float t = float(i) / 5.0;
           float w = 1.0 - 0.55 * t;
           vec2 o = uv - c * blur * t;
-          col.r += texture2D(tDiffuse, o + c * blur * t * 0.02).r * w;
+          col.r += texture2D(tDiffuse, o + ca + c * blur * t * 0.02).r * w;
           col.g += texture2D(tDiffuse, o).g * w;
-          col.b += texture2D(tDiffuse, o - c * blur * t * 0.02).b * w;
+          col.b += texture2D(tDiffuse, o - ca - c * blur * t * 0.02).b * w;
           tot += w;
         }
         col /= tot;
       } else {
-        col = texture2D(tDiffuse, uv).rgb;
+        col.r = texture2D(tDiffuse, uv + ca).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - ca).b;
+      }
+      // ---- anamorphic highlight streaks: sample the lens buffer along the horizontal axis and
+      // keep only what is already very bright (lamps, wet speculars, sun glint on glass), so the
+      // flares sit on real light sources and never wash the frame.
+      if (uStreak > 0.001) {
+        vec3 st = vec3(0.0); float ws = 0.0;
+        for (int i = 1; i <= 8; i++) {
+          float fi = float(i);
+          float w = exp(-fi * 0.34);
+          float o = fi * fi * 0.0021 * (1.0 + uStreak * 0.6);
+          vec3 a = texture2D(tDiffuse, uv + vec2(o, 0.0)).rgb;
+          vec3 b = texture2D(tDiffuse, uv - vec2(o, 0.0)).rgb;
+          st += (max(a - 0.72, 0.0) + max(b - 0.72, 0.0)) * w;
+          ws += w;
+        }
+        st /= ws;
+        col += st * vec3(0.55, 0.72, 1.0) * uStreak * 0.42;
       }
       // ---- filmic cinema grade: inky cool shadows, soft warm highlights, controlled contrast
       float l = lum(col);
@@ -24314,10 +24393,9 @@ var GradeShader = {
       // saturation lift (modest, cinematic)
       float l2 = lum(col);
       col = mix(vec3(l2), col, uSat);
-      // S-curve for rich blacks + punchy mids, never crushed to pure black
-      col = clamp(col, 0.0, 1.0);
-      vec3 sc = col * col * (3.0 - 2.0 * col);
-      col = mix(col, sc, 0.22);
+      // filmic S-curve (rich blacks, punchy mids, soft shoulder instead of clipping)
+      col = max(col, 0.0);
+      col = col * (1.0 + col * 0.16) / (1.0 + col * 0.86);
       col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.006));
       col += uLift; // misty lifted toes
@@ -24325,8 +24403,8 @@ var GradeShader = {
       float vd = length(c * vec2(1.04, 1.0));
       float vig = smoothstep(0.86, 0.24, vd);
       col *= mix(1.0, uVig, (1.0 - vig) * uVignette);
-      // ---- fine film grain
-      float g = hash12(uv * vec2(1920.0, 1080.0) + fract(uTime * 5.31) * 91.7) - 0.5;
+      // ---- fine film grain (larger, softer grain at high ISO)
+      float g = hash12(floor(uv * uRes * 0.5) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
       // ---- impact flash
       col = mix(col, vec3(1.0, 0.93, 0.85), clamp(uFlash, 0.0, 1.0) * 0.42);
@@ -24400,9 +24478,12 @@ var StageRenderer = class {
     this.sunOffset = new Vector3(-17, 52, 15);
     this.hemi = hemi;
     this.grade = new ShaderPass(GradeShader);
+    this.volPass = null;
     this.composer = null;
     this.bloomPass = null;
     this.smaaPass = null;
+    this._mist = 0.6;
+    this._sunDirW = new Vector3(-0.42, 0.52, 0.74).normalize();
     this.envRT = null;
     this.envTexture = null;
     this.reflection = {
@@ -24424,6 +24505,11 @@ var StageRenderer = class {
       hide: [],
       onHide: null,
       lastMs: 0
+      // Reflections are rendered at half-res and blurred in the road shader. On the highest tier
+      // the mirror also keeps a soft blurred second plane (the "rough" reflection) built by
+      // re-projecting the main mirror with a wider mip bias / jitter, so wet tarmac has both a
+      // sharp wet sheen and a milky diffuse bounce. On lower tiers the shader's roughness blur
+      // alone covers it.
     };
     this.probe = {
       ready: false,
@@ -24470,10 +24556,14 @@ var StageRenderer = class {
     composer.setPixelRatio(this.pixelRatio);
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    const bloom = this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.18, 0.5, 0.95);
+    this.volPass = new ShaderPass(VolumetricShader);
+    composer.addPass(this.volPass);
+    const bloom = this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.34, 0.62, 1);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
     this.grade.uniforms.uAspect.value = w / Math.max(1, h);
+    this.grade.uniforms.uRes.value.set(w, h);
+    this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     composer.addPass(this.grade);
     try {
       const smaa = this.smaaPass = new SMAAPass(w, h);
@@ -24487,10 +24577,20 @@ var StageRenderer = class {
   _applyQuality() {
     const q = this.quality;
     if (this.bloomPass) {
-      this.bloomPass.strength = (q === 2 ? 0.18 : q === 1 ? 0.13 : 0.08) * (this.bloomBase ?? 1);
-      this.bloomPass.enabled = q >= 1;
+      this.bloomPass.threshold = 1;
+      this.bloomPass.strength = (q === 2 ? 0.34 : q === 1 ? 0.28 : 0.2) * (this.bloomBase ?? 1);
+      this.bloomPass.radius = q === 2 ? 0.62 : 0.5;
+      this.bloomPass.enabled = true;
+      this.bloomPass.visible = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
+    this.grade.uniforms.uGrain.value = q === 2 ? 0.02 : q === 1 ? 0.017 : 0.012;
+    this.grade.uniforms.uAberration.value = q === 2 ? 0.55 : q === 1 ? 0.38 : 0;
+    this.grade.uniforms.uStreak.value = q === 2 ? 1 : q === 1 ? 0.7 : 0;
+    if (this.volPass) {
+      this.volPass.enabled = q >= 1;
+      this.volPass.uniforms.uMist.value = this._mist ?? 0.6;
+    }
     this.renderer.shadowMap.enabled = true;
     if (this.sun) {
       this.sun.castShadow = true;
@@ -24549,6 +24649,8 @@ var StageRenderer = class {
     gu.uContrast.value = m.grade.contrast ?? 1.045;
     gu.uVig.value = m.grade.vig ?? 0.76;
     this.bloomBase = m.bloom ?? 1;
+    this._mist = m.mistScale != null ? m.mistScale : 0.6;
+    this._sunDirW.set(m.sky.sunDir[0], m.sky.sunDir[1], m.sky.sunDir[2]).normalize();
     this._applyQuality();
   }
   _sizeReflection() {
@@ -24699,6 +24801,7 @@ var StageRenderer = class {
       this.composer.setSize(w, h);
       this.grade.uniforms.uAspect.value = w / Math.max(1, h);
     }
+    if (this.volPass) this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     this._sizeReflection();
   }
   setPixelRatio(pr) {
@@ -24716,6 +24819,19 @@ var StageRenderer = class {
     const t = performance.now() * 1e-3;
     this.sky.material.uniforms.uTime.value = t;
     this.sky.position.set(this.camera.position.x, 0, this.camera.position.z);
+    if (this.volPass) {
+      this.volPass.uniforms.uTime.value = t;
+      const cam = this.camera;
+      cam.updateMatrixWorld();
+      _rawSun.copy(this._sunDirW).transformDirection(cam.matrixWorldInverse);
+      const vu = this.volPass.uniforms;
+      if (_rawSun.z < -0.05) {
+        const inv = 1 / Math.max(0.35, -_rawSun.z);
+        vu.uSun.value.set(_rawSun.x * inv * 0.5 + 0.5, _rawSun.y * inv * 0.5 + 0.5);
+        const facing = Math.min(1, Math.max(0, -_rawSun.z * 2.2));
+        vu.uStrength.value = 0.34 * facing * (0.35 + 0.65 * (this._mist ?? 0.6));
+      } else vu.uStrength.value = 0;
+    }
     this.renderer.info.reset();
     this.composer.render(dt);
     const R = this.reflection;
@@ -27441,6 +27557,10 @@ var GRID_STRIDE = 2;
 var ROADBED_HALF = 5.2;
 var ROADBED_DROP = 0.08;
 var _near = {};
+var _bd = { lo: 0, hi: 0 };
+var _nearLeg = {};
+var ENV_R = ROADBED_HALF + 24.4;
+var ENV_R2 = ENV_R * ENV_R;
 var RoadPath = class {
   constructor(seed = 19860708, opts = {}) {
     this.seed = seed >>> 0;
@@ -27482,6 +27602,7 @@ var RoadPath = class {
     this._segLeft = 0;
     this._curKind = 0;
     this._grid = /* @__PURE__ */ new Map();
+    this._parts = /* @__PURE__ */ new Map();
     this._gridAdd(0);
     this._planInitial();
     this._beginNext();
@@ -27871,13 +27992,84 @@ var RoadPath = class {
     out.dist = Math.abs(d);
     return out;
   }
-  // World terrain height at (x, z): road shoulder profile near the pass, natural mountain face
-  // elsewhere. out = { y, near, s, d, roadY, k, h }.
+  // Road surface info for one stored sample, relative to the world point (x, z). The road height
+  // is continued along the sample's local tangent so the bench is smooth between samples.
+  _locateAt(i, x, z, out) {
+    const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
+    const dx = x - this.x[i], dz = z - this.z[i];
+    const along = dx * sh + dz * ch;
+    out.s = i * this.ds;
+    out.x = this.x[i];
+    out.z = this.z[i];
+    out.y = this.y[i] - this.g[i] * along;
+    out.h = h;
+    out.k = this.k[i];
+    out.d = dx * -ch + dz * sh;
+    out.dist = Math.sqrt(dx * dx + dz * dz);
+    return out;
+  }
+  // Cut / fill limits one road sample imposes on the ground at (x, z): the ground may not rise
+  // above the sample's cut-bank ceiling nor fall below its embankment floor, and the constraint
+  // eases back to the natural face between t = 12.4 and 24.4 m past the shoulder (so a sample has
+  // no effect beyond 29.6 m - inside the 30 m radius the 3x3 hash cells guarantee). Under the
+  // asphalt and gravel shoulder (e <= ROADBED_HALF) the ceiling and floor meet at the bench.
+  _boundsAt(i, x, z, hn, out) {
+    const h = this.h[i], sh = Math.sin(h), ch = Math.cos(h);
+    const dx = x - this.x[i], dz = z - this.z[i];
+    const e = Math.sqrt(dx * dx + dz * dz);
+    const bench = this.y[i] - this.g[i] * (dx * sh + dz * ch) - ROADBED_DROP;
+    if (e <= ROADBED_HALF) {
+      out.lo = bench;
+      out.hi = bench;
+      return;
+    }
+    const t = e - ROADBED_HALF;
+    const o = this.opt;
+    const rise = o.cutSlope * (t - 1.15 + (t < 6 ? 1.15 * Math.exp(-t / 1.15) : 0));
+    const fall = o.fillSlope * (t - 1.25 + (t < 6 ? 1.25 * Math.exp(-t / 1.25) : 0));
+    const top = bench + rise, bot = bench - fall;
+    const hiS = top < hn ? top : hn, loS = bot > hn ? bot : hn;
+    const w = smoothstep2(12.4, 24.4, t);
+    out.hi = hiS + (hn - hiS) * w;
+    out.lo = loS + (hn - loS) * w;
+  }
+  // World terrain height at (x, z): a natural mountain face benched into the roadbed wherever
+  // the road runs. Every road sample within reach constrains the ground (see _boundsAt): the
+  // ground is clamped between the highest embankment floor and the lowest cut-bank ceiling. When
+  // two switchback legs both bench the same hillside this intersection is a continuous function
+  // of position - the ground pinned under the upper leg's bank slopes smoothly down to the lower
+  // leg's bench, with no seam where the nearest-sample label flips. If the two limits cross (the
+  // strip between a road and the one above it is too narrow for both toes to fit), the cut
+  // ceiling wins so the roadbed itself is never pushed up.
+  // `out.legs` = samples that constrained the ground, `out.seam` = 1 when another sample changed
+  // the height the nearest sample alone would have given, `out.dy` = natural height minus the
+  // nearest road surface height.
   terrainAt(x, z, out = {}) {
     const hn = this.naturalHeight(x, z);
-    const n = this.nearest(x, z, _near);
     out.hn = hn;
-    if (!n) {
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+    let best = -1, bd2 = 1e18, lo = -1e9, hi = 1e9, legs = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
+        if (!arr) continue;
+        for (let n = 0; n < arr.length; n++) {
+          const i = arr[n];
+          const ddx = this.x[i] - x, ddz = this.z[i] - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < bd2) {
+            bd2 = d2;
+            best = i;
+          }
+          if (d2 > ENV_R2) continue;
+          this._boundsAt(i, x, z, hn, _bd);
+          if (_bd.lo > lo) lo = _bd.lo;
+          if (_bd.hi < hi) hi = _bd.hi;
+          legs++;
+        }
+      }
+    }
+    if (legs === 0) {
       out.y = hn;
       out.near = false;
       out.s = -1;
@@ -27887,31 +28079,24 @@ var RoadPath = class {
       out.dy = 0;
       out.k = 0;
       out.h = 0;
+      out.legs = 0;
+      out.seam = 0;
       return out;
     }
-    const e = n.dist;
-    const dy = hn - n.y;
+    const near = this._locateAt(best, x, z, _nearLeg);
     out.near = true;
-    out.s = n.s;
-    out.d = n.d;
-    out.dist = e;
-    out.roadY = n.y;
-    out.dy = dy;
-    out.k = n.k;
-    out.h = n.h;
-    const bench = n.y - ROADBED_DROP;
-    if (e <= ROADBED_HALF) {
-      out.y = bench;
-      return out;
-    }
-    const t = e - ROADBED_HALF;
-    const o = this.opt;
-    const kc = o.cutSlope, kf = o.fillSlope;
-    const rise = kc * (t - 1.15 * (1 - Math.exp(-t / 1.15)));
-    const fall = kf * (t - 1.25 * (1 - Math.exp(-t / 1.25)));
-    const env = dy >= 0 ? Math.min(hn, bench + rise) : Math.max(hn, bench - fall);
-    const w = smoothstep2(12.4, 24.4, t);
-    out.y = w <= 0 ? env : w >= 1 ? hn : env + (hn - env) * w;
+    out.s = near.s;
+    out.d = near.d;
+    out.dist = near.dist;
+    out.roadY = near.y;
+    out.dy = hn - near.y;
+    out.k = near.k;
+    out.h = near.h;
+    const y = hi < hn ? hi : lo > hn ? lo : hn;
+    this._boundsAt(best, x, z, hn, _bd);
+    out.seam = Math.abs(y - (_bd.hi < hn ? _bd.hi : _bd.lo > hn ? _bd.lo : hn)) > 0.05 ? 1 : 0;
+    out.legs = legs;
+    out.y = y;
     return out;
   }
 };
@@ -32898,7 +33083,6 @@ var UI = class {
       "garageClose",
       "garageResetBtn",
       "garageMuteBtn",
-      "garageCarStatus",
       "garageAudioStatus",
       "carFileBtn",
       "carResetBtn",
@@ -32925,8 +33109,6 @@ var UI = class {
       "finalSpeed",
       "pauseScreen",
       "pauseModes",
-      "pauseModeName",
-      "pauseModeSub",
       "pauseMuteBtn",
       "studioTag",
       "studioTitle",
@@ -33907,10 +34089,6 @@ function syncModeUi() {
   if (sub) sub.textContent = m.sub;
   const foot = document.querySelector("#startScreen .start-footer .meta");
   if (foot) foot.innerHTML = `<span class="accent">FUJI TOUGE</span> &nbsp; / &nbsp; ${m.short}`;
-  const pm = document.getElementById("pauseModeName");
-  if (pm) pm.textContent = `${m.name} \xB7 ${m.short}`;
-  const pose = document.getElementById("pauseModeSub");
-  if (pose) pose.textContent = m.desc;
 }
 function applyMode(id, opts = {}) {
   if (!MODES[id]) return;
@@ -34149,14 +34327,6 @@ window.addEventListener("keyup", (e) => {
 window.addEventListener("blur", () => {
   for (const k in keys) keys[k] = false;
 });
-var CAR_BLURB = {
-  ae86: () => {
-    return "1985 <b>Sprinter Trueno AE86</b> \xB7 panda livery, welded diff.";
-  },
-  r34: () => {
-    return "2001 <b>Skyline GT-R R34</b> \xB7 Bayside Blue. Model &amp; maps: Diffusion Studio (MIT).";
-  }
-};
 var TRAIL_DEFAULT = { ae86: 1, r34: 0.55 };
 var trailGainOverride = {};
 function carTrailGain(id) {
@@ -34188,8 +34358,6 @@ function setCar(id) {
   if (ae) ae.classList.toggle("on", id === "ae86");
   if (r34) r34.classList.toggle("on", id === "r34");
   document.body.classList.toggle("car-r34", id === "r34");
-  const st = document.getElementById("garageCarStatus");
-  if (st) st.innerHTML = CAR_BLURB[id]();
   if (ui && ui.setStudioSpecs && SPECS[id]) ui.setStudioSpecs(id, SPECS[id]);
   camState.snap = true;
   if (stage.probe && stage.probe.ready) stage.probe.timer = 1e9;

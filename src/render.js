@@ -15,6 +15,7 @@ export const FOG_DENSITY = 0.0058;
 const _rp = new THREE.Vector3(), _rn = new THREE.Vector3(0, 1, 0);
 const _rcamPos = new THREE.Vector3(), _rlook = new THREE.Vector3(), _rtarget = new THREE.Vector3(), _rview = new THREE.Vector3();
 const _rrot = new THREE.Matrix4(), _rplane = new THREE.Plane(), _rclip = new THREE.Vector4(), _rq = new THREE.Vector4();
+const _rawSun = new THREE.Vector3();
 
 // ------------------------------------------------------------------ procedural overcast sky dome
 const SkyShader = {
@@ -82,6 +83,55 @@ const SkyShader = {
   `,
 };
 
+// ------------------------------------------------------------------ volumetric light (mist shafts)
+// Screen-space crepuscular rays: the HDR scene is marched radially away from the sun's on-screen
+// position; only genuinely bright pixels (the sun / bright misty sky) feed the shafts, so the rays
+// sit behind ridge silhouettes and fade out as the sun leaves the frame. Scaled by the mode's mist.
+const VolumetricShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSun: { value: new THREE.Vector2(0.5, 0.5) },
+    uStrength: { value: 0.0 },
+    uMist: { value: 0.6 },
+    uTime: { value: 0 },
+    uAspect: { value: 16 / 9 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform vec2 uSun;
+    uniform float uStrength, uMist, uTime, uAspect;
+    varying vec2 vUv;
+    float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    void main() {
+      vec3 base = texture2D(tDiffuse, vUv).rgb;
+      if (uStrength <= 0.001) { gl_FragColor = vec4(base, 1.0); return; }
+      vec2 delta = vUv - uSun;
+      float dist = length(delta);
+      const int N = 20;
+      vec3 acc = vec3(0.0); float wsum = 0.0;
+      for (int i = 1; i <= N; i++) {
+        float fi = float(i) / float(N);
+        vec2 uv = vUv - delta * fi * 0.88;
+        vec3 s = texture2D(tDiffuse, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+        float m = smoothstep(0.92, 1.9, lum(s));
+        float w = 1.0 - fi; w *= w;
+        acc += s * m * w; wsum += w;
+      }
+      acc /= max(wsum, 1e-4);
+      // angular streaks: shafts break up along the azimuth from the sun
+      float ang = atan(delta.y * uAspect, delta.x);
+      float streak = 0.58 + 0.42 * sin(ang * 27.0 + uTime * 0.11) * sin(ang * 9.0 - uTime * 0.17 + 1.3);
+      float mask = 1.0 - smoothstep(0.72, 1.45, dist);
+      vec3 rays = acc * vec3(1.0, 0.965, 0.90) * streak * mask * uStrength * (0.35 + 0.75 * uMist);
+      gl_FragColor = vec4(base + rays, 1.0);
+    }
+  `,
+};
+
 // ------------------------------------------------------------------ final lens grade (post-sRGB)
 const GradeShader = {
   uniforms: {
@@ -98,6 +148,10 @@ const GradeShader = {
     uLift: { value: new THREE.Vector3(0.004, 0.008, 0.010) },
     uContrast: { value: 1.045 },
     uVig: { value: 0.76 },
+    uBloom: { value: 0.0 },
+    uAberration: { value: 0.55 },
+    uStreak: { value: 0.0 },
+    uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -106,6 +160,8 @@ const GradeShader = {
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
     uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
+    uniform float uAberration, uStreak, uBloom;
+    uniform vec2 uRes;
     uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -113,8 +169,10 @@ const GradeShader = {
     void main() {
       vec2 uv = clamp(vUv, vec2(0.001), vec2(0.999));
       vec2 c = uv - 0.5;
-      // radial speed streaks toward the frame edges (wet-lens rush)
       float r = length(c * vec2(1.0, 0.82));
+      // ---- lens: lateral chromatic aberration toward the frame edges (violet/green fringing)
+      vec2 ca = c * (uAberration * 0.0034) * (0.25 + r * r * 3.0);
+      // ---- radial speed streaks toward the frame edges (wet-lens rush)
       float blur = uSpeed * smoothstep(0.22, 0.72, r) * 0.028;
       vec3 col = vec3(0.0);
       if (blur > 0.0004) {
@@ -123,14 +181,33 @@ const GradeShader = {
           float t = float(i) / 5.0;
           float w = 1.0 - 0.55 * t;
           vec2 o = uv - c * blur * t;
-          col.r += texture2D(tDiffuse, o + c * blur * t * 0.02).r * w;
+          col.r += texture2D(tDiffuse, o + ca + c * blur * t * 0.02).r * w;
           col.g += texture2D(tDiffuse, o).g * w;
-          col.b += texture2D(tDiffuse, o - c * blur * t * 0.02).b * w;
+          col.b += texture2D(tDiffuse, o - ca - c * blur * t * 0.02).b * w;
           tot += w;
         }
         col /= tot;
       } else {
-        col = texture2D(tDiffuse, uv).rgb;
+        col.r = texture2D(tDiffuse, uv + ca).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - ca).b;
+      }
+      // ---- anamorphic highlight streaks: sample the lens buffer along the horizontal axis and
+      // keep only what is already very bright (lamps, wet speculars, sun glint on glass), so the
+      // flares sit on real light sources and never wash the frame.
+      if (uStreak > 0.001) {
+        vec3 st = vec3(0.0); float ws = 0.0;
+        for (int i = 1; i <= 8; i++) {
+          float fi = float(i);
+          float w = exp(-fi * 0.34);
+          float o = fi * fi * 0.0021 * (1.0 + uStreak * 0.6);
+          vec3 a = texture2D(tDiffuse, uv + vec2(o, 0.0)).rgb;
+          vec3 b = texture2D(tDiffuse, uv - vec2(o, 0.0)).rgb;
+          st += (max(a - 0.72, 0.0) + max(b - 0.72, 0.0)) * w;
+          ws += w;
+        }
+        st /= ws;
+        col += st * vec3(0.55, 0.72, 1.0) * uStreak * 0.42;
       }
       // ---- filmic cinema grade: inky cool shadows, soft warm highlights, controlled contrast
       float l = lum(col);
@@ -139,10 +216,9 @@ const GradeShader = {
       // saturation lift (modest, cinematic)
       float l2 = lum(col);
       col = mix(vec3(l2), col, uSat);
-      // S-curve for rich blacks + punchy mids, never crushed to pure black
-      col = clamp(col, 0.0, 1.0);
-      vec3 sc = col * col * (3.0 - 2.0 * col);
-      col = mix(col, sc, 0.22);
+      // filmic S-curve (rich blacks, punchy mids, soft shoulder instead of clipping)
+      col = max(col, 0.0);
+      col = col * (1.0 + col * 0.16) / (1.0 + col * 0.86);
       col = (col - 0.5) * uContrast + 0.5;
       col = max(col, vec3(0.006));
       col += uLift; // misty lifted toes
@@ -150,8 +226,8 @@ const GradeShader = {
       float vd = length(c * vec2(1.04, 1.0));
       float vig = smoothstep(0.86, 0.24, vd);
       col *= mix(1.0, uVig, (1.0 - vig) * uVignette);
-      // ---- fine film grain
-      float g = hash12(uv * vec2(1920.0, 1080.0) + fract(uTime * 5.31) * 91.7) - 0.5;
+      // ---- fine film grain (larger, softer grain at high ISO)
+      float g = hash12(floor(uv * uRes * 0.5) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
       // ---- impact flash
       col = mix(col, vec3(1.0, 0.93, 0.85), clamp(uFlash, 0.0, 1.0) * 0.42);
@@ -218,9 +294,12 @@ export class StageRenderer {
     this.hemi = hemi;
 
     this.grade = new ShaderPass(GradeShader);
+    this.volPass = null;
     this.composer = null;
     this.bloomPass = null;
     this.smaaPass = null;
+    this._mist = 0.6;
+    this._sunDirW = new THREE.Vector3(-0.42, 0.52, 0.74).normalize();
     this.envRT = null;
     this.envTexture = null;
 
@@ -233,6 +312,11 @@ export class StageRenderer {
       matrix: new THREE.Matrix4(),
       planeY: 0, ox: 0, oz: 0, strength: 1.0, far: 250,
       hide: [], onHide: null, lastMs: 0,
+      // Reflections are rendered at half-res and blurred in the road shader. On the highest tier
+      // the mirror also keeps a soft blurred second plane (the "rough" reflection) built by
+      // re-projecting the main mirror with a wider mip bias / jitter, so wet tarmac has both a
+      // sharp wet sheen and a milky diffuse bounce. On lower tiers the shader's roughness blur
+      // alone covers it.
     };
     // ---- dynamic environment probe for car paint / glass: a tiny cube capture turned into a PMREM
     // (CubeUV height 256, material envMap swapped before warm-up so nothing recompiles at runtime)
@@ -269,10 +353,17 @@ export class StageRenderer {
     composer.setPixelRatio(this.pixelRatio);
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.5, 0.95);
+    // Volumetric mist shafts: radial scattering from the sun in the HDR buffer, before bloom/tonemap
+    this.volPass = new ShaderPass(VolumetricShader);
+    composer.addPass(this.volPass);
+    // Emissive bloom: HDR threshold at 1.0 so only lamp glass, wet highlights and sun glints bloom;
+    // radius wide enough for a soft halo, strength kept modest and scaled by the scene's bloom base.
+    const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.62, 1.0);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
     this.grade.uniforms.uAspect.value = w / Math.max(1, h);
+    this.grade.uniforms.uRes.value.set(w, h);
+    this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     composer.addPass(this.grade);
     try {
       const smaa = this.smaaPass = new SMAAPass(w, h);
@@ -284,10 +375,24 @@ export class StageRenderer {
   _applyQuality() {
     const q = this.quality;
     if (this.bloomPass) {
-      this.bloomPass.strength = (q === 2 ? 0.18 : (q === 1 ? 0.13 : 0.08)) * (this.bloomBase ?? 1);
-      this.bloomPass.enabled = q >= 1;
+      // HDR emissive bloom: kept on every tier (low tier gets a cheaper, tighter halo)
+      this.bloomPass.threshold = 1.0;
+      this.bloomPass.strength = (q === 2 ? 0.34 : (q === 1 ? 0.28 : 0.20)) * (this.bloomBase ?? 1);
+      this.bloomPass.radius = q === 2 ? 0.62 : 0.50;
+      this.bloomPass.enabled = true;
+      this.bloomPass.visible = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q === 2;
+    // Lens grade strength per tier: film grain, lateral chromatic aberration and anamorphic streaks
+    // are the most visible at high tier and fade down to keep the frame clean at low spec.
+    this.grade.uniforms.uGrain.value = q === 2 ? 0.020 : (q === 1 ? 0.017 : 0.012);
+    this.grade.uniforms.uAberration.value = q === 2 ? 0.55 : (q === 1 ? 0.38 : 0.0);
+    this.grade.uniforms.uStreak.value = q === 2 ? 1.0 : (q === 1 ? 0.7 : 0.0);
+    // Volumetric shafts cost a 20-tap march; high and mid tiers get them, low tier skips the pass.
+    if (this.volPass) {
+      this.volPass.enabled = q >= 1;
+      this.volPass.uniforms.uMist.value = this._mist ?? 0.6;
+    }
     // Shadows stay enabled on every tier: toggling them flips USE_SHADOWMAP in every material and
     // would force the driver to recompile the whole scene when adaptive quality steps down.
     // Low tier simply renders a smaller shadow map.
@@ -338,6 +443,9 @@ export class StageRenderer {
     gu.uContrast.value = m.grade.contrast ?? 1.045;
     gu.uVig.value = m.grade.vig ?? 0.76;
     this.bloomBase = m.bloom ?? 1.0;
+    // mist density (0..1) scales the volumetric shafts; clear mornings get a fainter, crisper set
+    this._mist = m.mistScale != null ? m.mistScale : 0.6;
+    this._sunDirW.set(m.sky.sunDir[0], m.sky.sunDir[1], m.sky.sunDir[2]).normalize();
     this._applyQuality();
   }
 
@@ -472,6 +580,7 @@ export class StageRenderer {
       this.composer.setSize(w, h);
       this.grade.uniforms.uAspect.value = w / Math.max(1, h);
     }
+    if (this.volPass) this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     this._sizeReflection();
   }
 
@@ -489,6 +598,21 @@ export class StageRenderer {
     const t = performance.now() * 0.001;
     this.sky.material.uniforms.uTime.value = t;
     this.sky.position.set(this.camera.position.x, 0, this.camera.position.z);
+    if (this.volPass) {
+      this.volPass.uniforms.uTime.value = t;
+      // project a far point along the mode's sun direction: the shafts radiate from where the sun
+      // would sit on screen, and vanish when it is behind the camera
+      const cam = this.camera;
+      cam.updateMatrixWorld();
+      _rawSun.copy(this._sunDirW).transformDirection(cam.matrixWorldInverse);
+      const vu = this.volPass.uniforms;
+      if (_rawSun.z < -0.05) {
+        const inv = 1 / Math.max(0.35, -_rawSun.z);
+        vu.uSun.value.set(_rawSun.x * inv * 0.5 + 0.5, _rawSun.y * inv * 0.5 + 0.5);
+        const facing = Math.min(1, Math.max(0, -_rawSun.z * 2.2));
+        vu.uStrength.value = 0.34 * facing * (0.35 + 0.65 * (this._mist ?? 0.6));
+      } else vu.uStrength.value = 0;
+    }
     this.renderer.info.reset();
     this.composer.render(dt);
     // planar mirror for the next frame (kept out of the main HDR buffer's pass list on purpose)
