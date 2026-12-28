@@ -7,95 +7,10 @@
 <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
 <title>FUJI // TOUGE</title>
 <style>
-/* ====================================================================== fonts */
+
 @font-face { font-family: "Matcha Style"; src: url("assets/fonts/Matcha%20Style.otf") format("opentype"); font-style: normal; font-weight: 400; font-display: swap; }
 @font-face { font-family: "Barlow"; src: url("assets/fonts/barlow/barlow-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Barlow"; src: url("assets/fonts/barlow/barlow-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
 @font-face { font-family: "Barlow"; src: url("assets/fonts/barlow/barlow-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-600i.woff2") format("woff2"); font-weight: 600; font-style: italic; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-700i.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-800.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-800i.woff2") format("woff2"); font-weight: 800; font-style: italic; font-display: swap; }
-
-/* ====================================================================== tokens / base */
-:root {
-  --paper: #f2f0ea;
-  --paper-72: rgba(242, 240, 234, 0.74);
-  --paper-52: rgba(242, 240, 234, 0.54);
-  --paper-30: rgba(242, 240, 234, 0.30);
-  --ink: #0b0d0e;
-  --red: #e23a2e;
-  --red-hot: #ff4b3a;
-  --amber: #f2b23e;
-  --green: #4fbf55;
-  --line: rgba(242, 240, 234, 0.16);
-  --line-ink: rgba(11, 13, 14, 0.13);
-  --font-d: "Barlow Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", "Segoe UI", sans-serif;
-  --font-b: "Barlow", "Bahnschrift", "Segoe UI", sans-serif;
-  --font-jp: "Matcha Style", "Yu Mincho", "MS Mincho", serif;
-}
-* { box-sizing: border-box; }
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f11; }
-body {
-  color: var(--paper);
-  font-family: var(--font-b);
-  font-weight: 500;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  user-select: none;
-}
-button, input { font: inherit; color: inherit; }
-button { -webkit-tap-highlight-color: transparent; }
-img { -webkit-user-drag: none; }
-::selection { background: var(--amber); color: var(--ink); }
-
-#stage { position: fixed; inset: 0; z-index: 0; background: #0b0f11; }
-#stage canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
-
-#vignette, #grain, #speedLines, #crashFlash, #cinemaBars { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
-#vignette { display: none; }
-#grain { display: none; }
-#speedLines { --speed: 0; opacity: var(--speed); background: repeating-conic-gradient(from 2deg at 50% 48%, transparent 0deg 3.2deg, rgba(242, 240, 234, 0.45) 3.4deg 3.6deg, transparent 3.8deg 9.7deg); -webkit-mask-image: radial-gradient(circle at 50% 48%, transparent 0 36%, #000 66%, #000 100%); mask-image: radial-gradient(circle at 50% 48%, transparent 0 36%, #000 66%, #000 100%); mix-blend-mode: screen; z-index: 3; }
-#crashFlash { opacity: 0; background: radial-gradient(ellipse at 50% 45%, transparent 28%, rgba(226, 58, 46, 0.7) 100%); z-index: 4; }
-#cinemaBars { display: none; }
-
-/* ====================================================================== static fallback artwork (only while the first live frame warms up) */
-#titleBackdrop { position: fixed; inset: 0; z-index: 5; overflow: hidden; background: #0b0f11; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 1.1s ease, visibility 1.1s ease; }
-body.title-mode #titleBackdrop { opacity: 1; visibility: visible; }
-body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
-#titleBackdrop .tb-fallback { position: absolute; inset: 0; }
-#titleBackdrop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% center; }
-#titleBackdrop .tb-fg { object-position: 62% center; }
-
-/* ====================================================================== screens / shared bits */
-.screen { position: fixed; inset: 0; z-index: 10; transition: opacity 0.55s ease, visibility 0.55s ease; }
-.screen.is-hidden, .is-hidden { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
-
-.kicker { display: inline-flex; align-items: center; gap: 10px; font: 600 10px/1 var(--font-b); letter-spacing: 0.26em; text-transform: uppercase; color: var(--amber); }
-.kicker i { display: inline-block; width: 18px; height: 1px; background: currentColor; opacity: 0.6; }
-
-.brand { display: flex; align-items: center; gap: 11px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55); }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; font-family: var(--font-jp); font-size: 19px; line-height: 1; color: var(--ink); background: var(--amber); border-radius: 2px; }
-.brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
-.brand-copy small { display: block; margin-top: 4px; font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); }
-
-.primary-btn {
-  position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 26px;
-  height: 56px; padding: 0 20px 0 22px; cursor: pointer; border: 0; border-radius: 2px;
-  background: var(--amber); color: var(--ink);
-  transition: background 0.2s ease, transform 0.2s ease, color 0.2s ease;
-}
-.primary-btn:hover { background: var(--paper); transform: translateY(-1px); }
-.primary-btn:active { transform: translateY(0); }
-.primary-btn .btn-k { font: 800 italic 21px/1 var(--font-d); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-.primary-btn .btn-arrow { font: 700 22px/1 var(--font-d); transition: transform 0.2s ease; }
-.primary-btn:hover .btn-arrow { transform: translateX(4px); }
-
-.ghost-btn {
-  display: inline-flex; align-items: center; gap: 9px;
-  height: 56px; padding: 0 18px; cursor: pointer; text-align: left;
-  border: 1px solid var(--paper-30); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
-  backdrop-filter: blur(8px); transitio</style>title></title></head></html>""
+@font-face { font-family: "Barlow Condensed"; sr</style>title></title></head></html>""
