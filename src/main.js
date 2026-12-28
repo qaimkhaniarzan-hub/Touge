@@ -38,9 +38,9 @@ const IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 const keys = Object.create(null);
 
 const CAMS = [
-  { back: 4.45, height: 1.74, look: 4.6, lookUp: 0.82, fov: 54, side: 1.0, fovAdd: 9 },
-  { back: 3.95, height: 1.34, look: 3.6, lookUp: 0.76, fov: 57, side: 0.72, fovAdd: 9 },
-  { bumper: true, fov: 64, fovAdd: 8 },
+  { back: 3.55, height: 1.50, look: 4.2, lookUp: 0.84, fov: 51, side: 1.0, fovAdd: 9 },
+  { back: 3.15, height: 1.16, look: 3.4, lookUp: 0.74, fov: 55, side: 0.72, fovAdd: 9 },
+  { bumper: true, fov: 62, fovAdd: 8 },
 ];
 const camState = {
   mode: 0, pos: new THREE.Vector3(0, 3, -8), look: new THREE.Vector3(0, 1, 0),
@@ -93,7 +93,6 @@ function renderTitle(dt) {
   syncReflection(dt);
   shared.uTime.value = performance.now() * 0.001;
   const gu = stage.grade.uniforms; gu.uSpeed.value = 0; gu.uTime.value = shared.uTime.value;
-  const blur = gu.uFlash; blur.value = Math.max(0, blur.value - dt * 2.6);
 
   if (trail) trail.update(dt, null);
   stage.render(dt);
@@ -111,12 +110,12 @@ function startHeroCamShift() {
 
 const run = {
   seed: 1, time: 0, score: 0, chain: 0, chainTimer: 0, chainMax: 1.45, combo: 0, comboTimer: 0,
-  wasDrifting: false, topSpeed: 0, banked: 0, smokeAcc: 0, drifts: 0, seedLabel: '',
+  wasDrifting: false, smokeAcc: 0, seedLabel: '',
 };
 
 async function boot() {
   ui.showScreen('loadingScreen', true);
-  ui.setLoading('LOADING THE PASS');
+  ui.setLoading('LOADING');
   const manager = new THREE.LoadingManager();
   let loadedResolve = null;
   let loadedFired = false;
@@ -124,7 +123,7 @@ async function boot() {
   manager.onLoad = () => { loadedFired = true; if (loadedResolve) loadedResolve(); };
   manager.onProgress = (url, loaded, total) => {
     const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
-    if (pct > 0) ui.setLoading(`LOADING THE PASS  ·  ${Math.min(99, pct)}%`);
+    if (pct > 0) ui.setLoading(`LOADING  ${Math.min(99, pct)}%`);
   };
   manager.onError = (url) => console.warn('asset failed:', url);
 
@@ -137,7 +136,7 @@ async function boot() {
     loadR34(manager),
   ]);
   bootLog.models = Math.round(performance.now() - bootT0);
-  ui.setLoading('LOADING THE PASS');
+  ui.setLoading('LOADING');
   const kit = makeWorldKit(manager, assets);
   bootLog.kit = Math.round(performance.now() - bootT0);
   if (!loadedFired) await allLoaded;
@@ -162,7 +161,9 @@ async function boot() {
 
   let savedMode = 'pine';
   try { savedMode = localStorage.getItem('tougeMode') || 'pine'; } catch (e) {}
-  try { const qp = parseInt(localStorage.getItem('tougeQuality'), 10); if (qp >= 0 && qp <= 2) qualityPreset = qp; } catch (e) {}
+  let storedQ = -1;
+  try { const qp = parseInt(localStorage.getItem('tougeQuality'), 10); if (qp >= 0 && qp <= 2) storedQ = qp; } catch (e) {}
+  qualityPreset = storedQ >= 0 ? storedQ : (detectStrongGpu() ? 2 : 1);
   const modeParam = (qs.get('mode') || '').toLowerCase();
   const initialMode = MODES[modeParam] ? modeParam : (MODES[savedMode] ? savedMode : 'pine');
   buildModeButtons();
@@ -177,7 +178,7 @@ async function boot() {
   ui.setStudioSpecs(activeCar, SPECS[activeCar]);
   bootLog.world = Math.round(performance.now() - bootT0);
   applyQualityLevel();
-  ui.setLoading('WARMING THE ENGINE');
+  ui.setLoading('WARMING');
   await warmupRender();
   stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
   stage.probe.timer = 0;
@@ -266,13 +267,13 @@ async function warmupRender() {
       if (!polled) { polled = true; mark('queued'); wlog[wlog.length - 1].push(total); }
       if (!mats.size) break;
       if (performance.now() - tStart > 45000) { wlog.push(['timeout', Math.round(performance.now() - tw), mats.size]); break; }
-      ui.setLoading(`WARMING THE ENGINE  ·  ${Math.round(((total - mats.size) / total) * 100)}%`);
+      ui.setLoading(`WARMING  ${Math.round(((total - mats.size) / total) * 100)}%`);
       await new Promise((res) => setTimeout(res, 16));
     }
     dropExtra();
     r.setRenderTarget(null);
     mark('linked');
-    ui.setLoading('WARMING THE ENGINE');
+    ui.setLoading('WARMING');
     applyHeroCamera(0);
     stage.setQuality(2);
     const startMode = activeMode;
@@ -357,14 +358,14 @@ function syncReflection(dt) {
   R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
   R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 1.15 : 1.0);
   R.enabled = reflMul > 0 && tier >= 1;
-  shared.uReflParams.value.x = R.strength;
+  shared.uReflParams.value.x = R.enabled ? R.strength : 0;
   shared.uReflBoost.value = ultra ? 1 : 0;
   if (P.enabled && P.ready) {
     P.timer += dt;
-    const interval = ultra ? 0 : 0.9;
-    const reach = ultra ? 0.3 : 14;
+    const interval = ultra ? 0.4 : 0.9;
+    const reach = ultra ? 3.0 : 14;
     const moved = Math.hypot(phys.x - P.lastX, phys.z - P.lastZ);
-    if (ultra || P.timer >= interval || moved > reach) {
+    if (P.timer >= interval || moved > reach) {
       if (stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z)) P.timer = 0;
     }
   }
@@ -427,7 +428,7 @@ function newRun(seed) {
   run.seed = (seed >>> 0) || 1;
   run.seedLabel = run.seed.toString(16).toUpperCase().padStart(8, '0');
   run.time = 0; run.score = 0; run.chain = 0; run.chainTimer = 0; run.combo = 0; run.comboTimer = 0;
-  run.wasDrifting = false; run.topSpeed = 0; run.banked = 0; run.smokeAcc = 0; run.drifts = 0;
+  run.wasDrifting = false; run.smokeAcc = 0;
   world.setSeed(run.seed, START_S);
   const f = world.road.frameAt(START_S, {});
   phys.resetOnRoad(f, 1.55);
@@ -451,7 +452,6 @@ function startRun() {
   startHeroCamShift();
   ui.setTitleMode(false);
   ui.showScreen('startScreen', false);
-  ui.showScreen('resultsScreen', false);
   ui.showHud(true);
   state = 'playing';
   syncAudioMute();
@@ -476,8 +476,6 @@ function quitToTitle() {
   pausedGame = false;
   document.body.classList.remove('is-paused');
   ui.showScreen('pauseScreen', false);
-  ui.showScreen('resultsScreen', false);
-  hideResults();
   state = 'title';
   newRun(run.seed);
   camShift = null; titleTime = 0;
@@ -488,17 +486,11 @@ function quitToTitle() {
   syncAudioMute();
   lastTime = performance.now() / 1000;
 }
-function hideResults() {
-  if (resultsTimer) { clearTimeout(resultsTimer); resultsTimer = null; }
-}
-let resultsTimer = null;
-
 function restartRun() {
   audio.start();
   if (pausedGame) setPaused(false);
   if (garageOpen) toggleGarage(false);
   newRun((Math.random() * 0xffffffff) >>> 0);
-  ui.showScreen('resultsScreen', false);
   ui.showScreen('pauseScreen', false);
   ui.showHud(true);
   state = 'playing';
@@ -506,7 +498,7 @@ function restartRun() {
   if (camShift) camShift = null;
   camState.snap = true;
   acc = 0; lastTime = performance.now() / 1000; fpsEMA = 16.7; qualityTimer = 0; activeSeconds = 0;
-  ui.showMessage('NEW DESCENT', `SEED ${run.seedLabel}`, '', 1.8);
+  ui.showMessage('RUN', `SEED ${run.seedLabel}`, '', 1.8);
 }
 
 function resetToCheckpoint() {
@@ -517,7 +509,7 @@ function resetToCheckpoint() {
   camState.camYaw = phys.yaw; camState.snap = true; camState.shake = 0;
   run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
   acc = 0;
-  ui.toast('RETURNED TO THE ROAD', true, 1.5);
+  ui.toast('RESET', true, 1.5);
 }
 
 function getInput() {
@@ -620,7 +612,6 @@ function toggleGarage(force) {
   const on = force === undefined ? !garageOpen : !!force;
   if (garageOpen === on) return;
 
-  if (on) ui.showScreen('resultsScreen', false);
   garageOpen = on;
   document.body.classList.toggle('garage-open', on);
   ui.openGarage(on);
@@ -641,7 +632,6 @@ function wireUi() {
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
   on('startBtn', 'click', () => startRun());
   on('titleGarageBtn', 'click', () => toggleGarage(true));
-  on('restartBtn', 'click', () => restartRun());
   on('resetBtn', 'click', () => resetToCheckpoint());
   on('pauseResumeBtn', 'click', () => setPaused(false));
   on('pauseGarageBtn', 'click', () => { if (pausedGame) toggleGarage(true); });
@@ -651,13 +641,6 @@ function wireUi() {
   on('garageClose', 'click', () => toggleGarage(false));
   on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 SELECTED', true, 1.1); });
   on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('R34 SELECTED', true, 1.1); });
-  on('carFileBtn', 'click', () => document.getElementById('carFileInput')?.click());
-  on('carFileInput', 'change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) ui.toast('CUSTOM RIG IMPORT IS DISABLED IN THIS BUILD', false, 2.2);
-    e.target.value = '';
-  });
-  on('resultsGarageBtn', 'click', () => { ui.showScreen('resultsScreen', false); toggleGarage(true); });
   document.querySelectorAll('.q-chip').forEach((b) => {
     b.addEventListener('click', () => {
       const p = clamp(parseInt(b.dataset.q, 10) || 0, 0, 2);
@@ -666,7 +649,7 @@ function wireUi() {
     });
   });
 
-  document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { if (b.id !== 'carFileBtn') b.blur(); }));
+  document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => b.blur()));
 }
 
 let lastTime = performance.now() / 1000;
@@ -678,7 +661,20 @@ let qLevel = 0;
 let autoQuality = true;
 const PRESET_TIER = [0, 1, 2];
 const PRESET_NAMES = ['LOW', 'NORMAL', 'ULTRA'];
-function effTier() { return Math.max(0, PRESET_TIER[qualityPreset] - qLevel); }
+function effTier() {
+  const base = PRESET_TIER[qualityPreset];
+  if (base === 2) return 2;
+  return Math.max(0, base - qLevel);
+}
+function detectStrongGpu() {
+  try {
+    const gl = stage.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    if (!name || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name)) return false;
+    return /(rtx\s?\d|geforce\s?(gtx\s?)?(10[6-9]0|1[6-9]\d0|2\d{3}|3\d{3}|4\d{3})|radeon\s?(rx\s?)?(\d{3,4}|vii)|apple\s?m[1-9]|arc\s?a\d{3}|adreno\s?(7|8)\d\d)/i.test(name);
+  } catch (e) { return false; }
+}
 let activeSeconds = 0;
 let frameCounter = 0;
 
@@ -687,7 +683,6 @@ function handleImpactEvents() {
     if (ev.type !== 'impact') continue;
     const s = ev.strength;
     camState.shake = Math.min(1.4, Math.max(camState.shake, 0.18 + s * 0.075));
-    ui.flash(clamp(s / 8, 0.12, 1));
     const yaw = phys.yaw;
     const rx = -Math.cos(yaw), rz = Math.sin(yaw);
     const nx = ev.side < 0 ? rx : -rx, nz = ev.side < 0 ? rz : -rz;
@@ -695,7 +690,7 @@ function handleImpactEvents() {
     smoke.sparkBurst(ev.x, phys.roadY + 0.55, ev.z, nx * 0.7 + fx * 0.3, nz * 0.7 + fz * 0.3, s);
     smoke.burst(ev.x, phys.roadY + 0.3, ev.z, nx, nz, s);
     if (s > 3.2) {
-      if (run.chain > 25) ui.showMessage('CHAIN BROKEN', 'IMPACT ON THE BARRIER', 'crash', 1.5);
+      if (run.chain > 25) ui.showMessage('CHAIN BROKEN', 'IMPACT', 'crash', 1.5);
       run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
     } else if (s > 1.5 && run.chain > 30) {
       run.chain *= 0.6;
@@ -707,8 +702,8 @@ function bankChain() {
   if (run.chain < 1) { run.chain = 0; run.chainTimer = 0; run.wasDrifting = false; return; }
   const mult = 1 + Math.min(5, run.combo) * 0.12;
   const pts = Math.round(run.chain * mult);
-  run.score += pts; run.banked += pts; run.drifts++;
-  ui.showMessage('DRIFT BANKED', `+${pts} PTS${run.combo > 0 ? `  ·  x${mult.toFixed(2)} CHAIN` : ''}`, 'gold', 1.55);
+  run.score += pts;
+  ui.showMessage('BANKED', `+${pts} PTS${run.combo > 0 ? `  ·  x${mult.toFixed(2)} CHAIN` : ''}`, 'gold', 1.55);
   run.chain = 0; run.chainTimer = 0; run.comboTimer = 3.4; run.wasDrifting = false;
 }
 
@@ -732,7 +727,6 @@ function scoreUpdate(dt) {
     run.chain = 0; run.chainTimer = 0;
   }
   if (run.comboTimer > 0) run.comboTimer -= dt;
-  run.topSpeed = Math.max(run.topSpeed, t.speed * 3.6);
 }
 
 function emitEffects(dt) {
@@ -1000,8 +994,6 @@ function frame(nowMs) {
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   syncReflection(paused ? 0 : dt);
   shared.uTime.value = performance.now() * 0.001;
-  const blur = stage.grade.uniforms.uFlash;
-  blur.value = Math.max(0, blur.value - dt * 2.6);
 
   const t = phys.telemetry;
   const mult = 1 + Math.min(5, run.combo) * 0.12;
@@ -1030,10 +1022,10 @@ function frame(nowMs) {
   fpsEMA = lerp(fpsEMA, rawDt * 1000, 0.04);
   activeSeconds += rawDt;
   qualityTimer += rawDt;
-  if (autoQuality && qualityTimer > 2.6 && activeSeconds > 2.6) {
+  if (!paused && autoQuality && qualityTimer > 3.0 && activeSeconds > 3.0) {
     qualityTimer = 0;
-    const maxQ = PRESET_TIER[qualityPreset] + 1;
-    if (fpsEMA > 18.6 && qLevel < maxQ) {
+    const maxQ = qualityPreset === 2 ? 2 : 1;
+    if (fpsEMA > 23 && qLevel < maxQ) {
       qLevel++;
       applyQualityLevel();
     }
@@ -1044,11 +1036,10 @@ function frame(nowMs) {
 function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
   const tier = effTier();
-  const presetTier = PRESET_TIER[qualityPreset];
   let pr;
-  if (tier === 2) pr = Math.min(dpr, 2);
+  if (tier === 2) pr = qLevel <= 0 ? Math.min(dpr, 1.35) : (qLevel === 1 ? Math.min(dpr, 1) * 0.86 : Math.min(dpr, 1) * 0.72);
   else if (tier === 1) pr = Math.min(dpr, 1);
-  else pr = Math.min(dpr, 1) * (qLevel > presetTier ? 0.72 : 0.85);
+  else pr = Math.min(dpr, 1) * (qLevel > 0 ? 0.72 : 0.85);
   stage.setPixelRatio(pr);
   stage.setQuality(tier);
   if (stage.probe) {

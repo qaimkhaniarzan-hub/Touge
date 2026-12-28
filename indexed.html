@@ -17,4 +17,41 @@
 @font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-600i.woff2") format("woff2"); font-weight: 600; font-style: italic; font-display: swap; }
 @font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-700i.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-c</style>title></title></head></html>""
+@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-800.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("assets/fonts/barlow/barlow-condensed-800i.woff2") format("woff2"); font-weight: 800; font-style: italic; font-display: swap; }
+
+:root {
+  --paper: #f2f0ea;
+  --paper-72: rgba(242, 240, 234, 0.74);
+  --paper-52: rgba(242, 240, 234, 0.54);
+  --paper-30: rgba(242, 240, 234, 0.30);
+  --ink: #0b0d0e;
+  --red: #e23a2e;
+  --red-hot: #ff4b3a;
+  --amber: #f2b23e;
+  --green: #4fbf55;
+  --line: rgba(242, 240, 234, 0.16);
+  --line-ink: rgba(11, 13, 14, 0.13);
+  --font-d: "Barlow Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", "Segoe UI", sans-serif;
+  --font-b: "Barlow", "Bahnschrift", "Segoe UI", sans-serif;
+  --font-jp: "Matcha Style", "Yu Mincho", "MS Mincho", serif;
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f11; }
+body {
+  color: var(--paper);
+  font-family: var(--font-b);
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+img { -webkit-user-drag: none; }
+::selection { background: var(--amber); color: var(--ink); }
+
+#stage { position: fixed; inset: 0; z-index: 0; background: #0b0f11; }
+#stage canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+
+#crashFlash { opacity: 0; background: radial-gradient(ellipse at

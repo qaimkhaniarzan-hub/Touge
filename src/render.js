@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { shared } from './materials.js';
 
 export const FOG_COLOR = 0x87969a;
@@ -100,15 +101,17 @@ const VolumetricShader = {
     uniform float uStrength, uMist, uTime, uAspect;
     varying vec2 vUv;
     float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    float h12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec3 base = texture2D(tDiffuse, vUv).rgb;
       if (uStrength <= 0.001) { gl_FragColor = vec4(base, 1.0); return; }
       vec2 delta = vUv - uSun;
       float dist = length(delta);
-      const int N = 20;
+      const int N = 24;
+      float jit = h12(gl_FragCoord.xy + fract(uTime * 3.17) * 61.0) - 0.5;
       vec3 acc = vec3(0.0); float wsum = 0.0;
       for (int i = 1; i <= N; i++) {
-        float fi = float(i) / float(N);
+        float fi = (float(i) + jit) / float(N);
         vec2 uv = vUv - delta * fi * 0.88;
         vec3 s = texture2D(tDiffuse, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
         float m = smoothstep(0.92, 1.9, lum(s));
@@ -131,7 +134,7 @@ const GradeShader = {
     tDiffuse: { value: null },
     uTime: { value: 0 },
     uSpeed: { value: 0 },
-    uFlash: { value: 0 },
+    uClarity: { value: 0 },
     uGrain: { value: 0.022 },
     uVignette: { value: 1.0 },
     uAspect: { value: 16 / 9 },
@@ -152,8 +155,8 @@ const GradeShader = {
   `,
   fragmentShader: `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
-    uniform float uAberration, uStreak, uBloom;
+    uniform float uTime, uSpeed, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
+    uniform float uAberration, uStreak, uBloom, uClarity;
     uniform vec2 uRes;
     uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
@@ -201,6 +204,21 @@ const GradeShader = {
         col += st * vec3(0.55, 0.72, 1.0) * uStreak * 0.42;
       }
 
+      if (uClarity > 0.001) {
+        vec2 tx = 1.0 / max(uRes, vec2(1.0));
+        vec3 nb = texture2D(tDiffuse, uv + vec2(tx.x, 0.0)).rgb
+                + texture2D(tDiffuse, uv - vec2(tx.x, 0.0)).rgb
+                + texture2D(tDiffuse, uv + vec2(0.0, tx.y)).rgb
+                + texture2D(tDiffuse, uv - vec2(0.0, tx.y)).rgb;
+        vec3 wide = (nb * 0.25 + texture2D(tDiffuse, uv + tx * vec2(2.0, 2.0)).rgb
+                + texture2D(tDiffuse, uv - tx * vec2(2.0, 2.0)).rgb
+                + texture2D(tDiffuse, uv + tx * vec2(-2.0, 2.0)).rgb
+                + texture2D(tDiffuse, uv - tx * vec2(-2.0, 2.0)).rgb) / 5.0;
+        vec3 hi = col - wide;
+        float lc = lum(col);
+        col += hi * uClarity * (0.55 + 0.45 * smoothstep(0.04, 0.45, lc)) * (1.0 - 0.55 * smoothstep(0.72, 0.98, lc));
+      }
+
       float l = lum(col);
 
       col *= mix(uShadowTint, uHighTint, smoothstep(0.08, 0.72, l));
@@ -221,11 +239,156 @@ const GradeShader = {
       float g = hash12(floor(uv * uRes * 0.5) + fract(uTime * 5.31) * 91.7) - 0.5;
       col += g * uGrain * (1.0 - 0.45 * l);
 
-      col = mix(col, vec3(1.0, 0.93, 0.85), clamp(uFlash, 0.0, 1.0) * 0.42);
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `,
 };
+
+const DofShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    tDepth: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uNear: { value: 0.12 },
+    uFar: { value: 1900 },
+    uStart: { value: 18.0 },
+    uEnd: { value: 108.0 },
+    uMaxBlur: { value: 2.8 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse, tDepth;
+    uniform vec2 uTexel;
+    uniform float uNear, uFar, uStart, uEnd, uMaxBlur;
+    varying vec2 vUv;
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      float d = texture2D(tDepth, vUv).x;
+      float dist = (uNear * uFar) / max(uFar - d * (uFar - uNear), 1e-4);
+      float k = smoothstep(uStart, uEnd, dist);
+      if (k > 0.004) {
+        float radius = uMaxBlur * k;
+        vec3 sum = col * 0.20;
+        float ws = 0.20;
+        for (int i = 0; i < 10; i++) {
+          float fi = float(i) + 0.5;
+          float a = fi * 2.399963;
+          float r = sqrt(fi / 10.0) * radius;
+          vec2 off = vec2(cos(a), sin(a)) * r * uTexel;
+          sum += texture2D(tDiffuse, clamp(vUv + off, vec2(0.0), vec2(1.0))).rgb * 0.08;
+          ws += 0.08;
+        }
+        col = sum / ws;
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
+class TougeGTAOPass extends GTAOPass {
+  constructor(scene, camera, width, height) {
+    super(scene, camera, width, height);
+    this._depthMats = new Map();
+    this._foliage = [];
+    this._hidden = [];
+  }
+
+  overrideVisibility() {
+    const scene = this.scene, cache = this._visibilityCache;
+    scene.traverse((o) => {
+      cache.set(o, o.visible);
+      if (!o.visible) return;
+      if (o.isPoints || o.isLine || o.isSprite) { o.visible = false; return; }
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m || m.transparent || m.alphaTest > 0 || m.depthWrite === false || m.isShaderMaterial) { o.visible = false; return; }
+      }
+    });
+  }
+
+  _depthMatFor(src) {
+    let dm = this._depthMats.get(src);
+    if (dm) return dm;
+    const useAlpha = !!src.alphaMap;
+    dm = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.BasicDepthPacking,
+      map: useAlpha ? null : (src.map || null),
+      alphaMap: useAlpha ? src.alphaMap : null,
+      alphaTest: src.alphaTest || 0.5,
+      side: src.side,
+    });
+    dm.colorWrite = false;
+    this._depthMats.set(src, dm);
+    return dm;
+  }
+
+  _renderFoliageDepth(renderer) {
+    const fol = this._foliage, hid = this._hidden;
+    fol.length = 0; hid.length = 0;
+    this.scene.traverse((o) => {
+      if (!o.visible || o.isSprite || o.isPoints || o.isLine) return;
+      if (!o.isMesh) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!m) return;
+      if (m.alphaTest > 0 && !m.transparent && m.isMeshStandardMaterial) fol.push(o);
+      else hid.push(o);
+    });
+    if (!fol.length) return;
+    const swapped = [];
+    let any = false;
+    for (const o of hid) if (o.visible) { o.visible = false; any = true; }
+    for (const o of fol) {
+      if (o === this.scene.sky) continue;
+      const src = o.material;
+      const mats = Array.isArray(src) ? src : [src];
+      let changed = false;
+      const next = Array.isArray(src) ? mats.slice() : null;
+      for (let i = 0; i < mats.length; i++) {
+        if (mats[i].alphaTest > 0) {
+          const dm = this._depthMatFor(mats[i]);
+          if (next) next[i] = dm; else { swapped.push([o, src]); o.material = dm; changed = true; }
+        }
+      }
+      if (next) {
+        let diff = false;
+        for (let i = 0; i < next.length; i++) if (next[i] !== mats[i]) diff = true;
+        if (diff) { swapped.push([o, src]); o.material = next; changed = true; }
+      }
+      if (changed) any = true;
+    }
+    if (!any) { for (const o of hid) o.visible = true; return; }
+    const prevAuto = renderer.shadowMap.autoUpdate;
+    const prevClear = renderer.autoClear;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.autoClear = false;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.normalRenderTarget);
+    renderer.render(this.scene, this.camera);
+    renderer.setRenderTarget(prevTarget);
+    renderer.autoClear = prevClear;
+    renderer.shadowMap.autoUpdate = prevAuto;
+    for (let i = swapped.length - 1; i >= 0; i--) swapped[i][0].material = swapped[i][1];
+    for (const o of hid) o.visible = true;
+  }
+
+  render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    this._renderFoliageDepth(renderer);
+  }
+
+  dispose() {
+    for (const dm of this._depthMats.values()) dm.dispose();
+    this._depthMats.clear();
+    this.gtaoMaterial.dispose();
+    this.blendMaterial.dispose();
+    super.dispose();
+  }
+}
 
 export class StageRenderer {
   constructor(container) {
@@ -244,9 +407,10 @@ export class StageRenderer {
     r.debug.checkShaderErrors = false;
     container.appendChild(r.domElement);
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.0);
-    this.quality = 2;
+    this.quality = 1;
     this.width = 1; this.height = 1;
-    this.effects = [];
+    this._msaa = null;
+    this._shadowSize = 0;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
@@ -285,6 +449,9 @@ export class StageRenderer {
     this.composer = null;
     this.bloomPass = null;
     this.smaaPass = null;
+    this.aoPass = null;
+    this.dofPass = null;
+    this._volBoost = 1;
     this._mist = 0.6;
     this._sunDirW = new THREE.Vector3(-0.42, 0.52, 0.74).normalize();
     this.envRT = null;
@@ -323,24 +490,51 @@ export class StageRenderer {
   }
 
   _buildComposer() {
-    const r = this.renderer, w = this.width, h = this.height;
+    const r = this.renderer, w = this.width, h = this.height, q = this.quality, ultra = q >= 2;
     if (this.composer) {
-      this.composer.renderTarget1.dispose(); this.composer.renderTarget2.dispose();
+      for (const p of this.composer.passes) {
+        if (p === this.grade || !p.dispose) continue;
+        try { p.dispose(); } catch (e) {}
+      }
+      this.composer.dispose();
       this.composer = null;
     }
-    const composer = this.composer = new EffectComposer(r);
-    composer.setPixelRatio(this.pixelRatio);
+    this.aoPass = null; this.dofPass = null; this.bloomPass = null; this.smaaPass = null; this.volPass = null;
+    this._msaa = ultra;
+    const bw = Math.max(1, Math.round(w * this.pixelRatio)), bh = Math.max(1, Math.round(h * this.pixelRatio));
+    let rt;
+    if (ultra) {
+      rt = new THREE.WebGLRenderTarget(bw, bh, {
+        type: THREE.HalfFloatType, format: THREE.RGBAFormat, samples: 4,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false,
+      });
+      rt.texture.name = 'composerMsaa';
+    }
+    const composer = this.composer = new EffectComposer(r, rt);
     composer.setSize(w, h);
     composer.addPass(new RenderPass(this.scene, this.camera));
+
+    if (ultra) {
+      const ao = this.aoPass = new TougeGTAOPass(this.scene, this.camera, bw, bh);
+      ao.output = 0;
+      ao.blendIntensity = 0.88;
+      ao.updateGtaoMaterial({ radius: 1.1, distanceExponent: 1.35, thickness: 1.25, distanceFallOff: 0.9, scale: 1.0, samples: 16, screenSpaceRadius: false });
+      ao.updatePdMaterial({ lumaPhi: 8, depthPhi: 2.2, normalPhi: 2.6, radius: 5, radiusExponent: 2, rings: 2, samples: 16 });
+      composer.addPass(ao);
+    }
 
     this.volPass = new ShaderPass(VolumetricShader);
     composer.addPass(this.volPass);
 
     const bloom = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.62, 1.0);
     composer.addPass(bloom);
+    if (ultra) {
+      this.dofPass = new ShaderPass(DofShader);
+      composer.addPass(this.dofPass);
+    }
     composer.addPass(new OutputPass());
     this.grade.uniforms.uAspect.value = w / Math.max(1, h);
-    this.grade.uniforms.uRes.value.set(w, h);
+    this.grade.uniforms.uRes.value.set(bw, bh);
     this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     composer.addPass(this.grade);
     try {
@@ -351,40 +545,52 @@ export class StageRenderer {
   }
 
   _applyQuality() {
-    const q = this.quality;
+    const q = this.quality, ultra = q >= 2;
     const R = this.reflection;
+    if (this.width > 2 && this.composer && this._msaa !== ultra) { this._buildComposer(); return; }
     if (this.bloomPass) {
-      this.bloomPass.threshold = q === 2 ? 0.86 : 1.0;
-      this.bloomPass.strength = (q === 2 ? 0.48 : (q === 1 ? 0.34 : 0)) * (this.bloomBase ?? 1);
-      this.bloomPass.radius = q === 2 ? 0.84 : 0.62;
+      this.bloomPass.threshold = ultra ? 0.88 : 1.0;
+      this.bloomPass.strength = (ultra ? 0.50 : (q === 1 ? 0.34 : 0)) * (this.bloomBase ?? 1);
+      this.bloomPass.radius = ultra ? 0.85 : 0.62;
       this.bloomPass.enabled = q >= 1;
       this.bloomPass.visible = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q >= 1;
     if (this.grade) {
+      const gu = this.grade.uniforms, m = this.mode;
       this.grade.enabled = q >= 1;
-      this.grade.uniforms.uGrain.value = q === 2 ? 0.026 : 0.020;
-      this.grade.uniforms.uAberration.value = q === 2 ? 0.85 : 0.38;
-      this.grade.uniforms.uStreak.value = q === 2 ? 1.35 : 0.70;
+      gu.uGrain.value = ultra ? 0.026 : 0.020;
+      gu.uAberration.value = ultra ? 0.85 : 0.38;
+      gu.uStreak.value = ultra ? 1.35 : 0.70;
+      gu.uClarity.value = ultra ? 0.42 : 0;
+      if (m) {
+        const g = m.grade;
+        gu.uSat.value = g.sat * (ultra ? 1.07 : 1.0);
+        gu.uContrast.value = (g.contrast ?? 1.045) + (ultra ? 0.045 : 0.0);
+        gu.uVig.value = Math.max(0.5, (g.vig ?? 0.76) - (ultra ? 0.07 : 0.0));
+      }
     }
     if (this.volPass) {
       this.volPass.enabled = q >= 1;
-      this.volPass.uniforms.uMist.value = (this._mist ?? 0.6) * (q === 2 ? 1.35 : 1.0);
+      this.volPass.uniforms.uMist.value = (this._mist ?? 0.6) * (ultra ? 1.45 : 1.0);
     }
+    this._volBoost = ultra ? 1.55 : 1.0;
     this.renderer.shadowMap.enabled = true;
     if (this.sun) {
       this.sun.castShadow = true;
-      const size = q === 2 ? 2048 : (q === 1 ? 1024 : 512);
+      const size = ultra ? 2048 : (q === 1 ? 1024 : 512);
       if (this._shadowSize !== size) {
         if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
         this._shadowSize = size;
       }
       this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.radius = ultra ? 2.6 : 2.2;
+      this.sun.shadow.normalBias = ultra ? 0.065 : 0.09;
     }
-    shared.uReflBoost.value = q === 2 ? 1 : 0;
+    shared.uReflBoost.value = ultra ? 1 : 0;
     if (R) {
-      R.scale = q === 2 ? 1.0 : (q === 1 ? 0.40 : 0.30);
-      R.every = q === 2 ? 1 : (q === 1 ? 2 : 4);
+      R.scale = ultra ? 1.0 : (q === 1 ? 0.40 : 0.30);
+      R.every = ultra ? 1 : (q === 1 ? 2 : 4);
       if (this.width > 2) this._sizeReflection();
     }
   }
@@ -407,13 +613,10 @@ export class StageRenderer {
     this.rim.color.set(m.rim.color); this.rim.intensity = m.rim.intensity;
     this.rim.position.set(-m.sun.offset[0] * 0.9, 12, -24);
     const gu = this.grade.uniforms;
-    gu.uSat.value = m.grade.sat;
     gu.uShadowTint.value.set(m.grade.shadow[0], m.grade.shadow[1], m.grade.shadow[2]);
     gu.uHighTint.value.set(m.grade.high[0], m.grade.high[1], m.grade.high[2]);
     const lift = m.grade.lift || [0.004, 0.008, 0.010];
     gu.uLift.value.set(lift[0], lift[1], lift[2]);
-    gu.uContrast.value = m.grade.contrast ?? 1.045;
-    gu.uVig.value = m.grade.vig ?? 0.76;
     this.bloomBase = m.bloom ?? 1.0;
     this._mist = m.mistScale != null ? m.mistScale : 0.6;
     this._sunDirW.set(m.sky.sunDir[0], m.sky.sunDir[1], m.sky.sunDir[2]).normalize();
@@ -488,7 +691,7 @@ export class StageRenderer {
     R.matrix.multiply(rc.matrixWorldInverse);
     shared.uReflMatrix.value.copy(R.matrix);
     shared.uReflOrigin.value.set(R.ox, R.planeY, R.oz);
-    shared.uReflParams.value.set(R.strength, 1 / R.w, 1 / R.h, R.planeY);
+    shared.uReflParams.value.set(R.enabled ? R.strength : 0, 1 / R.w, 1 / R.h, R.planeY);
   }
 
   initProbe() {
@@ -549,6 +752,8 @@ export class StageRenderer {
       this.composer.setSize(w, h);
       this.grade.uniforms.uAspect.value = w / Math.max(1, h);
     }
+    const bw = Math.max(1, Math.round(w * this.pixelRatio)), bh = Math.max(1, Math.round(h * this.pixelRatio));
+    this.grade.uniforms.uRes.value.set(bw, bh);
     if (this.volPass) this.volPass.uniforms.uAspect.value = w / Math.max(1, h);
     this._sizeReflection();
   }
@@ -578,8 +783,19 @@ export class StageRenderer {
         const inv = 1 / Math.max(0.35, -_rawSun.z);
         vu.uSun.value.set(_rawSun.x * inv * 0.5 + 0.5, _rawSun.y * inv * 0.5 + 0.5);
         const facing = Math.min(1, Math.max(0, -_rawSun.z * 2.2));
-        vu.uStrength.value = 0.34 * facing * (0.35 + 0.65 * (this._mist ?? 0.6));
+        vu.uStrength.value = 0.34 * facing * (0.35 + 0.65 * (this._mist ?? 0.6)) * this._volBoost;
       } else vu.uStrength.value = 0;
+    }
+    if (this.dofPass && this.aoPass) {
+      const du = this.dofPass.uniforms;
+      const bw = Math.max(1, this.width * this.pixelRatio), bh = Math.max(1, this.height * this.pixelRatio);
+      du.tDepth.value = this.aoPass.depthTexture;
+      du.uTexel.value.set(1 / bw, 1 / bh);
+      du.uNear.value = this.camera.near;
+      du.uFar.value = this.camera.far;
+      du.uEnd.value = 108;
+      du.uStart.value = 18;
+      du.uMaxBlur.value = 2.8 * Math.max(0.5, bh / 720);
     }
     this.renderer.info.reset();
     this.composer.render(dt);

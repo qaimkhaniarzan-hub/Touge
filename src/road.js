@@ -38,7 +38,6 @@ const CELL = 30;
 const GRID_STRIDE = 2;
 export const ROADBED_HALF = 5.2;
 export const ROADBED_DROP = 0.18;
-const _near = {};
 const _sf = {};
 
 const _bd = { lo: 0, hi: 0 };
@@ -395,32 +394,6 @@ export class RoadPath {
     h += (this._vn2(nx * 0.031 + 3.3, nz * 0.031 + 8.1) - 0.5) * 4.2;
     h += (this._vn2(nx * 0.09 + 1.7, nz * 0.09 + 2.2) - 0.5) * 0.85;
     return h;
-  }
-
-  nearest(x, z, out = _near) {
-    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
-    let best = -1, bd2 = 1e9;
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const arr = this._grid.get(this._cellKey(cx + dx, cz + dz));
-        if (!arr) continue;
-        for (let n = 0; n < arr.length; n++) {
-          const i = arr[n];
-          const ddx = this.x[i] - x, ddz = this.z[i] - z;
-          const d2 = ddx * ddx + ddz * ddz;
-          if (d2 < bd2) { bd2 = d2; best = i; }
-        }
-      }
-    }
-    if (best < 0) return null;
-    const s = best * this.ds;
-    const h = this.h[best], ch = Math.cos(h), sh = Math.sin(h);
-    const d = (x - this.x[best]) * (-ch) + (z - this.z[best]) * sh;
-
-    const along = (x - this.x[best]) * sh + (z - this.z[best]) * ch;
-    out.s = s; out.x = this.x[best]; out.z = this.z[best]; out.y = this.y[best] - this.g[best] * along;
-    out.h = h; out.k = this.k[best]; out.d = d; out.dist = Math.abs(d);
-    return out;
   }
 
   _locateAt(i, x, z, out) {

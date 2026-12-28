@@ -463,8 +463,6 @@ export class WorldStreamer {
     }
   }
 
-  _frameAt(s, out) { return this.road.frameAt(s, out); }
-
   _initTerrain() {
     this.terrainGroup = new THREE.Group(); this.terrainGroup.name = 'terrainTiles';
     this.group.add(this.terrainGroup);
@@ -880,45 +878,72 @@ export class WorldStreamer {
     {
       const GUARD_MAG = 4.27;
       const prof = [[0.0, 0.0], [0.08, 0.05], [0.22, 0.082], [0.36, 0.058], [0.5, 0.014], [0.64, 0.058], [0.78, 0.082], [0.92, 0.05], [1.0, 0.0]];
-      const stepS = 1.0;
+      const stepS = 1.0, EXT = 4;
       const rows = Math.ceil(CHUNK / stepS);
-      const rowS = [], rowSide = [];
-      for (let r = -1; r <= rows + 1; r++) { const s = c0 + r * stepS; rowS.push(s); rowSide.push(road.valleySide(s) > 0 ? 1 : -1); }
-      const nR = rowS.length, nC = prof.length;
-      const runs = [];
-      let r0 = 0;
-      for (let r = 1; r <= nR; r++) {
-        if (r === nR || rowSide[r] !== rowSide[r0]) {
-          if (r - r0 >= 3) runs.push([r0, r - 1, rowSide[r0]]);
-          r0 = r;
-        }
+      const rLo = -EXT - 2, rHi = rows + EXT + 2, span = rHi - rLo + 1;
+      const idxOf = (r) => r - rLo;
+      const rowS = new Array(span), sideAt = new Int8Array(span), cov = new Int8Array(span), prevD = new Int16Array(span), nextD = new Int16Array(span);
+      for (let i = 0; i < span; i++) {
+        const s = c0 + (rLo + i) * stepS;
+        rowS[i] = s;
+        sideAt[i] = road.valleySide(s) > 0 ? 1 : -1;
       }
+      const nC = prof.length;
       const pos = [], uv = [], idx = [];
       const postXf = [], reflXf = [];
       const f = {};
-      for (const [ra, rb, side] of runs) {
-        const base = pos.length / 3;
-        const nr = rb - ra + 1;
-        for (let r = ra; r <= rb; r++) {
-          const s = rowS[r]; road.frameAt(s, f);
-          for (let j = 0; j < nC; j++) {
-            const fy = prof[j][0], bulge = prof[j][1];
-            const d = side * (GUARD_MAG - bulge);
-            pos.push(f.x + f.rx * d, f.y + 0.40 + fy * 0.33, f.z + f.rz * d);
-            uv.push(s * 0.4, fy);
+      const emitRow = (side, s, terminal) => {
+        road.frameAt(s, f);
+        for (let j = 0; j < nC; j++) {
+          const fy = prof[j][0], bulge = prof[j][1] * (terminal ? 0.5 : 1);
+          const d = side * (GUARD_MAG - bulge);
+          const hgt = terminal ? 0.045 + fy * 0.07 : 0.40 + fy * 0.33;
+          pos.push(f.x + f.rx * d, f.y + hgt, f.z + f.rz * d);
+          uv.push(s * 0.4, fy * (terminal ? 0.22 : 1));
+        }
+      };
+      for (const side of [-1, 1]) {
+        let last = -1e9;
+        for (let i = 0; i < span; i++) {
+          if (sideAt[i] === side) last = i;
+          prevD[i] = last;
+        }
+        last = 1e9;
+        for (let i = span - 1; i >= 0; i--) {
+          if (sideAt[i] === side) last = i;
+          nextD[i] = last;
+        }
+        for (let i = 0; i < span; i++) cov[i] = (i - prevD[i] <= EXT || nextD[i] - i <= EXT) ? 1 : 0;
+        let i = 0;
+        while (i < span) {
+          if (!cov[i]) { i++; continue; }
+          let j = i;
+          while (j + 1 < span && cov[j + 1]) j++;
+          const e0 = Math.max(i, idxOf(-1)), e1 = Math.min(j, idxOf(rows + 1));
+          if (e1 - e0 >= 1) {
+            const base = pos.length / 3;
+            const outRows = [];
+            const startInside = i >= idxOf(2);
+            const endInside = j <= idxOf(rows - 2);
+            if (startInside) outRows.push([rowS[e0] - stepS, true]);
+            for (let k = e0; k <= e1; k++) outRows.push([rowS[k], false]);
+            if (endInside) outRows.push([rowS[e1] + stepS, true]);
+            for (let q = 0; q < outRows.length; q++) emitRow(side, outRows[q][0], outRows[q][1]);
+            for (let r = 0; r < outRows.length - 1; r++) for (let q = 0; q < nC - 1; q++) {
+              const a = base + r * nC + q, b = a + 1, c = a + nC, d = c + 1;
+              if (side < 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+            }
+            const sA = rowS[e0], sB = rowS[e1];
+            for (let s = sA + 0.35; s <= sB - 0.05; s += 4) {
+              road.frameAt(s, f);
+              postXf.push(f.x + f.rx * side * (GUARD_MAG + 0.075), f.y + 0.27, f.z + f.rz * side * (GUARD_MAG + 0.075), f.h);
+            }
+            for (let s = sA + 1.2; s <= sB - 0.4; s += 16) {
+              road.frameAt(s, f);
+              reflXf.push(f.x + f.rx * side * (GUARD_MAG - 0.085), f.y + 0.62, f.z + f.rz * side * (GUARD_MAG - 0.085), f.h);
+            }
           }
-        }
-        for (let r = 0; r < nr - 1; r++) for (let j = 0; j < nC - 1; j++) {
-          const a = base + r * nC + j, b = a + 1, c = a + nC, d = c + 1;
-          if (side < 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
-        }
-        for (let s = rowS[ra] + 0.4; s <= rowS[rb] - 0.1; s += 4) {
-          road.frameAt(s, f);
-          postXf.push(f.x + f.rx * side * (GUARD_MAG + 0.075), f.y + 0.27, f.z + f.rz * side * (GUARD_MAG + 0.075), f.h);
-        }
-        for (let s = rowS[ra] + 1.6; s <= rowS[rb] - 0.4; s += 16) {
-          road.frameAt(s, f);
-          reflXf.push(f.x + f.rx * side * (GUARD_MAG - 0.085), f.y + 0.62, f.z + f.rz * side * (GUARD_MAG - 0.085), f.h);
+          i = j + 1;
         }
       }
       if (pos.length) {
@@ -1343,9 +1368,12 @@ export class WorldStreamer {
       const f = {};
       const trees = [];
       const addTree = (s, d, height, widthMul = 1) => {
+        const crown = 0.30 * height * widthMul;
+        const sign = d < 0 ? -1 : 1;
+        const ad = Math.max(Math.abs(d), 5.0 + crown);
         road.frameAt(s, f);
-        const g0 = sampleGround(d, f);
-        if (g0.dist < 6.4 || groundSlope(g0.x, g0.z) > 0.86) return false;
+        const g0 = sampleGround(sign * ad, f);
+        if (g0.dist < 4.85 + crown * 0.9 || groundSlope(g0.x, g0.z) > 0.86) return false;
         trees.push({ x: g0.x, y: g0.y - 0.28, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.07, tz: (rng() - 0.5) * 0.07 });
         return true;
       };
@@ -1404,9 +1432,12 @@ export class WorldStreamer {
       if (sakuraMode || fujiMode) {
         const sk = [];
         const addSakura = (s, d, height, widthMul = 1) => {
+          const crown = 0.58 * height * widthMul;
+          const sign = d < 0 ? -1 : 1;
+          const ad = Math.max(Math.abs(d), 5.5 + crown * 0.62);
           road.frameAt(s, f);
-          const g0 = sampleGround(d, f);
-          if (g0.dist < 6.15 || groundSlope(g0.x, g0.z) > 0.86) return false;
+          const g0 = sampleGround(sign * ad, f);
+          if (g0.dist < 5.2 + crown * 0.55 || groundSlope(g0.x, g0.z) > 0.86) return false;
           sk.push({ x: g0.x, y: g0.y - 0.14, z: g0.z, h: height, w: widthMul, rot: rng() * 6.28, tx: (rng() - 0.5) * 0.08, tz: (rng() - 0.5) * 0.08 });
           return true;
         };
