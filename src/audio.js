@@ -8,7 +8,7 @@ export class GameAudio {
     this.levels = { engine: 0, screech: 0, wind: 0 };
     this.rain = new Audio('assets/audio/ambient-rain.mp3');
     this.rain.loop = true; this.rain.preload = 'auto'; this.rain.volume = 0.3;
-    this.brakeBuf = null; this.brakeSrc = null; this.brakeGain = null; this.brakeLoading = false;
+    this.brakeGain = null; this.brakeNodes = null;
   }
 
   ensure() {
@@ -49,7 +49,7 @@ export class GameAudio {
       const sG = this.sG = ctx.createGain(); sG.gain.value = 0.0001;
       sN.connect(sBp); sBp.connect(sG); sG.connect(this.synthBus);
 
-      this.loadBrake();
+      this.buildBrake();
       this.ready = true;
       return true;
     } catch (e) { console.warn('audio init failed', e); return false; }
@@ -85,9 +85,9 @@ export class GameAudio {
         numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [1, 1, 1],
         processorOptions: { ...cfg, cylinders: cfg.cylinderCount },
       });
-      const gi = ctx.createGain(); gi.gain.value = 0.025;
-      const gb = ctx.createGain(); gb.gain.value = 0.04;
-      const go = ctx.createGain(); go.gain.value = 0.045;
+      const gi = ctx.createGain(); gi.gain.value = 0.032;
+      const gb = ctx.createGain(); gb.gain.value = 0.052;
+      const go = ctx.createGain(); go.gain.value = 0.058;
       const out = ctx.createGain(); out.gain.value = 1.0;
       node.connect(gi, 0); node.connect(gb, 1); node.connect(go, 2);
       gi.connect(out); gb.connect(out); go.connect(out);
@@ -103,35 +103,32 @@ export class GameAudio {
     }).catch(() => { this.engineLoading = false; });
   }
 
-  loadBrake() {
-    if (this.brakeLoading || this.brakeBuf) return;
-    this.brakeLoading = true;
+  buildBrake() {
     const ctx = this.ctx;
-    fetch('assets/audio/brake-squeal.mp3').then((r) => r.arrayBuffer()).then((ab) => ctx.decodeAudioData(ab)).then((buf) => {
-      const sr = buf.sampleRate;
-      const len = Math.min(buf.length, Math.floor(sr * 0.5));
-      const fade = Math.min(Math.floor(sr * 0.035), Math.max(0, buf.length - len));
-      const out = ctx.createBuffer(buf.numberOfChannels, len, sr);
-      for (let c = 0; c < buf.numberOfChannels; c++) {
-        const src = buf.getChannelData(c), dst = out.getChannelData(c);
-        for (let i = 0; i < len; i++) {
-          if (i < fade) { const t = i / fade; dst[i] = src[len + i] * (1 - t) + src[i] * t; }
-          else dst[i] = src[i];
-        }
-      }
-      this.brakeBuf = out;
-      this.ensureBrake();
-    }).catch(() => {});
-  }
+    const out = this.brakeGain = ctx.createGain(); out.gain.value = 0.0001; out.connect(this.synthBus);
+    const pre = ctx.createGain(); pre.gain.value = 1;
+    const am = ctx.createGain(); am.gain.value = 0.62;
+    pre.connect(am); am.connect(out);
 
-  ensureBrake() {
-    if (this.brakeSrc || !this.brakeBuf || !this.ctx) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.brakeBuf; src.loop = true;
-    const g = this.ctx.createGain(); g.gain.value = 0.0001;
-    src.connect(g); g.connect(this.synthBus);
-    src.start();
-    this.brakeSrc = src; this.brakeGain = g;
+    const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 1380;
+    const o2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 2070;
+    const g1 = ctx.createGain(); g1.gain.value = 0.5;
+    const g2 = ctx.createGain(); g2.gain.value = 0.2;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1760; bp.Q.value = 1.5;
+    const tone = ctx.createGain(); tone.gain.value = 0.55;
+    o1.connect(g1); g1.connect(bp); o2.connect(g2); g2.connect(bp); bp.connect(tone); tone.connect(pre);
+
+    const n = ctx.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;
+    const nbp = ctx.createBiquadFilter(); nbp.type = 'bandpass'; nbp.frequency.value = 2620; nbp.Q.value = 18;
+    const ng = ctx.createGain(); ng.gain.value = 0.55;
+    n.connect(nbp); nbp.connect(ng); ng.connect(pre);
+
+    const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 34;
+    const lfoG = ctx.createGain(); lfoG.gain.value = 0.38;
+    lfo.connect(lfoG); lfoG.connect(am.gain);
+
+    o1.start(); o2.start(); n.start(); lfo.start();
+    this.brakeNodes = { o1, o2, bp, nbp, lfo, am, pre };
   }
 
   syncRain() {
@@ -158,7 +155,6 @@ export class GameAudio {
 
   update(s, dt) {
     if (!this.ready || !this.started || this.ctx.state !== 'running') return;
-    this.ensureBrake();
     const t = this.ctx.currentTime;
     const rpm = clamp(s.rpm || 900, 700, 8600);
     const thr = clamp(s.throttle || 0, 0, 1);
@@ -173,7 +169,7 @@ export class GameAudio {
       if (this.engineRpmParam) this.engineRpmParam.setTargetAtTime(rpm, t, 0.03);
       if (this.engineThrottleParam) this.engineThrottleParam.setTargetAtTime(thr, t, 0.03);
       if (this.engineOut) this.engineOut.gain.setTargetAtTime((s.reverse ? 0.75 : 1) * (0.6 + thr * 0.2 + (rpm / 8600) * 0.2), t, 0.05);
-      if (this.engineGains) this.engineGains.outlet.gain.setTargetAtTime(cyl === 6 ? 0.03 : 0.045, t, 0.05);
+      if (this.engineGains) this.engineGains.outlet.gain.setTargetAtTime(cyl === 6 ? 0.038 : 0.058, t, 0.05);
     }
 
     const scr = clamp(slip, 0, 1.25);
@@ -182,10 +178,17 @@ export class GameAudio {
 
     this.wG.gain.setTargetAtTime(clamp(speed / 42, 0, 1.2) * 0.11, t, 0.08);
     this.sG.gain.setTargetAtTime(clamp(speed / 30, 0, 1.1) * 0.075 + scr * 0.04, t, 0.06);
-    if (this.brakeGain) {
+    if (this.brakeGain && this.brakeNodes) {
       const brk = s.reverse ? 0 : clamp(s.brake || 0, 0, 1);
       const amt = brk * clamp(speed / 1.5, 0, 1);
-      this.brakeGain.gain.setTargetAtTime(amt > 0.02 ? 0.0001 + amt * 0.22 : 0.0001, t, amt > 0.02 ? 0.025 : 0.05);
+      const bn = this.brakeNodes;
+      const f = 1220 + Math.min(speed, 34) * 13;
+      bn.o1.frequency.setTargetAtTime(f, t, 0.04);
+      bn.o2.frequency.setTargetAtTime(f * 1.5, t, 0.04);
+      bn.bp.frequency.setTargetAtTime(f * 1.28, t, 0.05);
+      bn.nbp.frequency.setTargetAtTime(f * 1.9, t, 0.05);
+      bn.lfo.frequency.setTargetAtTime(18 + speed * 1.1, t, 0.06);
+      this.brakeGain.gain.setTargetAtTime(amt > 0.02 ? 0.0001 + amt * 0.2 : 0.0001, t, amt > 0.02 ? 0.03 : 0.06);
     }
     this.levels = { engine: this.engineOut ? +this.engineOut.gain.value.toFixed(2) : 0, screech: scr, wind: speed };
   }
