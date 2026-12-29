@@ -404,10 +404,10 @@ function syncReflection(dt) {
   const tier = effTier();
   const ultra = tier === 2;
   R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
-  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 0.94 : 1.0);
+  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 0.92 : 1.0);
   R.enabled = reflMul > 0 && tier >= 1;
   shared.uReflParams.value.x = R.enabled ? R.strength : 0;
-  shared.uReflBoost.value = ultra ? 0.62 : 0;
+  shared.uReflBoost.value = ultra ? 0.55 : 0;
   if (P.enabled && P.ready) {
     P.timer += dt;
     const interval = ultra ? 0.4 : 0.9;

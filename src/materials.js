@@ -235,7 +235,7 @@ ${NOISE_GLSL}`)
       float dc = length(vReflW.xz - uReflOrigin.xz);
       float dy = abs(vReflW.y - uReflParams.w);
       float rFade = (1.0 - smoothstep(19.0, 46.0, dc)) * (1.0 - smoothstep(0.10, 1.15, dy));
-      float wetN = g_puddle * 1.0 + g_wet * 0.50 + g_tar * g_wet * 0.55 + g_paint * g_wet * 0.28 + g_trk * g_wet * 0.20;
+      float wetN = g_puddle * 1.0 + g_wet * 0.28 + g_tar * g_wet * 0.42 + g_paint * g_wet * 0.22 + g_trk * g_wet * 0.14;
       wetN *= (1.0 - g_edge * 0.85) * (1.0 - g_petal * 0.72) * (1.0 - g_halo * 0.2);
       float boost = clamp(uReflBoost, 0.0, 1.0);
       float Fw = 0.035 + 0.965 * pow(1.0 - NdotV, mix(3.4, 2.55, boost));
@@ -277,7 +277,7 @@ ${NOISE_GLSL}`)
     }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v14';
+  mat.customProgramCacheKey = () => 'touge-road-v15';
   return mat;
 }
 
