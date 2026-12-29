@@ -238,7 +238,7 @@ export class StageRenderer {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.80;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
 
     r.debug.checkShaderErrors = false;
@@ -354,22 +354,22 @@ export class StageRenderer {
     const q = this.quality;
     const R = this.reflection;
     if (this.bloomPass) {
-      this.bloomPass.threshold = q === 2 ? 0.92 : 1.0;
-      this.bloomPass.strength = (q === 2 ? 0.40 : (q === 1 ? 0.34 : 0)) * (this.bloomBase ?? 1);
-      this.bloomPass.radius = q === 2 ? 0.76 : 0.62;
+      this.bloomPass.threshold = q === 2 ? 0.86 : 1.0;
+      this.bloomPass.strength = (q === 2 ? 0.48 : (q === 1 ? 0.34 : 0)) * (this.bloomBase ?? 1);
+      this.bloomPass.radius = q === 2 ? 0.84 : 0.62;
       this.bloomPass.enabled = q >= 1;
       this.bloomPass.visible = q >= 1;
     }
     if (this.smaaPass) this.smaaPass.enabled = q >= 1;
     if (this.grade) {
       this.grade.enabled = q >= 1;
-      this.grade.uniforms.uGrain.value = q === 2 ? 0.010 : 0.014;
-      this.grade.uniforms.uAberration.value = q === 2 ? 0.08 : 0.12;
-      this.grade.uniforms.uStreak.value = q === 2 ? 0.18 : 0.10;
+      this.grade.uniforms.uGrain.value = q === 2 ? 0.026 : 0.020;
+      this.grade.uniforms.uAberration.value = q === 2 ? 0.85 : 0.38;
+      this.grade.uniforms.uStreak.value = q === 2 ? 1.35 : 0.70;
     }
     if (this.volPass) {
       this.volPass.enabled = q >= 1;
-      this.volPass.uniforms.uMist.value = (this._mist ?? 0.6) * (q === 2 ? 1.15 : 1.0);
+      this.volPass.uniforms.uMist.value = (this._mist ?? 0.6) * (q === 2 ? 1.35 : 1.0);
     }
     this.renderer.shadowMap.enabled = true;
     if (this.sun) {

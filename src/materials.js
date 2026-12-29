@@ -229,7 +229,7 @@ ${NOISE_GLSL}`)
     float gloss = g_puddle * (0.95 + 0.55 * uWet) + g_wet * 0.18 + g_tar * g_wet * 0.45 + g_paint * 0.32;
     reflectedLight.indirectSpecular *= max(0.0, 1.0 + gloss * (0.50 + grazing * 0.80) - g_halo * 0.14 - g_edge * 0.42 - g_petal * 0.30);
     reflectedLight.indirectSpecular += vec3(0.80, 0.90, 1.0) * grazing * (g_puddle * 0.06 + g_wet * 0.02) * (0.45 + 0.55 * uWet);
-    if (uReflParams.x > 0.001 && uReflParams.y > 0.0 && uReflParams.z > 0.0) {
+    if (uReflParams.x > 0.001) {
       vec4 rc = uReflMatrix * vec4(vReflW, 1.0);
       vec2 ruv = rc.xy / max(rc.w, 0.0001);
       float dc = length(vReflW.xz - uReflOrigin.xz);
@@ -277,7 +277,7 @@ ${NOISE_GLSL}`)
     }
   }`);
   };
-  mat.customProgramCacheKey = () => 'touge-road-v15';
+  mat.customProgramCacheKey = () => 'touge-road-v14';
   return mat;
 }
 

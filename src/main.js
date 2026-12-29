@@ -71,9 +71,9 @@ const IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 const keys = Object.create(null);
 
 const CAMS = [
-  { back: 3.55, height: 1.50, look: 4.2, lookUp: 0.84, fov: 51, side: 1.0, fovAdd: 9 },
-  { back: 3.15, height: 1.16, look: 3.4, lookUp: 0.74, fov: 55, side: 0.72, fovAdd: 9 },
-  { bumper: true, fov: 62, fovAdd: 8 },
+  { back: 4.45, height: 1.74, look: 4.6, lookUp: 0.82, fov: 54, side: 1.0, fovAdd: 9 },
+  { back: 3.95, height: 1.34, look: 3.6, lookUp: 0.76, fov: 57, side: 0.72, fovAdd: 9 },
+  { bumper: true, fov: 64, fovAdd: 8 },
 ];
 const camState = {
   mode: 0, pos: new THREE.Vector3(0, 3, -8), look: new THREE.Vector3(0, 1, 0),
@@ -247,11 +247,12 @@ async function boot() {
   requestAnimationFrame(frame);
   loadR34().then((asset) => {
     cars.r34 = asset;
+    asset.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
     scene.add(asset.root);
     asset.root.visible = activeCar === 'r34';
     if (stage.reflection && stage.reflection.hide) stage.reflection.hide.push(asset.root);
     if (stage.probe && stage.probe.hide) stage.probe.hide.push(asset.root);
-    if (stage.probe && stage.probe.ready) applyProbeToCars(stage.probe.texture);
+    if (stage.probe && stage.probe.ready) applyProbeToCars();
     const r34Button = document.getElementById('carR34Btn');
     if (r34Button) r34Button.disabled = false;
     if (savedCar === 'r34' && state === 'title' && activeCar === 'ae86') setCar('r34');
@@ -359,8 +360,7 @@ async function warmupRender() {
   applyHeroCamera(0);
 }
 
-function applyProbeToCars(tex) {
-
+function applyProbeToCars() {
   for (const id of ['ae86', 'r34']) {
     const c = cars[id]; if (!c) continue;
     c.root.traverse((o) => {
@@ -370,7 +370,7 @@ function applyProbeToCars(tex) {
         if (m && m.isMeshStandardMaterial && !m.userData.probeApplied) {
           m.userData.probeApplied = true;
           m.userData.baseEnvIntensity = m.envMapIntensity;
-          m.envMap = tex;
+          m.envMap = stage.probe.texture;
           m.envMapIntensity = m.envMapIntensity * 1.18;
         }
       }
@@ -381,8 +381,6 @@ function applyProbeToCars(tex) {
 function setupReflections() {
   const R = stage.reflection;
   R.enabled = true;
-  R.hide = [cars.ae86.root];
-  if (cars.r34) R.hide.push(cars.r34.root);
   R.onHide = (on) => {
     world.setReflectionPass(on);
     weather.group.visible = !on;
@@ -392,7 +390,7 @@ function setupReflections() {
   };
   const P = stage.probe;
   const tex = stage.initProbe();
-  if (tex) applyProbeToCars(tex);
+  if (tex) applyProbeToCars();
   P.enabled = true;
   P.hide = [cars.ae86.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
   if (cars.r34) P.hide.push(cars.r34.root);
@@ -406,10 +404,10 @@ function syncReflection(dt) {
   const tier = effTier();
   const ultra = tier === 2;
   R.planeY = phys.roadY + 0.028; R.ox = phys.x; R.oz = phys.z;
-  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 1.15 : 1.0);
+  R.strength = (MODES[activeMode].refl ?? 1.0) * reflMul * (ultra ? 0.94 : 1.0);
   R.enabled = reflMul > 0 && tier >= 1;
   shared.uReflParams.value.x = R.enabled ? R.strength : 0;
-  shared.uReflBoost.value = ultra ? 1 : 0;
+  shared.uReflBoost.value = ultra ? 0.62 : 0;
   if (P.enabled && P.ready) {
     P.timer += dt;
     const interval = ultra ? 0.4 : 0.9;
@@ -648,6 +646,10 @@ function carTrailGain(id) {
   const g = trailGainOverride[id];
   return typeof g === 'number' ? g : (TRAIL_DEFAULT[id] ?? 0.75);
 }
+function setCarShadow(target, on) {
+  if (!target || !target.root) return;
+  target.root.traverse((o) => { if (o.isMesh) o.castShadow = !!on; });
+}
 function setCar(id) {
   if (!cars || !cars[id]) return;
   activeCar = id;
@@ -656,6 +658,7 @@ function setCar(id) {
   for (const k in cars) {
     const on = k === id;
     cars[k].root.visible = on;
+    setCarShadow(cars[k], on && garageOpen);
     if (on) {
       cars[k].steerVis = 0; cars[k].wheelSpin = 0; cars[k].rearSpin = 0;
       cars[k].rollS = 0; cars[k].pitchS = 0;
@@ -694,6 +697,7 @@ function toggleGarage(force) {
   garageOpen = on;
   document.body.classList.toggle('garage-open', on);
   ui.openGarage(on);
+  setCarShadow(car, on);
   if (on) {
     if (pausedGame) ui.showScreen('pauseScreen', false);
     if (studio) studio.show(car);
@@ -721,6 +725,7 @@ function wireUi() {
   on('garageClose', 'click', () => toggleGarage(false));
   on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 SELECTED', true, 1.1); });
   on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('R34 SELECTED', true, 1.1); });
+  document.querySelectorAll('.auto-quality-toggle').forEach((b) => b.addEventListener('click', () => setAutoQualityEnabled(!autoQuality)));
   document.querySelectorAll('.q-chip').forEach((b) => {
     b.addEventListener('click', () => {
       const p = clamp(parseInt(b.dataset.q, 10) || 0, 0, 2);
@@ -742,9 +747,13 @@ let autoQuality = true;
 const PRESET_TIER = [0, 1, 2];
 const PRESET_NAMES = ['LOW', 'NORMAL', 'ULTRA'];
 function effTier() {
-  const base = PRESET_TIER[qualityPreset];
-  if (base === 2) return 2;
-  return Math.max(0, base - qLevel);
+  return Math.max(0, PRESET_TIER[qualityPreset] - qLevel);
+}
+function setAutoQualityEnabled(on) {
+  autoQuality = !!on;
+  qualityTimer = 0;
+  qLevel = 0;
+  applyQualityLevel();
 }
 function detectStrongGpu() {
   try {
@@ -1125,12 +1134,13 @@ function frame(nowMs) {
   fpsEMA = lerp(fpsEMA, rawDt * 1000, 0.04);
   activeSeconds += rawDt;
   qualityTimer += rawDt;
-  if (!paused && autoQuality && qualityTimer > 3.0 && activeSeconds > 3.0) {
+  if (state === 'playing' && !paused && autoQuality && qualityTimer > 1.0 && activeSeconds > 1.0) {
     qualityTimer = 0;
-    const maxQ = qualityPreset === 2 ? 2 : 1;
-    if (fpsEMA > 23 && qLevel < maxQ) {
+    const maxSteps = qualityPreset === 2 ? 3 : 2;
+    if (fpsEMA > 18.6 && qLevel < maxSteps) {
       qLevel++;
       applyQualityLevel();
+      ui.toast(`AUTO QUALITY · ${PRESET_NAMES[effTier()]} · ${Math.round(stage.pixelRatio * 100)}%`, false, 1.15);
     }
   }
   frameCounter++;
@@ -1140,9 +1150,9 @@ function applyQualityLevel() {
   const dpr = window.devicePixelRatio || 1;
   const tier = effTier();
   let pr;
-  if (tier === 2) pr = qLevel <= 0 ? Math.min(dpr, 1.35) : (qLevel === 1 ? Math.min(dpr, 1) * 0.86 : Math.min(dpr, 1) * 0.72);
+  if (tier === 2) pr = Math.min(dpr, 1.35);
   else if (tier === 1) pr = Math.min(dpr, 1);
-  else pr = Math.min(dpr, 1) * (qLevel > 0 ? 0.72 : 0.85);
+  else pr = Math.min(dpr, 1) * (qLevel > PRESET_TIER[qualityPreset] ? 0.72 : 0.85);
   stage.setPixelRatio(pr);
   stage.setQuality(tier);
   if (stage.probe) {
@@ -1158,6 +1168,12 @@ function syncQualityUi() {
     const on = (parseInt(b.dataset.q, 10) || 0) === qualityPreset;
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('.auto-quality-toggle').forEach((b) => {
+    b.textContent = `AUTO ${autoQuality ? 'ON' : 'OFF'} · ${PRESET_NAMES[effTier()]}`;
+    b.classList.toggle('off', !autoQuality);
+    b.setAttribute('aria-pressed', autoQuality ? 'true' : 'false');
+    b.title = 'Step down when frame time exceeds 18.6 ms';
   });
 }
 
@@ -1203,7 +1219,6 @@ const api = {
     acc = 0;
   },
   setQuality(q) {
-    autoQuality = true;
     qualityPreset = clamp(Math.round(+q || 0), 0, 2);
     qLevel = 0; qualityTimer = 0; activeSeconds = 0;
     applyQualityLevel();
@@ -1240,7 +1255,7 @@ const api = {
     get camShift() { return camShift; },
     get titleTime() { return titleTime; },
     setTitleTime(v) { titleTime = +v || 0; },
-    setAutoQuality(v) { autoQuality = !!v; if (autoQuality && qLevel > 0) { qLevel = 0; applyQualityLevel(); } },
+    setAutoQuality(v) { setAutoQualityEnabled(v); },
     get quality() { return qLevel; },
     get preset() { return qualityPreset; },
     get tier() { return effTier(); },

@@ -117,11 +117,14 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 .mode-btn.is-active { border-color: var(--amber); background: rgba(9, 12, 13, 0.72); box-shadow: inset 3px 0 0 var(--amber); }
 .mode-btn.is-active .mode-num { color: var(--amber); }
 
-.quality-row { display: flex; align-items: center; gap: 6px; margin: -4px 0 16px; }
+.quality-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 16px; }
 .quality-label { margin-right: 4px; font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); }
 .q-chip { padding: 7px 11px; border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper-72); font: 700 10px/1 var(--font-d); letter-spacing: 0.14em; cursor: pointer; transition: border-color 0.2s, background 0.2s, color 0.2s; }
 .q-chip:hover { border-color: rgba(242, 240, 234, 0.42); color: var(--paper); }
 .q-chip.on { border-color: var(--amber); background: rgba(9, 12, 13, 0.72); color: var(--amber); }
+.auto-quality-toggle { min-height: 28px; margin-left: auto; padding: 6px 9px; border: 1px solid rgba(242, 240, 234, 0.2); border-radius: 2px; background: rgba(9, 12, 13, 0.5); color: var(--paper-72); font: 700 9px/1 var(--font-d); letter-spacing: 0.12em; white-space: nowrap; cursor: pointer; transition: border-color 0.2s, color 0.2s, background 0.2s; }
+.auto-quality-toggle:hover, .auto-quality-toggle[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+.auto-quality-toggle.off { border-color: rgba(242, 240, 234, 0.2); color: var(--paper-52); }
 .pause-quality { margin: 16px 0 0; }
 
 .loading-screen { position: fixed; inset: 0; z-index: 30; display: block; background: transparent; color: var(--paper); transition: opacity 0.7s ease, visibility 0.7s ease; }
@@ -408,6 +411,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <button class="q-chip" type="button" data-q="0">LOW</button>
       <button class="q-chip" type="button" data-q="1">NORMAL</button>
       <button class="q-chip" type="button" data-q="2">ULTRA</button>
+      <button class="auto-quality-toggle" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
     </div>
     <div class="start-cta">
       <button class="primary-btn" id="startBtn" type="button"><span class="btn-k">START DESCENT</span><span class="btn-arrow">&rarr;</span></button>
@@ -441,6 +445,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <button class="q-chip" type="button" data-q="0">LOW</button>
       <button class="q-chip" type="button" data-q="1">NORMAL</button>
       <button class="q-chip" type="button" data-q="2">ULTRA</button>
+      <button class="auto-quality-toggle" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
     </div>
     <div class="pause-actions">
       <button class="quiet-btn" id="pauseRestartBtn" type="button">RESTART RUN</button>
@@ -505,6 +510,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 <noscript><div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#0b0f11;color:#f2f0ea;font-family:Barlow,sans-serif">This game needs JavaScript enabled.</div></noscript>
 
-<script type="module" src="./dist/app.js?v=131"></script>
+<script type="module" src="./dist/app.js?v=135"></script>
 </body>
 </html>
