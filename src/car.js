@@ -281,7 +281,7 @@ export async function loadCar(manager) {
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
     const from = new THREE.Vector3(side * 0.49, 0.56, 1.98);
-    const to = new THREE.Vector3(side * 0.74, 0.02, 16);
+    const to = new THREE.Vector3(side * 0.49, 0.02, 16);
     const sl = new THREE.SpotLight(0xfff0d6, 26, 42, 0.52, 0.85, 1.4);
     sl.position.copy(from);
     sl.target.position.copy(to);

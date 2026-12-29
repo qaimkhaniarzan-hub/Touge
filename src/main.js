@@ -19,12 +19,35 @@ const stageEl = document.getElementById('stage');
 const stage = new StageRenderer(stageEl);
 stage.resize(window.innerWidth, window.innerHeight);
 window.addEventListener('resize', () => stage.resize(window.innerWidth, window.innerHeight));
+window.addEventListener('pointermove', (e) => {
+  if (photoMode && photoLookDragging && camState.freeCam) {
+    camState.freeCam.yaw -= e.movementX * 0.0032;
+    camState.freeCam.pitch = clamp(camState.freeCam.pitch - e.movementY * 0.0026, -1.35, 1.35);
+    return;
+  }
+  if (state !== 'title' || garageOpen) return;
+  menuPointerTargetX = clamp((e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2, -1, 1);
+  menuPointerTargetY = clamp((e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2, -1, 1);
+});
+window.addEventListener('pointerleave', () => { menuPointerTargetX = 0; menuPointerTargetY = 0; });
+stageEl.addEventListener('pointerdown', (e) => {
+  if (!photoMode || e.button !== 0) return;
+  photoLookDragging = true;
+  stageEl.setPointerCapture(e.pointerId);
+});
+window.addEventListener('pointerup', () => { photoLookDragging = false; });
 
 let ready = false;
 let state = 'title';
 let garageOpen = false;
 let debugPaused = false;
 let pausedGame = false;
+let photoMode = false;
+let photoLookDragging = false;
+let menuPointerX = 0;
+let menuPointerY = 0;
+let menuPointerTargetX = 0;
+let menuPointerTargetY = 0;
 let studio = null;
 let camShift = null;
 let titleTime = 0;
@@ -76,8 +99,11 @@ function heroPose(t, out) {
 }
 function applyHeroCamera(t) {
   const hp = heroPose(t, _hcam), cam = stage.camera;
-  cam.position.set(hp.px, hp.py, hp.pz);
-  cam.lookAt(hp.lx, hp.ly, hp.lz);
+  const rightX = -Math.cos(phys.yaw), rightZ = Math.sin(phys.yaw);
+  menuPointerX += (menuPointerTargetX - menuPointerX) * 0.08;
+  menuPointerY += (menuPointerTargetY - menuPointerY) * 0.08;
+  cam.position.set(hp.px + rightX * menuPointerX * 0.34, hp.py - menuPointerY * 0.18, hp.pz + rightZ * menuPointerX * 0.34);
+  cam.lookAt(hp.lx + rightX * menuPointerX * 0.18, hp.ly - menuPointerY * 0.1, hp.lz + rightZ * menuPointerX * 0.18);
   if (Math.abs(cam.fov - hp.fov) > 0.01) { cam.fov = hp.fov; cam.updateProjectionMatrix(); }
 }
 function renderTitle(dt) {
@@ -129,11 +155,10 @@ async function boot() {
 
   const bootT0 = performance.now();
   const bootLog = (window.__bootLog = {});
-  const [env, assets, carAsset, r34Asset] = await Promise.all([
+  const [env, assets, carAsset] = await Promise.all([
     stage.loadEnvironment(SKY_URL, manager),
     loadPropAssets(manager),
     loadCar(manager),
-    loadR34(manager),
   ]);
   bootLog.models = Math.round(performance.now() - bootT0);
   ui.setLoading('LOADING');
@@ -147,8 +172,8 @@ async function boot() {
   weather = new Weather(scene);
   smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
   trail = new TailTrail(scene);
-  cars = { ae86: carAsset, r34: r34Asset };
-  scene.add(carAsset.root, r34Asset.root);
+  cars = { ae86: carAsset };
+  scene.add(carAsset.root);
   audio = new GameAudio();
   phys = new CarPhysics();
   let savedCar = 'ae86';
@@ -210,6 +235,17 @@ async function boot() {
   state = 'title';
   lastTime = performance.now() / 1000;
   requestAnimationFrame(frame);
+  loadR34().then((asset) => {
+    cars.r34 = asset;
+    scene.add(asset.root);
+    asset.root.visible = activeCar === 'r34';
+    if (stage.probe && stage.probe.hide) stage.probe.hide.push(asset.root);
+    if (stage.probe && stage.probe.ready) applyProbeToCars(stage.probe.texture);
+    const r34Button = document.getElementById('carR34Btn');
+    if (r34Button) r34Button.disabled = false;
+    if (savedCar === 'r34' && state === 'title' && activeCar === 'ae86') setCar('r34');
+    ui.setStudioSpecs(activeCar, SPECS[activeCar]);
+  }).catch((e) => console.warn('R34 load failed', e));
 }
 
 async function warmupRender() {
@@ -345,7 +381,8 @@ function setupReflections() {
   const tex = stage.initProbe();
   if (tex) applyProbeToCars(tex);
   P.enabled = true;
-  P.hide = [cars.ae86.root, cars.r34.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
+  P.hide = [cars.ae86.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
+  if (cars.r34) P.hide.push(cars.r34.root);
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
 }
@@ -470,8 +507,34 @@ function setPaused(on) {
   lastTime = performance.now() / 1000;
   if (on) ui.toast('PAUSED', false, 0.9);
 }
+function togglePhotoMode(on = !photoMode) {
+  if (!ready || state !== 'playing' || garageOpen) return;
+  on = !!on;
+  if (photoMode === on) return;
+  photoMode = on;
+  photoLookDragging = false;
+  if (on) {
+    const dir = stage.camera.getWorldDirection(new THREE.Vector3());
+    camState.freeCam = {
+      px: stage.camera.position.x,
+      py: stage.camera.position.y,
+      pz: stage.camera.position.z,
+      yaw: Math.atan2(dir.x, dir.z),
+      pitch: Math.asin(clamp(dir.y, -1, 1)),
+    };
+  } else {
+    camState.freeCam = null;
+    camState.snap = true;
+  }
+  document.body.classList.toggle('photo-mode', on);
+  syncAudioMute();
+  lastTime = performance.now() / 1000;
+  ui.toast(on ? 'PHOTO MODE' : 'PHOTO MODE OFF', false, 1.2);
+}
+
 function quitToTitle() {
   if (!ready) return;
+  if (photoMode) togglePhotoMode(false);
   if (garageOpen) toggleGarage(false);
   pausedGame = false;
   document.body.classList.remove('is-paused');
@@ -539,11 +602,14 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'Enter' && state === 'title' && !garageOpen) { startRun(); return; }
   if (e.code === 'Escape') {
+    if (photoMode) { togglePhotoMode(false); return; }
     if (garageOpen) { toggleGarage(false); return; }
     if (pausedGame) { setPaused(false); return; }
     if (state === 'playing') { setPaused(true); return; }
     return;
   }
+  if (e.code === 'KeyF' && state === 'playing' && !garageOpen) { togglePhotoMode(); return; }
+  if (photoMode) return;
   if (e.code === 'KeyP') {
     if (garageOpen || state !== 'playing') return;
     setPaused(!pausedGame);
@@ -596,7 +662,7 @@ function setCar(id) {
 let muted = false;
 function syncAudioMute() {
 
-  const silent = muted || garageOpen || pausedGame || state === 'title';
+  const silent = muted || garageOpen || pausedGame || photoMode || state === 'title';
   if (audio) audio.setMuted(silent);
   const label = muted ? 'UNMUTE AUDIO' : 'MUTE AUDIO';
   const pm = document.getElementById('pauseMuteBtn');
@@ -638,6 +704,7 @@ function wireUi() {
   on('pauseRestartBtn', 'click', () => restartRun());
   on('pauseQuitBtn', 'click', () => quitToTitle());
   on('pauseMuteBtn', 'click', () => toggleMute());
+  on('photoExitBtn', 'click', () => togglePhotoMode(false));
   on('garageClose', 'click', () => toggleGarage(false));
   on('carAe86Btn', 'click', () => { setCar('ae86'); ui.toast('AE86 SELECTED', true, 1.1); });
   on('carR34Btn', 'click', () => { setCar('r34'); ui.toast('R34 SELECTED', true, 1.1); });
@@ -798,14 +865,32 @@ function updateCar(dt, input) {
   car.rollS = phys.roll || 0;
   car.pitchS = phys.pitch || 0;
   car.model.rotation.z = car.rollS;
-  car.model.rotation.x = car.pitchS;
-  car.model.position.y = heave + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
+  const pitch = car.pitchS * 1.28;
+  car.model.rotation.x = car.kind === 'r34' ? -pitch : pitch;
+  const pitchLift = Math.abs(Math.sin(pitch)) * 1.18;
+  car.model.position.y = heave + pitchLift + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
 
   car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
 
   const vis = { steer: phys.steer, vLong: phys.vLong, brake: t.brake, hand: t.hand, headlights: true };
   if (car.kind === 'r34') updateR34Visual(car, dt, vis);
   else updateCarVisual(car, dt, vis);
+}
+
+function updatePhotoCamera(dt) {
+  const c = camState.freeCam;
+  if (!photoMode || !c) return;
+  const fast = keys.ShiftLeft || keys.ShiftRight ? 3.2 : 1;
+  const step = 7.5 * fast * dt;
+  const cp = Math.cos(c.pitch);
+  const fx = Math.sin(c.yaw) * cp, fy = Math.sin(c.pitch), fz = Math.cos(c.yaw) * cp;
+  const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+  const forward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const vertical = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+  c.px += (fx * forward + rx * side) * step;
+  c.py += (fy * forward + vertical) * step;
+  c.pz += (fz * forward + rz * side) * step;
 }
 
 function updateCamera(dt) {
@@ -929,7 +1014,11 @@ function updateCamera(dt) {
     if (s >= 1) { camShift = null; cs.snap = false; }
     cam.fov = cs.fov; cam.updateProjectionMatrix();
   }
-  if (cs.freeCam) { cam.position.set(cs.freeCam.px, cs.freeCam.py, cs.freeCam.pz); cam.lookAt(cs.freeCam.lx, cs.freeCam.ly, cs.freeCam.lz); }
+  if (photoMode && cs.freeCam) {
+    const c = cs.freeCam, cp = Math.cos(c.pitch);
+    cam.position.set(c.px, c.py, c.pz);
+    cam.lookAt(c.px + Math.sin(c.yaw) * cp * 12, c.py + Math.sin(c.pitch) * 12, c.pz + Math.cos(c.yaw) * cp * 12);
+  }
   if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
 
   const gu = stage.grade.uniforms;
@@ -960,7 +1049,7 @@ function frame(nowMs) {
   }
   const fT0 = performance.now();
 
-  const paused = debugPaused || pausedGame;
+  const paused = debugPaused || pausedGame || photoMode;
   const input = paused ? { throttle: 0, brake: 0, hand: 0, steer: 0 } : getInput();
 
   let simInput = input;
@@ -985,10 +1074,11 @@ function frame(nowMs) {
   }
 
   world.update(phys.s);
-  updateCar(dt, simInput);
+  updateCar(paused ? 0 : dt, simInput);
   smoke.floorY = phys.roadY + 0.03;
-  smoke.update(paused ? dt * 0.4 : dt);
-  updateCamera(paused ? 0.0001 : dt * 1.0);
+  smoke.update(paused ? 0 : dt);
+  updatePhotoCamera(dt);
+  updateCamera(photoMode ? dt : (paused ? 0.0001 : dt));
   weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });

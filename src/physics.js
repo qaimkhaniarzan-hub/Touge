@@ -446,7 +446,7 @@ export class CarPhysics {
     this.ayFilt += (clamp(ayInst, -16, 16) - this.ayFilt) * Math.min(1, dt * 9);
 
     const S = this.susp;
-    const pitchT = clamp(-this.axFilt * 0.0048, -0.046, 0.040);
+    const pitchT = clamp(-this.axFilt * 0.0065, -0.067, 0.058);
     const rollT = clamp(-this.ayFilt * 0.0048, -0.072, 0.072);
 
     const sC = this.s, dC = this.d, ch = Math.cos(yaw2 - fr.h), sh = Math.sin(yaw2 - fr.h);
@@ -465,7 +465,7 @@ export class CarPhysics {
     S.pitch += S.pitchV * dt;
     S.rollV += (kSprR * (rollT - S.roll) - cSprR * S.rollV) * dt;
     S.roll += S.rollV * dt;
-    this.heave = S.heave; this.pitch = clamp(S.pitch, -0.09, 0.09); this.roll = clamp(S.roll, -0.11, 0.11);
+    this.heave = S.heave; this.pitch = clamp(S.pitch, -0.11, 0.11); this.roll = clamp(S.roll, -0.11, 0.11);
     this.bump = clamp((rRake * spdFade * 60 + S.heaveV * 0.35), -1, 1);
 
     this.vLong = nLong; this.vLat = nLat;

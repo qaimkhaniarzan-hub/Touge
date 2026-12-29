@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="theme-color" content="#0b0f11">
-<link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+<link rel="icon" type="image/jpeg" href="assets/touge-logo.jpeg">
+<link rel="apple-touch-icon" href="assets/touge-logo.jpeg">
+<meta name="description" content="FUJI TOUGE — cinematic mountain-pass drifting">
+<meta property="og:title" content="FUJI // TOUGE">
+<meta property="og:image" content="assets/touge-logo.jpeg">
 <title>FUJI // TOUGE</title>
 <style>
 
@@ -67,7 +71,7 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 .screen.is-hidden, .is-hidden { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 
 .brand { display: flex; align-items: center; gap: 11px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55); }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; font-family: var(--font-jp); font-size: 19px; line-height: 1; color: var(--ink); background: var(--amber); border-radius: 2px; }
+.brand-mark { width: 42px; height: 42px; display: block; object-fit: cover; border: 1px solid rgba(242, 240, 234, 0.24); border-radius: 3px; box-shadow: 0 5px 24px rgba(0, 0, 0, 0.35); }
 .brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
 
 .primary-btn {
@@ -210,6 +214,14 @@ body.is-paused #hud, body.garage-open #hud { opacity: 0 !important; visibility: 
 .pause-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .pause-modes { margin-top: 24px; max-width: 580px; }
 .pause-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+#photoOverlay { position: fixed; inset: 0; z-index: 18; display: none; align-items: flex-end; justify-content: center; padding: 28px; pointer-events: none; }
+body.photo-mode #photoOverlay { display: flex; }
+body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
+.photo-bar { display: flex; align-items: center; gap: 18px; max-width: min(920px, 96vw); padding: 12px 14px; border: 1px solid rgba(242, 240, 234, 0.22); background: rgba(8, 11, 12, 0.78); box-shadow: 0 16px 70px rgba(0, 0, 0, 0.4); color: var(--paper); backdrop-filter: blur(14px); }
+.photo-label { flex: 0 0 auto; color: var(--amber); font: 800 italic 18px/1 var(--font-d); letter-spacing: 0.1em; }
+.photo-help { font: 600 9px/1.5 var(--font-b); letter-spacing: 0.1em; color: var(--paper-72); text-transform: uppercase; }
+.photo-exit { pointer-events: auto; flex: 0 0 auto; border: 1px solid var(--paper-30); background: transparent; padding: 9px 12px; color: var(--paper); cursor: pointer; font: 700 10px/1 var(--font-d); letter-spacing: 0.12em; }
+.photo-exit:hover { border-color: var(--amber); color: var(--amber); }
 
 .results-screen { z-index: 16; display: grid; place-items: center; background: rgba(6, 9, 10, 0.72); }
 .results-card { width: min(500px, 88vw); padding: 28px 30px 26px; background: var(--paper); color: var(--ink); border-top: 5px solid var(--red); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6); }
@@ -314,6 +326,10 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
   .garage-head h2 { font-size: 40px; }
   .spec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .start-controls { gap: 7px 10px; }
+  #photoOverlay { padding: 14px; }
+  .photo-bar { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+  .photo-help { flex: 1 1 100%; order: 2; }
+  .photo-exit { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .load-track i { animation: none; }
@@ -361,10 +377,17 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 </div>
 
 <div id="toast"></div>
+<div id="photoOverlay" aria-live="polite">
+  <div class="photo-bar">
+    <span class="photo-label">PHOTO MODE</span>
+    <span class="photo-help">W A S D Move · Q E Height · Hold Shift Faster · Drag to Look · F or Esc Resume</span>
+    <button class="photo-exit" id="photoExitBtn" type="button">RESUME</button>
+  </div>
+</div>
 
 <div class="screen loading-screen" id="loadingScreen">
   <header class="load-top">
-    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI TOUGE</b></span></div>
+    <div class="brand"><img class="brand-mark" src="./assets/touge-logo.jpeg" alt="Touge" draggable="false"><span class="brand-copy"><b>FUJI TOUGE</b></span></div>
   </header>
   <footer class="load-copy">
     <p id="loadStatus">LOADING THE PASS</p>
@@ -374,7 +397,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 <section class="screen start-screen is-hidden" id="startScreen">
   <header class="start-top">
-    <div class="brand"><span class="brand-mark">富</span><span class="brand-copy"><b>FUJI TOUGE</b></span></div>
+    <div class="brand"><img class="brand-mark" src="./assets/touge-logo.jpeg" alt="Touge" draggable="false"><span class="brand-copy"><b>FUJI TOUGE</b></span></div>
   </header>
   <div class="start-main">
     <h1 class="logo"><span class="logo-fuji">FUJI</span><span class="logo-touge">TOUGE<i>峠</i></span></h1>
@@ -395,6 +418,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="key-item"><b>S / &darr;</b>BRAKE</div>
       <div class="key-item"><b>SPACE</b>HANDBRAKE</div>
       <div class="key-item"><b>C</b>CAMERA</div>
+      <div class="key-item"><b>F</b>PHOTO MODE</div>
       <div class="key-item"><b>R</b>RESET</div>
     </div>
   </div>
@@ -455,7 +479,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
     </div>
     <div class="car-pick" role="group" aria-label="Choose car">
       <button class="car-card on" id="carAe86Btn" type="button"><small>1985 &middot; RWD</small><b>AE86</b><span>SPRINTER TRUENO</span></button>
-      <button class="car-card" id="carR34Btn" type="button"><small>2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R</span></button>
+      <button class="car-card" id="carR34Btn" type="button" disabled><small>2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R</span></button>
     </div>
     <div class="spec-grid">
       <div><small>POWER</small><b><span id="specPower">128</span><i>PS</i></b></div>

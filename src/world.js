@@ -307,6 +307,7 @@ export class WorldStreamer {
     this.chunks = new Map();
     this.queue = [];
     this.roadMeshes = new Set();
+    this._reflectionRoadVisibility = null;
     this.seed = 0; this.road = null;
     this._rf = {};
     this._rf2 = {};
@@ -720,13 +721,24 @@ export class WorldStreamer {
 
   setReflectionPass(on) {
     this._applyAuxLods(on);
-    for (const m of this.roadMeshes) m.visible = !on;
-    this.auxRefl = on;
+    if (on) {
+      if (!this._reflectionRoadVisibility) this._reflectionRoadVisibility = new Map();
+      for (const m of this.roadMeshes) {
+        if (!this._reflectionRoadVisibility.has(m)) this._reflectionRoadVisibility.set(m, m.visible);
+        m.visible = false;
+      }
+      this.auxRefl = true;
+      return;
+    }
+    if (this._reflectionRoadVisibility) {
+      for (const [m, visible] of this._reflectionRoadVisibility) if (this.roadMeshes.has(m)) m.visible = visible;
+      this._reflectionRoadVisibility.clear();
+    }
+    this.auxRefl = false;
   }
 
   setProbePass(on) {
     this._applyAuxLods(on);
-    if (!this.auxRefl) for (const m of this.roadMeshes) m.visible = true;
   }
 
   _addTreeSet(group, trees, spec) {
