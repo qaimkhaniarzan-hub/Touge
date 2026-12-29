@@ -304,9 +304,18 @@ export async function loadCar(manager) {
   blob.rotation.x = -Math.PI / 2; blob.position.y = 0.028; blob.renderOrder = 1;
   root.add(blob);
 
+  const bodyTilt = new THREE.Group(); bodyTilt.name = 'bodyTilt'; bodyTilt.position.y = 0.32;
+  model.add(bodyTilt);
+  const wheelSteers = new Set(Object.values(wheels).map((w) => w.steer));
+  for (const ch of [...model.children]) {
+    if (ch === bodyTilt || wheelSteers.has(ch)) continue;
+    ch.position.y -= bodyTilt.position.y;
+    bodyTilt.add(ch);
+  }
+
   const mats = [...srcMats.values()];
   const car = {
-    root, model, wheels, headlights, blob, triCount,
+    root, model, bodyTilt, wheels, headlights, blob, triCount,
     mats,
     tailMats: mats.filter((m) => m.name === 'tailLamp' || m.name === 'tailAmber'),
     headMats: mats.filter((m) => m.name === 'frontLamp' || m.name === 'frontAmber' || m.name === 'frontFog'),

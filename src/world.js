@@ -58,9 +58,15 @@ export async function loadPropAssets(manager) {
   const loader = new GLTFLoader(manager);
   const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
   const assets = { rockSets: [], fern: null, grass: null };
+  const [set01, set02, face, fern, grass] = await Promise.all([
+    load(MODELS + 'rock_moss_set_01.glb'),
+    load(MODELS + 'rock_moss_set_02.glb'),
+    load(MODELS + 'rock_face_01.glb'),
+    load(MODELS + 'fern_02.glb'),
+    load(MODELS + 'grass_medium_01.glb'),
+  ]);
 
-  for (const [file, kind] of [['rock_moss_set_01.glb', 'set01'], ['rock_moss_set_02.glb', 'set02'], ['rock_face_01.glb', 'face']]) {
-    const gltf = await load(MODELS + file);
+  for (const [kind, gltf] of [['set01', set01], ['set02', set02], ['face', face]]) {
     const baked = bakeScene(gltf.scene);
     const variants = [];
     let mat = null;
@@ -74,8 +80,7 @@ export async function loadPropAssets(manager) {
     assets.rockSets.push({ kind, mat, variants });
   }
 
-  for (const [file, key] of [['fern_02.glb', 'fern'], ['grass_medium_01.glb', 'grass']]) {
-    const gltf = await load(MODELS + file);
+  for (const [key, gltf] of [['fern', fern], ['grass', grass]]) {
     const baked = bakeScene(gltf.scene);
     const variants = [];
     let mat = null;
@@ -250,7 +255,7 @@ function roadSurfaceY(f, d) {
   return f.y + 0.012 - Math.abs(d) * 0.006 + (1 - Math.min(1, Math.abs(d) / ROAD_HALF)) * 0.035;
 }
 
-export function makeWorldKit(manager, assets) {
+export function makeWorldKit(manager) {
   const fujiTex = new THREE.TextureLoader(manager).load(FUJI + 'fuji.webp');
   fujiTex.colorSpace = THREE.SRGBColorSpace;
   fujiTex.wrapS = fujiTex.wrapT = THREE.ClampToEdgeWrapping;

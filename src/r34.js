@@ -207,6 +207,15 @@ export async function loadR34(manager) {
     wheels[k] = { steer, spin, isFront: k[0] === 'F' };
   }
 
+  const bodyTilt = new THREE.Group(); bodyTilt.name = 'r34BodyTilt'; bodyTilt.position.y = 0.335;
+  model.add(bodyTilt);
+  for (const k of ['FL', 'FR', 'RL', 'RR']) {
+    const w = wheels[k];
+    if (w && w.steer) model.add(w.steer);
+  }
+  gltf.scene.position.y -= bodyTilt.position.y;
+  bodyTilt.add(gltf.scene);
+
   let triCount = 0;
   gltf.scene.traverse((o) => {
     if (o.isMesh && o.geometry.index) triCount += o.geometry.index.count / 3;
@@ -254,7 +263,7 @@ export async function loadR34(manager) {
   root.add(blob);
 
   return {
-    kind: 'r34', root, model, wheels, headlights, blob, triCount, tailMats, headMats, sprites,
+    kind: 'r34', root, model, bodyTilt, wheels, headlights, blob, triCount, tailMats, headMats, sprites,
     steerVis: 0, wheelSpin: 0, rearSpin: 0, rollS: 0, pitchS: 0,
   };
 }

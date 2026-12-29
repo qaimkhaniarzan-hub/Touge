@@ -125,6 +125,7 @@ export class CarStudio {
       car.model.position.set(0, 0, 0);
       car.model.rotation.y = 0;
     }
+    if (car.bodyTilt) car.bodyTilt.rotation.set(0, 0, 0);
     if (car.blob) { this.hidden.push([car.blob, car.blob.visible]); car.blob.visible = false; }
     car.root.traverse((o) => {
       if (o.isSprite || o.isLight) { this.hidden.push([o, o.visible]); o.visible = false; return; }

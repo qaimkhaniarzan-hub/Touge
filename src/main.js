@@ -7,6 +7,7 @@ import { CarPhysics } from './physics.js';
 import { Weather } from './weather.js';
 import { SmokeSystem } from './smoke.js';
 import { TailTrail } from './trails.js';
+import { SkidMarks } from './skidmarks.js';
 import { GameAudio } from './audio.js';
 import { UI } from './ui.js';
 import { MODES, MODE_ORDER } from './modes.js';
@@ -61,7 +62,7 @@ let menuPointerTargetY = 0;
 let studio = null;
 let camShift = null;
 let titleTime = 0;
-let world, weather, smoke, trail, car, cars, activeCar, audio, phys;
+let world, weather, smoke, trail, skid, car, cars, activeCar, audio, phys;
 let debugInput = null;
 let activeMode = 'pine';
 const camLoc = {};
@@ -69,6 +70,94 @@ const camLoc = {};
 const IDLE_INPUT = { throttle: 0, brake: 0, hand: 0, steer: 0 };
 
 const keys = Object.create(null);
+
+const padState = {
+  connected: false, id: '', steer: 0, throttle: 0, brake: 0, hand: 0, fast: 0,
+  axes: [0, 0, 0, 0], dpadUp: 0, dpadDown: 0, prev: [],
+};
+function padDead(v, d) {
+  const a = Math.abs(v);
+  return a < d ? 0 : Math.sign(v) * (a - d) / (1 - d);
+}
+function pollGamepad() {
+  let gp = null;
+  try {
+    const list = navigator.getGamepads ? navigator.getGamepads() : null;
+    if (list) {
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p && p.connected !== false && p.buttons && p.axes) { gp = p; break; }
+      }
+    }
+  } catch (e) { gp = null; }
+  if (!gp) {
+    padState.connected = false; padState.id = '';
+    padState.steer = padState.throttle = padState.brake = padState.hand = padState.fast = 0;
+    padState.axes[0] = padState.axes[1] = padState.axes[2] = padState.axes[3] = 0;
+    padState.dpadUp = padState.dpadDown = 0;
+    for (let i = 0; i < padState.prev.length; i++) padState.prev[i] = false;
+    return;
+  }
+  padState.connected = true; padState.id = gp.id || 'GAMEPAD';
+  const was = padState.prev;
+  const val = (i) => {
+    const b = gp.buttons[i];
+    return b ? (typeof b === 'number' ? b : (typeof b.value === 'number' ? b.value : (b.pressed ? 1 : 0))) : 0;
+  };
+  const ax = (i) => { const a = gp.axes[i]; return typeof a === 'number' && isFinite(a) ? a : 0; };
+  const press = (i) => val(i) > 0.5;
+  const hit = (i) => press(i) && !was[i];
+  const lx = padDead(ax(0), 0.12), ly = padDead(ax(1), 0.12), rx = padDead(ax(2), 0.14), ry = padDead(ax(3), 0.14);
+  const dUp = press(12) ? 1 : 0, dDown = press(13) ? 1 : 0, dLeft = press(14) ? 1 : 0, dRight = press(15) ? 1 : 0;
+  padState.axes[0] = lx; padState.axes[1] = ly; padState.axes[2] = rx; padState.axes[3] = ry;
+  padState.steer = clamp(lx + dRight - dLeft, -1, 1);
+  padState.throttle = clamp(Math.max(val(7), dUp), 0, 1);
+  padState.brake = clamp(Math.max(val(6), dDown), 0, 1);
+  padState.hand = press(0) || press(5) ? 1 : 0;
+  padState.fast = press(4) || press(5) ? 1 : 0;
+  padState.dpadUp = dUp; padState.dpadDown = dDown;
+  if (ready) {
+    if (hit(9)) {
+      if (garageOpen) toggleGarage(false);
+      else if (photoMode) togglePhotoMode(false);
+      else if (state === 'title') startRun();
+      else if (pausedGame) setPaused(false);
+      else setPaused(true);
+    }
+    if (hit(8)) {
+      if (garageOpen) toggleGarage(false);
+      else if (photoMode) togglePhotoMode(false);
+      else if (state === 'title') toggleGarage(true);
+      else if (state === 'playing') setPaused(true);
+    }
+    if (hit(1)) {
+      if (photoMode) togglePhotoMode(false);
+      else if (garageOpen) toggleGarage(false);
+      else if (pausedGame) setPaused(false);
+    }
+    if (hit(0) && !photoMode && !garageOpen) {
+      if (state === 'title') startRun();
+      else if (pausedGame) setPaused(false);
+    }
+    if (garageOpen) {
+      if (hit(4)) cycleGarageCar(-1);
+      if (hit(5)) cycleGarageCar(1);
+    } else if (state === 'title' || (state === 'playing' && pausedGame)) {
+      if (hit(4)) cycleMode(-1);
+      if (hit(5)) cycleMode(1);
+    }
+    if (state === 'playing' && !pausedGame && !garageOpen) {
+      if (photoMode) {
+        if (hit(2) || hit(3)) togglePhotoMode(false);
+      } else {
+        if (hit(2)) cycleCamera(1);
+        if (hit(3)) togglePhotoMode(true);
+        if (hit(10) || hit(11)) resetToCheckpoint();
+      }
+    }
+  }
+  for (let i = 0; i < 16; i++) was[i] = press(i);
+}
 
 const CAMS = [
   { back: 4.45, height: 1.74, look: 4.6, lookUp: 0.82, fov: 54, side: 1.0, fovAdd: 9 },
@@ -146,10 +235,30 @@ function startHeroCamShift() {
 
 const run = {
   seed: 1, time: 0, score: 0, chain: 0, chainTimer: 0, chainMax: 1.45, combo: 0, comboTimer: 0,
-  wasDrifting: false, smokeAcc: 0, seedLabel: '',
+  wasDrifting: false, smokeAcc: 0, seedLabel: '', bestShown: false,
 };
+let bestScore = 0;
+function loadBest() {
+  try {
+    const v = parseInt(localStorage.getItem('tougeBest'), 10);
+    bestScore = Number.isFinite(v) && v > 0 ? v : 0;
+  } catch (e) { bestScore = 0; }
+}
+function saveBest() {
+  try { localStorage.setItem('tougeBest', String(bestScore)); } catch (e) {}
+}
+function commitBest() {
+  const total = Math.round(run.score);
+  if (total <= bestScore) return false;
+  bestScore = total;
+  saveBest();
+  if (ui) ui.setBest(bestScore);
+  return true;
+}
 
 async function boot() {
+  loadBest();
+  ui.setBest(bestScore);
   ui.showScreen('loadingScreen', true);
   ui.setLoading('LOADING');
   const manager = new THREE.LoadingManager();
@@ -165,15 +274,14 @@ async function boot() {
 
   const bootT0 = performance.now();
   const bootLog = (window.__bootLog = {});
-  const [env, assets, carAsset] = await Promise.all([
-    stage.loadEnvironment(SKY_URL, manager),
-    loadPropAssets(manager),
-    loadCar(manager),
-  ]);
+  const envJob = stage.loadEnvironment(SKY_URL, manager);
+  const assetJob = loadPropAssets(manager);
+  const carJob = loadCar(manager);
+  const kit = makeWorldKit(manager);
+  bootLog.kit = Math.round(performance.now() - bootT0);
+  const [env, assets, carAsset] = await Promise.all([envJob, assetJob, carJob]);
   bootLog.models = Math.round(performance.now() - bootT0);
   ui.setLoading('LOADING');
-  const kit = makeWorldKit(manager, assets);
-  bootLog.kit = Math.round(performance.now() - bootT0);
   if (!loadedFired) await allLoaded;
   bootLog.textures = Math.round(performance.now() - bootT0);
 
@@ -182,6 +290,7 @@ async function boot() {
   weather = new Weather(scene);
   smoke = new SmokeSystem(scene, FOG_COLOR, FOG_DENSITY);
   trail = new TailTrail(scene);
+skid = new SkidMarks(scene, FOG_COLOR, FOG_DENSITY);
   cars = { ae86: carAsset };
   scene.add(carAsset.root);
   audio = new GameAudio();
@@ -214,9 +323,7 @@ async function boot() {
   bootLog.world = Math.round(performance.now() - bootT0);
   applyQualityLevel();
   ui.setLoading('WARMING');
-  await warmupRender();
-  stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
-  stage.probe.timer = 0;
+  await warmupRender([activeMode]);
   applyHeroCamera(0);
 
   try {
@@ -245,6 +352,7 @@ async function boot() {
   state = 'title';
   lastTime = performance.now() / 1000;
   requestAnimationFrame(frame);
+  scheduleWarm();
   loadR34().then((asset) => {
     cars.r34 = asset;
     asset.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
@@ -260,7 +368,59 @@ async function boot() {
   }).catch((e) => console.warn('R34 load failed', e));
 }
 
-async function warmupRender() {
+function warmStageMode(id) {
+  if (activeMode !== id) applyMode(id, { silent: true });
+  for (const cid in cars) {
+    for (const k in cars) {
+      const c = cars[k], on = k === cid;
+      c.root.visible = true;
+      placeCarOnRoad(c.root, phys.x, phys.roadY + 0.028, phys.z, phys.yaw, phys.roadHeading ?? phys.yaw, phys.grade || 0);
+      const st = { steer: 0, vLong: 0, brake: 0, hand: 0, headlights: on };
+      if (c.kind === 'r34') updateR34Visual(c, 0.016, st); else updateCarVisual(c, 0.016, st);
+    }
+    world.updateLOD(phys.s, true);
+    stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    stage.render(0.016);
+  }
+  stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
+}
+
+const warmQueue = [];
+let warmBuilt = false;
+let warmTimer = 0;
+function scheduleWarm() {
+  clearTimeout(warmTimer); warmTimer = 0;
+  if (!warmBuilt) {
+    warmBuilt = true;
+    for (const id of MODE_ORDER) if (id !== activeMode) warmQueue.push(id);
+  }
+  if (!warmQueue.length) return;
+  warmTimer = setTimeout(warmNextMode, 900);
+}
+function warmNextMode() {
+  warmTimer = 0;
+  if (!ready || state !== 'title' || garageOpen || document.hidden) return;
+  const id = warmQueue.shift();
+  if (!id) return;
+  const back = activeMode;
+  try {
+    warmStageMode(id);
+    if (activeMode !== back) applyMode(back, { silent: true });
+    applyQualityLevel();
+    for (const k in cars) cars[k].root.visible = k === activeCar;
+    camState.snap = true;
+    updateCar(0.016, IDLE_INPUT);
+    world.updateLOD(phys.s, true);
+    stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
+    applyHeroCamera(titleTime);
+  } catch (e) {
+    console.warn('warm', e);
+    if (activeMode !== back) { try { applyMode(back, { silent: true, rebuild: false }); } catch (e2) {} }
+  }
+  if (warmQueue.length) warmTimer = setTimeout(warmNextMode, 1100);
+}
+
+async function warmupRender(warmModes = [activeMode]) {
   const tw = performance.now();
   const wlog = (window.__warmLog = []);
   const mark = (k) => wlog.push([k, Math.round(performance.now() - tw), stage.renderer.info.programs.length]);
@@ -325,23 +485,8 @@ async function warmupRender() {
     applyHeroCamera(0);
     stage.setQuality(2);
     const startMode = activeMode;
-    for (const id of [...MODE_ORDER.filter((m) => m !== startMode), startMode]) {
-      if (activeMode !== id) applyMode(id, { silent: true });
-      for (const cid of ['ae86', 'r34']) {
-        for (const k in cars) {
-          const c = cars[k], on = k === cid;
-          c.root.visible = true;
-          c.root.position.set(phys.x, phys.roadY + 0.028, phys.z);
-          c.root.rotation.y = phys.yaw;
-          const st = { steer: 0, vLong: 0, brake: 0, hand: 0, headlights: on };
-          if (c.kind === 'r34') updateR34Visual(c, 0.016, st); else updateCarVisual(c, 0.016, st);
-        }
-        world.updateLOD(phys.s, true);
-        stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
-        stage.render(0.016);
-      }
-      stage.updateProbe(stage.scene, phys.x, phys.roadY + 1.15, phys.z);
-    }
+    for (const id of warmModes) warmStageMode(id);
+    if (activeMode !== startMode) applyMode(startMode, { silent: true });
     applyQualityLevel();
     for (const k in cars) cars[k].root.visible = k === activeCar;
     updateCar(0.016, IDLE_INPUT);
@@ -386,13 +531,14 @@ function setupReflections() {
     weather.group.visible = !on;
     smoke.mesh.visible = !on; smoke.sparkPoints.visible = !on;
     if (trail) trail.mesh.visible = !on;
+    if (skid) skid.mesh.visible = !on;
     if (car && car.blob) car.blob.visible = !on;
   };
   const P = stage.probe;
   const tex = stage.initProbe();
   if (tex) applyProbeToCars();
   P.enabled = true;
-  P.hide = [cars.ae86.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh];
+  P.hide = [cars.ae86.root, weather.group, smoke.mesh, smoke.sparkPoints, trail.mesh, skid.mesh];
   if (cars.r34) P.hide.push(cars.r34.root);
   P.onHide = (on) => world.setProbePass(on);
   syncReflection(0);
@@ -476,7 +622,7 @@ function newRun(seed) {
   run.seed = (seed >>> 0) || 1;
   run.seedLabel = run.seed.toString(16).toUpperCase().padStart(8, '0');
   run.time = 0; run.score = 0; run.chain = 0; run.chainTimer = 0; run.combo = 0; run.comboTimer = 0;
-  run.wasDrifting = false; run.smokeAcc = 0;
+  run.wasDrifting = false; run.smokeAcc = 0; run.bestShown = false;
   world.setSeed(run.seed, START_S);
   const f = world.road.frameAt(START_S, {});
   phys.resetOnRoad(f, 1.55);
@@ -484,9 +630,10 @@ function newRun(seed) {
   camState.fovKick = 0; camState.rollCam = 0; camState._wasShifting = false;
   if (smoke) smoke.clear();
   if (trail) trail.clear();
+  if (skid) skid.clear();
   if (ui) {
     ui._last.score = ''; ui._last.time = ''; ui._last.runFill = -1; ui._last.rpm = ''; ui._last.speed = ''; ui._last.gear = '';
-    ui.updateHud({ rpm: phys.rpm, gear: phys.gear, kmh: 0, time: 0, score: 0, runFill: 0, reverse: false, throttle: 0 });
+    ui.updateHud({ rpm: phys.rpm, gear: phys.gear, kmh: 0, time: 0, score: 0, best: bestScore, runFill: 0, reverse: false, throttle: 0 });
   }
 }
 
@@ -559,6 +706,7 @@ function quitToTitle() {
   applyHeroCamera(0);
   syncAudioMute();
   lastTime = performance.now() / 1000;
+  scheduleWarm();
 }
 function restartRun() {
   audio.start();
@@ -595,13 +743,45 @@ function getInput() {
   }
   const up = keys.KeyW || keys.ArrowUp, down = keys.KeyS || keys.ArrowDown;
   const left = keys.KeyA || keys.ArrowLeft, right = keys.KeyD || keys.ArrowRight;
-  return { throttle: up ? 1 : 0, brake: down ? 1 : 0, hand: keys.Space ? 1 : 0, steer: (right ? 1 : 0) - (left ? 1 : 0) };
+  const kbSteer = (right ? 1 : 0) - (left ? 1 : 0);
+  const p = padState.connected ? padState : null;
+  return {
+    throttle: clamp(Math.max(up ? 1 : 0, p ? p.throttle : 0), 0, 1),
+    brake: clamp(Math.max(down ? 1 : 0, p ? p.brake : 0), 0, 1),
+    hand: clamp(Math.max(keys.Space ? 1 : 0, p ? p.hand : 0), 0, 1),
+    steer: clamp(kbSteer !== 0 ? kbSteer : (p ? p.steer : 0), -1, 1),
+  };
 }
 
 function isTypingTarget(t) {
   if (!t) return false;
   const tag = t.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
+}
+
+function cycleCamera(dir = 1) {
+  if (state !== 'playing' || pausedGame || garageOpen || photoMode) return;
+  const n = CAMS.length;
+  camState.mode = (camState.mode + (dir > 0 ? 1 : n - 1)) % n;
+  camState.snap = true;
+  ui.toast(['CHASE CAM', 'LOW CHASE CAM', 'BUMPER CAM'][camState.mode], false, 1.1);
+}
+function cycleMode(dir = 1) {
+  if (!ready || garageOpen) return;
+  const n = MODE_ORDER.length;
+  const id = MODE_ORDER[(MODE_ORDER.indexOf(activeMode) + (dir > 0 ? 1 : n - 1)) % n];
+  if (id === activeMode) return;
+  applyMode(id, { silent: true });
+  ui.toast(MODES[id].name, true, 1.2);
+}
+function cycleGarageCar(dir = 1) {
+  if (!garageOpen || !cars) return;
+  const ids = ['ae86', 'r34'].filter((id) => cars[id]);
+  if (ids.length < 2) return;
+  const next = ids[(ids.indexOf(activeCar) + (dir > 0 ? 1 : ids.length - 1) + ids.length) % ids.length];
+  if (next === activeCar) return;
+  setCar(next);
+  ui.toast(next === 'r34' ? 'R34 SELECTED' : 'AE86 SELECTED', true, 1.1);
 }
 
 window.addEventListener('keydown', (e) => {
@@ -628,17 +808,14 @@ window.addEventListener('keydown', (e) => {
   }
   if (state !== 'playing' || pausedGame) return;
   if (e.code === 'KeyR') { resetToCheckpoint(); return; }
-  if (e.code === 'KeyC') {
-    camState.mode = (camState.mode + 1) % CAMS.length;
-    camState.snap = true;
-    ui.toast(['CHASE CAM', 'LOW CHASE CAM', 'BUMPER CAM'][camState.mode], false, 1.1);
-    return;
-  }
+  if (e.code === 'KeyC') { cycleCamera(1); return; }
   if (e.code === 'KeyM') { toggleMute(); return; }
   if (e.code === 'KeyG') { toggleGarage(); return; }
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+window.addEventListener('gamepadconnected', () => { if (ready) ui.toast('CONTROLLER CONNECTED', true, 1.4); });
+window.addEventListener('gamepaddisconnected', () => { if (ready) ui.toast('CONTROLLER DISCONNECTED', false, 1.4); });
 
 const TRAIL_DEFAULT = { ae86: 1.0, r34: 0.55 };
 const trailGainOverride = {};
@@ -666,6 +843,7 @@ function setCar(id) {
   }
   if (studio && garageOpen) studio.switchCar(car);
   if (trail) { trail.setCar(id); trail.carGain = carTrailGain(id); }
+if (skid) skid.clear();
   const ae = document.getElementById('carAe86Btn'), r34 = document.getElementById('carR34Btn');
   if (ae) ae.classList.toggle('on', id === 'ae86');
   if (r34) r34.classList.toggle('on', id === 'r34');
@@ -792,7 +970,9 @@ function bankChain() {
   const mult = 1 + Math.min(5, run.combo) * 0.12;
   const pts = Math.round(run.chain * mult);
   run.score += pts;
-  ui.showMessage('BANKED', `+${pts} PTS${run.combo > 0 ? `  ·  x${mult.toFixed(2)} CHAIN` : ''}`, 'gold', 1.55);
+  const firstBest = commitBest() && !run.bestShown;
+  if (firstBest) run.bestShown = true;
+  ui.showMessage(firstBest ? 'NEW BEST' : 'BANKED', `+${pts} PTS${run.combo > 0 ? `  ·  x${mult.toFixed(2)} CHAIN` : ''}${firstBest ? '  ·  BEST RUN' : ''}`, 'gold', firstBest ? 1.9 : 1.55);
   run.chain = 0; run.chainTimer = 0; run.comboTimer = 3.4; run.wasDrifting = false;
 }
 
@@ -877,20 +1057,29 @@ function emitEffects(dt) {
   }
 }
 
+function placeCarOnRoad(root, x, y, z, yaw, heading, grade) {
+  const dh = yaw - heading;
+  root.position.set(x, y, z);
+  root.rotation.order = 'YXZ';
+  root.rotation.set(Math.atan(grade * Math.cos(dh)), yaw, Math.atan(grade * Math.sin(dh)));
+}
+
 function updateCar(dt, input) {
   const t = phys.telemetry;
-  const y = phys.roadY + 0.028;
-  car.root.position.set(phys.x, y, phys.z);
-  car.root.rotation.y = phys.yaw;
+  placeCarOnRoad(car.root, phys.x, phys.roadY + 0.028, phys.z, phys.yaw, phys.roadHeading ?? phys.yaw, phys.grade || 0);
 
   const heave = clamp(phys.heave || 0, -0.05, 0.05);
   car.rollS = phys.roll || 0;
   car.pitchS = phys.pitch || 0;
-  car.model.rotation.z = car.rollS;
-  const pitch = car.pitchS * 1.28;
-  car.model.rotation.x = car.kind === 'r34' ? -pitch : pitch;
-  const pitchLift = Math.abs(Math.sin(pitch)) * 1.18;
-  car.model.position.y = heave + pitchLift + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
+  car.model.rotation.z = 0;
+  car.model.rotation.x = 0;
+  const pitch = clamp(car.pitchS * 1.12, -0.08, 0.072);
+  const roll = clamp(car.rollS * 1.15, -0.085, 0.085);
+  if (car.bodyTilt) {
+    car.bodyTilt.rotation.x = car.kind === 'r34' ? -pitch : pitch;
+    car.bodyTilt.rotation.z = car.kind === 'r34' ? -roll : roll;
+  }
+  car.model.position.y = heave + Math.sin(run.time * 10.7) * 0.0022 + Math.sin(run.time * 17.3) * 0.001;
 
   car.rearSpin = (car.rearSpin || 0) + clamp(phys.wheelSpin, 0, 2.2) * 22 * dt;
 
@@ -902,17 +1091,30 @@ function updateCar(dt, input) {
 function updatePhotoCamera(dt) {
   const c = camState.freeCam;
   if (!photoMode || !c) return;
-  const fast = keys.ShiftLeft || keys.ShiftRight ? 3.2 : 1;
+  const fast = keys.ShiftLeft || keys.ShiftRight || padState.fast ? 3.2 : 1;
   const step = 7.5 * fast * dt;
   const cp = Math.cos(c.pitch);
   const fx = Math.sin(c.yaw) * cp, fy = Math.sin(c.pitch), fz = Math.cos(c.yaw) * cp;
   const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
-  const forward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-  const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-  const vertical = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+  let forward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  let side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  let vertical = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+  let lookX = 0, lookY = 0;
+  if (padState.connected) {
+    forward -= padState.axes[1];
+    side += padState.axes[0];
+    vertical += padState.dpadUp - padState.dpadDown;
+    lookX = padState.axes[2];
+    lookY = padState.axes[3];
+  }
+  forward = clamp(forward, -1, 1); side = clamp(side, -1, 1); vertical = clamp(vertical, -1, 1);
   c.px += (fx * forward + rx * side) * step;
   c.py += (fy * forward + vertical) * step;
   c.pz += (fz * forward + rz * side) * step;
+  if (lookX || lookY) {
+    c.yaw -= lookX * 1.9 * dt;
+    c.pitch = clamp(c.pitch - lookY * 1.5 * dt, -1.35, 1.35);
+  }
 }
 
 function updateCamera(dt) {
@@ -1053,6 +1255,7 @@ const frameLog = [];
 function frame(nowMs) {
   requestAnimationFrame(frame);
   if (!ready) return;
+  pollGamepad();
   const now = nowMs / 1000;
   const frameGap = Math.max(0, now - lastTime) * 1000;
   let rawDt = now - lastTime; lastTime = now;
@@ -1111,7 +1314,7 @@ function frame(nowMs) {
   const mult = 1 + Math.min(5, run.combo) * 0.12;
   ui.updateHud({
     rpm: phys.rpm, gear: phys.gear, kmh: Math.max(0, phys.reverse ? 0 : phys.vLong) * 3.6, time: run.time,
-    score: run.score + run.chain * mult, runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
+    score: run.score + run.chain * mult, best: bestScore, runFill: run.chain > 0.5 ? run.chainTimer / run.chainMax : 0,
     reverse: phys.reverse, throttle: simInput.throttle,
   });
   audio.update({
@@ -1125,6 +1328,13 @@ function frame(nowMs) {
     trail.update(dt, {
       car: activeCar, road: world.road, s: phys.s, x: phys.x, z: phys.z, yaw: phys.yaw,
       speed: phys.speed, brake: t.brake || 0, hand: t.hand || 0,
+    });
+  }
+  if (skid && !paused) {
+    skid.update(dt, {
+      car: activeCar, road: world.road, s: phys.s, x: phys.x, z: phys.z, yaw: phys.yaw,
+      speed: phys.speed, vLat: phys.vLat || 0, wheelSpin: t.wheelSpin || 0,
+      brake: t.brake || 0, hand: t.hand || 0, throttle: t.throttle || 0,
     });
   }
   stage.render(dt);
@@ -1195,6 +1405,8 @@ const api = {
   get cars() { return cars; },
   get activeCar() { return activeCar; },
   get mode() { return activeMode; },
+  get best() { return bestScore; },
+  get gamepad() { return padState; },
   setMode: (id) => applyMode(id),
   setCar,
   get audio() { return audio; },
@@ -1214,6 +1426,7 @@ const api = {
     phys.s = s; phys.d = d;
     camYawSnap();
     if (trail) trail.clear();
+    if (skid) skid.clear();
 
     world.update(s);
     acc = 0;
@@ -1227,6 +1440,7 @@ const api = {
   getQuality() { return { preset: qualityPreset, name: PRESET_NAMES[qualityPreset], tier: effTier(), auto: autoQuality }; },
   debug: {
     keys,
+    get pad() { return padState; },
     drive(inp) { debugInput = inp; },
     release() { debugInput = null; },
     pause(v) { debugPaused = !!v; },
