@@ -217,7 +217,7 @@ function renderTitle(dt) {
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
   syncReflection(dt);
   shared.uTime.value = performance.now() * 0.001;
-  const gu = stage.grade.uniforms; gu.uSpeed.value = 0; gu.uTime.value = shared.uTime.value;
+  const gu = stage.grade.uniforms; gu.uSpeed.value = 0; gu.uTime.value = shared.uTime.value; gu.uPan.value.set(0, 0);
 
   if (trail) trail.update(dt, null);
   stage.render(dt);
@@ -1145,6 +1145,7 @@ function updatePhotoCamera(dt) {
 
 function updateCamera(dt) {
   const cam = stage.camera, cs = camState;
+  const wasSnap = cs.snap;
   const mode = CAMS[cs.mode];
   const t = phys.telemetry || {};
   const yaw = phys.yaw;
@@ -1274,6 +1275,27 @@ function updateCamera(dt) {
   const gu = stage.grade.uniforms;
   gu.uSpeed.value = clamp((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
+  if (dt > 0.0005 && !photoMode && !wasSnap) {
+    cam.updateMatrixWorld();
+    const me = cam.matrixWorld.elements;
+    const cyaw = Math.atan2(-me[8], -me[10]);
+    const cpitch = Math.asin(clamp(-me[9], -1, 1));
+    if (cs._mbYaw !== undefined) {
+      const dy = angDiff(cyaw, cs._mbYaw), dp = cpitch - cs._mbPitch;
+      const vf = (cam.fov * Math.PI) / 180;
+      const hf = 2 * Math.atan(Math.tan(vf * 0.5) * cam.aspect);
+      let px = (dy / hf) * 0.85, py = -(dp / vf) * 0.85;
+      const pm = Math.hypot(px, py);
+      if (pm > 0.036) { px *= 0.036 / pm; py *= 0.036 / pm; }
+      const k = Math.min(1, dt * 24);
+      gu.uPan.value.x += (px - gu.uPan.value.x) * k;
+      gu.uPan.value.y += (py - gu.uPan.value.y) * k;
+    }
+    cs._mbYaw = cyaw; cs._mbPitch = cpitch;
+  } else {
+    cs._mbYaw = undefined; cs._mbPitch = undefined;
+    gu.uPan.value.set(0, 0);
+  }
 }
 function heaveClamped() { return clamp(phys.heave || 0, -0.05, 0.05); }
 

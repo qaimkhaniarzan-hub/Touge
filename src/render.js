@@ -144,6 +144,7 @@ const GradeShader = {
     uBloom: { value: 0.0 },
     uAberration: { value: 0.55 },
     uStreak: { value: 0.0 },
+    uPan: { value: new THREE.Vector2(0, 0) },
     uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `
@@ -154,7 +155,7 @@ const GradeShader = {
     uniform sampler2D tDiffuse;
     uniform float uTime, uSpeed, uFlash, uGrain, uVignette, uAspect, uSat, uContrast, uVig;
     uniform float uAberration, uStreak, uBloom;
-    uniform vec2 uRes;
+    uniform vec2 uPan, uRes;
     uniform vec3 uShadowTint, uHighTint, uLift;
     varying vec2 vUv;
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -166,17 +167,18 @@ const GradeShader = {
 
       vec2 ca = c * (uAberration * 0.0034) * (0.25 + r * r * 3.0);
 
-      float blur = uSpeed * smoothstep(0.22, 0.72, r) * 0.028;
+      float blur = uSpeed * (0.035 + 0.08 * smoothstep(0.14, 0.74, r));
+      vec2 flow = c * blur + uPan;
       vec3 col = vec3(0.0);
-      if (blur > 0.0004) {
+      if (dot(flow, flow) > 2.5e-7) {
         float tot = 0.0;
-        for (int i = 0; i < 6; i++) {
-          float t = float(i) / 5.0;
-          float w = 1.0 - 0.55 * t;
-          vec2 o = uv - c * blur * t;
-          col.r += texture2D(tDiffuse, o + ca + c * blur * t * 0.02).r * w;
+        for (int i = 0; i < 11; i++) {
+          float t = float(i) / 10.0 - 0.5;
+          float w = 1.0 - 1.1 * abs(t);
+          vec2 o = clamp(uv - flow * t, vec2(0.001), vec2(0.999));
+          col.r += texture2D(tDiffuse, clamp(o + ca, vec2(0.001), vec2(0.999))).r * w;
           col.g += texture2D(tDiffuse, o).g * w;
-          col.b += texture2D(tDiffuse, o - ca - c * blur * t * 0.02).b * w;
+          col.b += texture2D(tDiffuse, clamp(o - ca, vec2(0.001), vec2(0.999))).b * w;
           tot += w;
         }
         col /= tot;

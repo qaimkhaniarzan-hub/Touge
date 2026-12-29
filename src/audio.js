@@ -79,7 +79,7 @@ export class GameAudio {
     const ctx = this.ctx;
     if (this.engineLoading || this.engineNode || !ctx.audioWorklet || !ctx.audioWorklet.addModule) return;
     this.engineLoading = true;
-    ctx.audioWorklet.addModule('assets/audio/engine-worklet.js').then(() => {
+    ctx.audioWorklet.addModule('assets/audio/engine-worklet.js?v=2').then(() => {
       const cfg = this.engineParams(4);
       const node = new AudioWorkletNode(ctx, 'engine-sound-processor', {
         numberOfInputs: 0, numberOfOutputs: 4, outputChannelCount: [1, 1, 1, 1],
