@@ -82,18 +82,26 @@ export class GameAudio {
     ctx.audioWorklet.addModule('assets/audio/engine-worklet.js').then(() => {
       const cfg = this.engineParams(4);
       const node = new AudioWorkletNode(ctx, 'engine-sound-processor', {
-        numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [1, 1, 1],
+        numberOfInputs: 0, numberOfOutputs: 4, outputChannelCount: [1, 1, 1, 1],
         processorOptions: { ...cfg, cylinders: cfg.cylinderCount },
       });
-      const gi = ctx.createGain(); gi.gain.value = 0.032;
-      const gb = ctx.createGain(); gb.gain.value = 0.052;
-      const go = ctx.createGain(); go.gain.value = 0.058;
+      const gi = ctx.createGain(); gi.gain.value = 0.02;
+      const gb = ctx.createGain(); gb.gain.value = 0.042;
+      const go = ctx.createGain(); go.gain.value = 0.04;
+      const gr = ctx.createGain(); gr.gain.value = 0.105;
       const out = ctx.createGain(); out.gain.value = 1.0;
-      node.connect(gi, 0); node.connect(gb, 1); node.connect(go, 2);
-      gi.connect(out); gb.connect(out); go.connect(out);
+      const inLp = ctx.createBiquadFilter(); inLp.type = 'lowpass'; inLp.frequency.value = 4800; inLp.Q.value = 0.6;
+      const raspHp = ctx.createBiquadFilter(); raspHp.type = 'highpass'; raspHp.frequency.value = 55; raspHp.Q.value = 0.7;
+      const raspPk = ctx.createBiquadFilter(); raspPk.type = 'peaking'; raspPk.frequency.value = 520; raspPk.Q.value = 0.7; raspPk.gain.value = 4.5;
+      const raspLp = ctx.createBiquadFilter(); raspLp.type = 'lowpass'; raspLp.frequency.value = 4600; raspLp.Q.value = 0.6;
+      node.connect(gi, 0); node.connect(gb, 1); node.connect(go, 2); node.connect(gr, 3);
+      gi.connect(inLp); inLp.connect(out);
+      gb.connect(out);
+      go.connect(out);
+      gr.connect(raspHp); raspHp.connect(raspPk); raspPk.connect(raspLp); raspLp.connect(out);
       out.connect(this.synthBus);
       this.engineNode = node; this.engineOut = out;
-      this.engineGains = { intake: gi, block: gb, outlet: go };
+      this.engineGains = { intake: gi, block: gb, outlet: go, rasp: gr };
       this.engineRpmParam = node.parameters.get('rpm');
       this.engineThrottleParam = node.parameters.get('throttle');
       if (this.engineRpmParam) this.engineRpmParam.value = 900;
@@ -168,8 +176,8 @@ export class GameAudio {
       }
       if (this.engineRpmParam) this.engineRpmParam.setTargetAtTime(rpm, t, 0.03);
       if (this.engineThrottleParam) this.engineThrottleParam.setTargetAtTime(thr, t, 0.03);
-      if (this.engineOut) this.engineOut.gain.setTargetAtTime((s.reverse ? 0.75 : 1) * (0.6 + thr * 0.2 + (rpm / 8600) * 0.2), t, 0.05);
-      if (this.engineGains) this.engineGains.outlet.gain.setTargetAtTime(cyl === 6 ? 0.038 : 0.058, t, 0.05);
+      if (this.engineOut) this.engineOut.gain.setTargetAtTime((s.reverse ? 0.75 : 1) * (0.72 + thr * 0.18 + (rpm / 8600) * 0.16), t, 0.05);
+      if (this.engineGains) this.engineGains.outlet.gain.setTargetAtTime(cyl === 6 ? 0.03 : 0.04, t, 0.05);
     }
 
     const scr = clamp(slip, 0, 1.25);

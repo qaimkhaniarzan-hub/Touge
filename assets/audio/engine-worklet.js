@@ -55,7 +55,7 @@ class Cylinder {
     this.cylinderWaveguide.reflectionFactorRight = this.exhaustOpenReflectionFactor * this.exhaustValve + this.exhaustClosedReflectionFactor * (1.0 - this.exhaustValve);
   }
 
-  update(intakeNoise, straightPipeOutputLeft, x) {
+  update(intakeNoise, straightPipeOutputLeft, x, throttle) {
     this.exhaustValve = this._exhaustValve(x);
     this.intakeValve = this._intakeValve(x);
     this.pistonMotion = this._pistonMotion(x);
@@ -64,7 +64,7 @@ class Cylinder {
     this.updateWaveguidesReflectionValues();
 
     intakeNoise = intakeNoise * this.intakeValve;
-    const currentCylinderAmplitude = this.pistonMotion * 1.5 + this.fuelIgnition * 5.0;
+    const currentCylinderAmplitude = this.pistonMotion * (1.05 + 0.45 * throttle) + this.fuelIgnition * (3.4 + 3.4 * throttle);
 
     this.currentCylinderAmplitude = currentCylinderAmplitude;
     this.exhaustOutputLeft = this.exhaustWaveguide.outputLeft;
@@ -218,6 +218,9 @@ class EngineSoundGenerator extends AudioWorkletProcessor {
     this.sound = null;
     this.intakeSound = null;
     this.outletSound = null;
+    this.raspSound = null;
+    this.raspPhase = 0.0;
+    this.wobble = 0.0;
     this.updateParameters({
       cylinderCount: processorOptions.cylinders,
       intakeWaveguideLength: processorOptions.intakeWaveguideLength,
@@ -289,11 +292,13 @@ class EngineSoundGenerator extends AudioWorkletProcessor {
     if (this.rpm < 25.0) {
       intakeNoise = 0;
     }
+    const thr = this.throttle;
+    intakeNoise *= 0.22 + 0.78 * thr;
 
-    const crankshaftValue = this.crankshaftLowPassFilter.getFilteredValue(0.25 * Math.random());
+    const crankshaftValue = this.crankshaftLowPassFilter.getFilteredValue(0.02 * Math.random());
     for (let i = 0; i < this.cylinders.length; i++) {
       const x = this.currentRevolution + i * (this.cylindersCountInverse + crankshaftValue);
-      this.cylinders[i].update(intakeNoise, this.straightPipe.outputLeft, x % 1);
+      this.cylinders[i].update(intakeNoise, this.straightPipe.outputLeft, x % 1, thr);
       this.sound[index] += this.cylinders[i].cylinderWaveguide.outputLeft;
     }
     this.currentRevolution += this.secondsPerSample * this.rpm / 120.0;
@@ -318,6 +323,31 @@ class EngineSoundGenerator extends AudioWorkletProcessor {
     this.outletSound[index] = this.outlet.outputRight;
 
     this.muffler.update(this.straightPipe.outputRight, this.outlet.outputLeft);
+
+    if (this.raspSound) {
+      if (this.rpm < 25.0) {
+        this.raspSound[index] = 0.0;
+      } else {
+        const cyc = this.currentRevolution + crankshaftValue * 0.25;
+        const w = 6.283185307179586 * cyc * this.cylinders.length;
+        const cw = Math.cos(w), sw = Math.sin(w);
+        let ck = 1.0, sk = 0.0, sum = 0.0, norm = 0.0;
+        const p = 0.82 - 0.18 * thr;
+        const order = this.cylinders.length > 4 ? 14 : 12;
+        for (let k = 1; k <= order; k++) {
+          const nc = ck * cw - sk * sw;
+          sk = sk * cw + ck * sw;
+          ck = nc;
+          const a = Math.pow(k, -p);
+          sum += a * (ck + 0.32 * sk);
+          norm += a;
+        }
+        this.wobble += (Math.random() - 0.5 - this.wobble) * 0.0012;
+        const lope = 1.0 + (0.16 - 0.09 * Math.min(1.0, this.rpm / 6500.0)) * Math.sin(6.283185307179586 * cyc * 2.0 + 0.5) + this.wobble * 0.55;
+        const body = sum / norm * (0.55 + 0.45 * thr) * lope;
+        this.raspSound[index] = Math.tanh(body * 2.1) * 0.78;
+      }
+    }
   }
 
   process(inputList, outputList, parameters) {
@@ -325,6 +355,7 @@ class EngineSoundGenerator extends AudioWorkletProcessor {
     const channelIntake = outputList[0][0];
     const channelEngineBlockVibrations = outputList[1][0];
     const channelOutlet = outputList[2][0];
+    this.raspSound = outputList[3] ? outputList[3][0] : null;
     this.sound = channelEngineBlockVibrations;
     this.intakeSound = channelIntake;
     this.outletSound = channelOutlet;
