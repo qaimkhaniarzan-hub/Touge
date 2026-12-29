@@ -229,26 +229,27 @@ function appendProp(dst, geo, matrix, r, g, b) {
   else for (let i = 0; i < p.count; i++) dst.idx.push(base + i);
 }
 
-const TUFT_REG = [
-  { u0: 0.0, u1: 0.5, v0: 0.75, v1: 1.0 },
-  { u0: 0.5, u1: 1.0, v0: 0.75, v1: 1.0 },
-  { u0: 0.5, u1: 1.0, v0: 0.50, v1: 0.75 },
-  { u0: 0.0, u1: 0.5, v0: 0.25, v1: 0.50 },
-  { u0: 0.5, u1: 1.0, v0: 0.25, v1: 0.50 },
-  { u0: 0.5, u1: 1.0, v0: 0.0, v1: 0.25 },
+const TUFT_CELL = [
+  [0.0, 0.75], [0.5, 0.75],
+  [0.0, 0.50], [0.5, 0.50],
+  [0.0, 0.25], [0.5, 0.25],
+  [0.0, 0.0], [0.5, 0.0],
 ];
+const TUFT_SPECIES = {
+  sakura: [0, 1, 1, 2, 3, 4, 5, 5, 4, 5, 5, 6, 7, 0, 1, 5],
+  fuji: [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6, 7, 0],
+  pine: [0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 6, 0, 1, 2],
+};
+const TUFT_HEIGHT = [0.42, 0.62, 0.86, 0.5, 0.42, 0.45, 0.46, 0.58];
 
-function pushTuftCard(pos, nor, uv, idx, m, w, h, reg, ny) {
-  const base = pos.length / 3;
-  const v = new THREE.Vector3();
-  const corners = [[-w * 0.5, 0, 0], [w * 0.5, 0, 0], [w * 0.5, h, 0], [-w * 0.5, h, 0]];
-  for (let i = 0; i < 4; i++) {
-    v.set(corners[i][0] + (i >= 2 ? w * 0.06 : 0), corners[i][1], corners[i][2]).applyMatrix4(m);
-    pos.push(v.x, v.y, v.z);
-    nor.push(ny.x, ny.y, ny.z);
-  }
-  uv.push(reg.u0, reg.v0, reg.u1, reg.v0, reg.u1, reg.v1, reg.u0, reg.v1);
-  idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+function makeTuftCardGeometry(max) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0]), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0.94, 0.34, 0, 0.94, 0.34, 0, 0.94, 0.34, 0, 0.94, 0.34]), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+  g.setAttribute('aUvOff', new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
 }
 
 function roadSurfaceY(f, d) {
@@ -321,6 +322,7 @@ export class WorldStreamer {
     this._v = new THREE.Vector3();
     this._s = new THREE.Vector3();
     this._e = new THREE.Euler();
+    this._col = new THREE.Color();
     this.lodNearS = 50;
     this.quality = { treeChance: 1, fernChance: 1 };
     this.buildCount = 0; this.buildMs = 0;
@@ -373,6 +375,7 @@ export class WorldStreamer {
     k.farMat.color.copy(k._baseFar).multiplyScalar(fol);
     k.barkMat.color.copy(k._baseBark).multiplyScalar(1 + 0.25 * br);
     k.blossomMat.color.copy(k._baseBlossom);
+    if (id === 'sakura') k.blossomMat.color.setRGB(1.04, 0.89, 0.94);
   }
 
   setMode(id, playerS = START_S) {
@@ -1311,11 +1314,11 @@ export class WorldStreamer {
         mesh.visible = false;
         group.add(mesh); nearOnly.push(mesh);
       };
-      const fernC = this.quality.fernChance * (sakuraMode ? 0.75 : 1);
-      buildVeg(this.assets.fern, Math.round((10 + Math.floor(rng() * 5)) * fernC), [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1.0, 1.0);
-      buildVeg(this.assets.grass, Math.round((18 + Math.floor(rng() * 7)) * fernC), [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, 0.66, 1.0);
+      const fernC = this.quality.fernChance;
+      buildVeg(this.assets.fern, Math.round((sakuraMode ? 16 : 10) + Math.floor(rng() * 5)) * fernC, [0.35, 1.2, 2.4, 3.8, 5.4, 7.2], 0, 1.0, 1.0);
+      buildVeg(this.assets.grass, Math.round((sakuraMode ? 32 : 18) + Math.floor(rng() * 7)) * fernC, [0.15, 0.6, 1.3, 2.2, 3.5, 5.2], 0, sakuraMode ? 0.78 : 0.66, 1.0);
 
-      const nShrub = sakuraMode ? 3 : 7;
+      const nShrub = sakuraMode ? 8 : 7;
       const sList = [];
       for (let i = 0; i < nShrub; i++) {
         const s = c0 + rng() * CHUNK;
@@ -1341,42 +1344,48 @@ export class WorldStreamer {
       }
 
       {
-        const tp = [], tn = [], tuv = [], ti = [];
-        const tmp = new THREE.Matrix4(), rot = new THREE.Matrix4(), nrm = new THREE.Vector3();
-        const regs = (sakuraMode || fujiMode)
-          ? [TUFT_REG[0], TUFT_REG[1], TUFT_REG[2], TUFT_REG[3], TUFT_REG[4], TUFT_REG[4], TUFT_REG[5]]
-          : [TUFT_REG[0], TUFT_REG[1], TUFT_REG[1], TUFT_REG[2], TUFT_REG[2], TUFT_REG[4]];
-        const nT = sakuraMode ? 16 : (fujiMode ? Math.round(9 + rng() * 4) : 7);
-        for (let i = 0; i < nT; i++) {
+        const species = TUFT_SPECIES[mode] || TUFT_SPECIES.pine;
+        const tufts = Math.round((sakuraMode ? 2100 : fujiMode ? 1400 : 1000) * this.quality.fernChance);
+        const max = tufts * 2;
+        const geo = makeTuftCardGeometry(max);
+        const im = new THREE.InstancedMesh(geo, kit.tuftMat, max);
+        const uvOff = geo.attributes.aUvOff.array;
+        let n = 0;
+        for (let i = 0; i < tufts; i++) {
           const s = c0 + rng() * CHUNK;
-          const side = rng() < 0.7 ? upSide(s) : -upSide(s);
-          const t = 0.35 + rng() * rng() * 4.4;
-          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.9);
+          const side = rng() < 0.56 ? upSide(s) : -upSide(s);
+          const t = 0.14 + Math.pow(rng(), 1.55) * (sakuraMode ? 9.2 : 7.4);
+          const d = side > 0 ? BANK_EDGE + t : -(BANK_EDGE + t * 0.93);
           road.frameAt(s, f);
           const g0 = sampleGround(d, f);
-          const gy = g0.y - 0.03;
-          const h = 0.55 + rng() * 0.5;
-          const reg = regs[Math.floor(rng() * regs.length)];
-          const yaw0 = rng() * 6.28;
-          if (g0.dist < 5.3 || groundSlope(g0.x, g0.z) > 0.86) continue;
-          const gx = g0.x, gz = g0.z;
+          if (g0.dist < 5.12 || Math.abs(g0.y - f.y) > 9) continue;
+          const gx = g0.x, gy = g0.y - 0.035, gz = g0.z;
+          const sp = species[Math.floor(rng() * species.length)];
+          const cell = TUFT_CELL[sp];
+          const clump = 0.76 + 0.44 * n2(gx * 0.13 + 5.3, gz * 0.13 + 2.7);
+          const h = (TUFT_HEIGHT[sp] + rng() * 0.42) * clump * (sakuraMode ? 1.14 : fujiMode ? 1.02 : 0.94);
+          const w = h * (1.08 + rng() * 0.46);
+          const yaw = rng() * 6.2832;
+          const lean = (rng() - 0.5) * 0.24;
+          const shade = (0.8 + rng() * 0.3) * (0.9 + 0.18 * clump);
+          const warm = sp >= 4 ? 1.03 : 1.0;
+          this._col.setRGB(shade * warm, shade * (0.97 + rng() * 0.06), shade * (0.90 + rng() * 0.08));
           for (let c = 0; c < 2; c++) {
-            const yaw = yaw0 + c * 1.5708;
-            tmp.makeTranslation(gx, gy, gz);
-            rot.makeRotationY(yaw);
-            tmp.multiply(rot);
-            nrm.set(Math.sin(yaw) * 0.25, 0.92, Math.cos(yaw) * 0.25).normalize();
-            pushTuftCard(tp, tn, tuv, ti, tmp, h * 1.15, h, reg, nrm);
+            this._q.setFromEuler(this._e.set(lean, yaw + c * 1.5708, lean * 0.5, 'YXZ'));
+            this._m.compose(this._v.set(gx, gy, gz), this._q, this._s.set(w, h, 1));
+            im.setMatrixAt(n, this._m);
+            im.setColorAt(n, this._col);
+            uvOff[n * 2] = cell[0];
+            uvOff[n * 2 + 1] = cell[1];
+            n++;
           }
         }
-        const tg = new THREE.BufferGeometry();
-        tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
-        tg.setAttribute('normal', new THREE.Float32BufferAttribute(tn, 3));
-        tg.setAttribute('uv', new THREE.Float32BufferAttribute(tuv, 2));
-        tg.setIndex(ti);
-        const tm = new THREE.Mesh(tg, kit.tuftMat);
-        tm.castShadow = false; tm.receiveShadow = true; tm.name = 'tufts'; tm.visible = false;
-        group.add(tm); nearOnly.push(tm);
+        im.count = n;
+        geo.attributes.aUvOff.needsUpdate = true;
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false; im.name = 'tufts'; im.visible = false;
+        group.add(im); nearOnly.push(im);
       }
     }
     lap('veg');
@@ -1426,7 +1435,7 @@ export class WorldStreamer {
         }
       } else {
 
-        const nUp = Math.round(8 * tc), nVal = Math.round(7 * tc);
+        const nUp = Math.round(13 * tc), nVal = Math.round(11 * tc);
         for (let i = 0; i < nUp; i++) {
           const s = c0 + rng() * CHUNK;
           const t = 6.5 + Math.pow(rng(), 1.3) * 62;
@@ -1459,7 +1468,7 @@ export class WorldStreamer {
           return true;
         };
         if (sakuraMode) {
-          const nUp = Math.round(21 * tc), nVal = Math.round(23 * tc);
+          const nUp = Math.round(26 * tc), nVal = Math.round(29 * tc);
 
           for (let i = 0; i < nUp; i++) {
             const s = c0 + rng() * CHUNK;

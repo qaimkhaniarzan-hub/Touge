@@ -593,17 +593,34 @@ export function createFarBlossomMaterial() {
 export function createTuftMaterial(manager) {
   const map = loadTex(manager, FUJI + 'tufts.webp', true, false);
   const mat = new THREE.MeshStandardMaterial({
-    map, alphaTest: 0.42, side: THREE.DoubleSide,
+    map, alphaTest: 0.38, side: THREE.DoubleSide,
     roughness: 0.92, metalness: 0.0, color: 0xc9d2c2, envMapIntensity: 0.3,
   });
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uTime;
+attribute vec2 aUvOff;`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+#ifdef USE_MAP
+  vMapUv = vMapUv * vec2(0.5, 0.25) + aUvOff;
+#endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  float tWindPh = instanceMatrix[3].x * 0.43 + instanceMatrix[3].z * 0.31;
+  float tWind = (sin(uTime * 1.7 + tWindPh) * 0.085 + sin(uTime * 2.9 + tWindPh * 1.9) * 0.04) * uv.y * uv.y;
+  transformed.x += tWind;
+  transformed.z += tWind * 0.55;
+#endif`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       {
         float l = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.62, 0.86, 0.56), 0.30);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l) * vec3(0.62, 0.86, 0.56), 0.22);
+        diffuseColor.rgb *= 0.92 + 0.16 * uv.y;
       }`);
   };
-  mat.customProgramCacheKey = () => 'touge-tuft-v1';
+  mat.customProgramCacheKey = () => 'touge-tuft-v2';
   return mat;
 }
 
