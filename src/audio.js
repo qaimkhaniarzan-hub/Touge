@@ -6,6 +6,9 @@ export class GameAudio {
     this.volume = 0.62; this.muted = false;
     this.ready = false;
     this.levels = { engine: 0, screech: 0, wind: 0 };
+    this.rain = new Audio('assets/audio/ambient-rain.mp3');
+    this.rain.loop = true; this.rain.preload = 'auto'; this.rain.volume = 0.3;
+    this.brakeBuf = null; this.brakeSrc = null; this.brakeGain = null; this.brakeLoading = false;
   }
 
   ensure() {
@@ -30,32 +33,7 @@ export class GameAudio {
 
       this.synthBus = ctx.createGain(); this.synthBus.gain.value = 1; this.synthBus.connect(master);
 
-      const engIn = ctx.createGain(); engIn.gain.value = 0.55;
-      const shaper = ctx.createWaveShaper();
-      const curve = new Float32Array(1024);
-      for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(x * 2.3) * 0.86; }
-      shaper.curve = curve; shaper.oversample = '2x';
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0.9;
-      const engOut = this.engOut = ctx.createGain(); engOut.gain.value = 0.0001;
-      engIn.connect(shaper); shaper.connect(lp); lp.connect(engOut); engOut.connect(this.synthBus);
-      this.engFilter = lp;
-      this.oscs = [];
-      const mkOsc = (type, mult, gain) => {
-        const o = ctx.createOscillator(); o.type = type; o.frequency.value = 60 * mult;
-        const g = ctx.createGain(); g.gain.value = gain;
-        o.connect(g); g.connect(engIn); o.start();
-        this.oscs.push({ o, mult, g, base: gain });
-        return o;
-      };
-      mkOsc('sawtooth', 1.0, 0.42);
-      mkOsc('square', 0.5, 0.34);
-      mkOsc('sawtooth', 2.0, 0.16);
-      mkOsc('triangle', 0.25, 0.42);
-
-      const exhN = mkNoise(); const exhBp = ctx.createBiquadFilter(); exhBp.type = 'bandpass'; exhBp.frequency.value = 150; exhBp.Q.value = 0.8;
-      const exhG = ctx.createGain(); exhG.gain.value = 0.35;
-      exhN.connect(exhBp); exhBp.connect(exhG); exhG.connect(engIn);
-      this.exhBp = exhBp;
+      this.loadEngine();
 
       const scN = mkNoise(); const scBp = ctx.createBiquadFilter(); scBp.type = 'bandpass'; scBp.frequency.value = 1250; scBp.Q.value = 1.6;
       const scHp = ctx.createBiquadFilter(); scHp.type = 'peaking'; scHp.frequency.value = 2300; scHp.gain.value = 5; scHp.Q.value = 1.2;
@@ -67,45 +45,136 @@ export class GameAudio {
       const wG = this.wG = ctx.createGain(); wG.gain.value = 0.0001;
       wN.connect(wLp); wLp.connect(wG); wG.connect(this.synthBus);
 
-      const rN = mkNoise(); const rHp = ctx.createBiquadFilter(); rHp.type = 'highpass'; rHp.frequency.value = 1800;
-      const rLp = ctx.createBiquadFilter(); rLp.type = 'lowpass'; rLp.frequency.value = 6800;
-      const rG = this.rG = ctx.createGain(); rG.gain.value = 0.05;
-      rN.connect(rHp); rHp.connect(rLp); rLp.connect(rG); rG.connect(this.synthBus);
-
       const sN = mkNoise(); const sBp = ctx.createBiquadFilter(); sBp.type = 'bandpass'; sBp.frequency.value = 950; sBp.Q.value = 0.6;
       const sG = this.sG = ctx.createGain(); sG.gain.value = 0.0001;
       sN.connect(sBp); sBp.connect(sG); sG.connect(this.synthBus);
 
+      this.loadBrake();
       this.ready = true;
       return true;
     } catch (e) { console.warn('audio init failed', e); return false; }
+  }
+
+  engineParams(cylinders) {
+    return {
+      cylinderCount: cylinders,
+      intakeWaveguideLength: 100,
+      exhaustWaveguideLength: 100,
+      extractorWaveguideLength: 100,
+      intakeOpenReflectionFactor: 0.01,
+      intakeClosedReflectionFactor: 0.95,
+      exhaustOpenReflectionFactor: 0.01,
+      exhaustClosedReflectionFactor: 0.95,
+      ignitionTime: 0.016,
+      straightPipeWaveguideLength: 128,
+      straightPipeReflectionFactor: 0.01,
+      mufflerElementsLength: [10, 15, 20, 25],
+      action: 0.1,
+      outletWaveguideLength: 5,
+      outletReflectionFactor: 0.01,
+    };
+  }
+
+  loadEngine() {
+    const ctx = this.ctx;
+    if (this.engineLoading || this.engineNode || !ctx.audioWorklet || !ctx.audioWorklet.addModule) return;
+    this.engineLoading = true;
+    ctx.audioWorklet.addModule('assets/audio/engine-worklet.js').then(() => {
+      const cfg = this.engineParams(4);
+      const node = new AudioWorkletNode(ctx, 'engine-sound-processor', {
+        numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [1, 1, 1],
+        processorOptions: { ...cfg, cylinders: cfg.cylinderCount },
+      });
+      const gi = ctx.createGain(); gi.gain.value = 0.025;
+      const gb = ctx.createGain(); gb.gain.value = 0.04;
+      const go = ctx.createGain(); go.gain.value = 0.045;
+      const out = ctx.createGain(); out.gain.value = 1.0;
+      node.connect(gi, 0); node.connect(gb, 1); node.connect(go, 2);
+      gi.connect(out); gb.connect(out); go.connect(out);
+      out.connect(this.synthBus);
+      this.engineNode = node; this.engineOut = out;
+      this.engineGains = { intake: gi, block: gb, outlet: go };
+      this.engineRpmParam = node.parameters.get('rpm');
+      this.engineThrottleParam = node.parameters.get('throttle');
+      if (this.engineRpmParam) this.engineRpmParam.value = 900;
+      if (this.engineThrottleParam) this.engineThrottleParam.value = 0;
+      this.engineCyl = 4;
+      this.engineLoading = false;
+    }).catch(() => { this.engineLoading = false; });
+  }
+
+  loadBrake() {
+    if (this.brakeLoading || this.brakeBuf) return;
+    this.brakeLoading = true;
+    const ctx = this.ctx;
+    fetch('assets/audio/brake-squeal.mp3').then((r) => r.arrayBuffer()).then((ab) => ctx.decodeAudioData(ab)).then((buf) => {
+      const sr = buf.sampleRate;
+      const len = Math.min(buf.length, Math.floor(sr * 0.5));
+      const fade = Math.min(Math.floor(sr * 0.035), Math.max(0, buf.length - len));
+      const out = ctx.createBuffer(buf.numberOfChannels, len, sr);
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const src = buf.getChannelData(c), dst = out.getChannelData(c);
+        for (let i = 0; i < len; i++) {
+          if (i < fade) { const t = i / fade; dst[i] = src[len + i] * (1 - t) + src[i] * t; }
+          else dst[i] = src[i];
+        }
+      }
+      this.brakeBuf = out;
+      this.ensureBrake();
+    }).catch(() => {});
+  }
+
+  ensureBrake() {
+    if (this.brakeSrc || !this.brakeBuf || !this.ctx) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brakeBuf; src.loop = true;
+    const g = this.ctx.createGain(); g.gain.value = 0.0001;
+    src.connect(g); g.connect(this.synthBus);
+    src.start();
+    this.brakeSrc = src; this.brakeGain = g;
+  }
+
+  syncRain() {
+    const r = this.rain;
+    if (!r) return;
+    if (this.started && !this.muted) {
+      if (r.paused) { const p = r.play(); if (p && p.catch) p.catch(() => {}); }
+    } else if (!r.paused) r.pause();
   }
 
   start() {
     if (!this.ensure()) return;
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     this.started = true;
+    this.syncRain();
   }
 
   setMuted(m) {
     this.muted = !!m;
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    if (this.muted && this.brakeGain) this.brakeGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.03);
+    this.syncRain();
   }
 
   update(s, dt) {
     if (!this.ready || !this.started || this.ctx.state !== 'running') return;
+    this.ensureBrake();
     const t = this.ctx.currentTime;
     const rpm = clamp(s.rpm || 900, 700, 8600);
     const thr = clamp(s.throttle || 0, 0, 1);
     const speed = clamp(s.speed || 0, 0, 80);
     const slip = clamp(s.slip || 0, 0, 1.4);
-    const f = rpm / 30;
-    const wob = 1 + Math.sin(t * 7.0) * 0.004;
-    for (const o of this.oscs) o.o.frequency.setTargetAtTime(f * o.mult * wob, t, 0.035);
-    const engGain = 0.055 + thr * 0.085 + (rpm / 8200) * 0.06 + Math.min(0.05, slip * 0.05);
-    this.engOut.gain.setTargetAtTime(engGain * (s.reverse ? 0.8 : 1), t, 0.045);
-    this.engFilter.frequency.setTargetAtTime(420 + rpm * 0.36 + thr * 1500 + slip * 600, t, 0.05);
-    this.exhBp.frequency.setTargetAtTime(120 + rpm * 0.045, t, 0.06);
+    if (this.engineNode) {
+      const cyl = s.car === 'r34' ? 6 : 4;
+      if (this.engineCyl !== cyl) {
+        this.engineCyl = cyl;
+        this.engineNode.port.postMessage(this.engineParams(cyl));
+      }
+      if (this.engineRpmParam) this.engineRpmParam.setTargetAtTime(rpm, t, 0.03);
+      if (this.engineThrottleParam) this.engineThrottleParam.setTargetAtTime(thr, t, 0.03);
+      if (this.engineOut) this.engineOut.gain.setTargetAtTime((s.reverse ? 0.75 : 1) * (0.6 + thr * 0.2 + (rpm / 8600) * 0.2), t, 0.05);
+      if (this.engineGains) this.engineGains.outlet.gain.setTargetAtTime(cyl === 6 ? 0.03 : 0.045, t, 0.05);
+    }
 
     const scr = clamp(slip, 0, 1.25);
     this.scG.gain.setTargetAtTime(scr * 0.16 * (0.7 + 0.3 * Math.sin(t * 31.0) * 0.2 + 0.15), t, 0.05);
@@ -113,6 +182,11 @@ export class GameAudio {
 
     this.wG.gain.setTargetAtTime(clamp(speed / 42, 0, 1.2) * 0.11, t, 0.08);
     this.sG.gain.setTargetAtTime(clamp(speed / 30, 0, 1.1) * 0.075 + scr * 0.04, t, 0.06);
-    this.levels = { engine: engGain, screech: scr, wind: speed };
+    if (this.brakeGain) {
+      const brk = s.reverse ? 0 : clamp(s.brake || 0, 0, 1);
+      const amt = brk * clamp(speed / 1.5, 0, 1);
+      this.brakeGain.gain.setTargetAtTime(amt > 0.02 ? 0.0001 + amt * 0.22 : 0.0001, t, amt > 0.02 ? 0.025 : 0.05);
+    }
+    this.levels = { engine: this.engineOut ? +this.engineOut.gain.value.toFixed(2) : 0, screech: scr, wind: speed };
   }
 }

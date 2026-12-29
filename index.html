@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#0b0f11">
 <link rel="icon" type="image/x-icon" href="assets/touge.ico">
 <link rel="apple-touch-icon" href="assets/touge-logo.jpeg">
+<link rel="preload" href="./assets/touge/sky/kloofendal_misty_morning_puresky_4k.hdr" as="fetch" crossorigin>
+<link rel="preload" href="./assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb" as="fetch" crossorigin>
+<link rel="modulepreload" href="./dist/app.js?v=140">
 <meta name="description" content="FUJI TOUGE — cinematic mountain-pass drifting">
 <meta property="og:title" content="FUJI // TOUGE">
 <meta property="og:image" content="assets/touge-logo.jpeg">
@@ -39,6 +42,11 @@
   --font-d: "Barlow Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", "Segoe UI", sans-serif;
   --font-b: "Barlow", "Bahnschrift", "Segoe UI", sans-serif;
   --font-jp: "Matcha Style", "Yu Mincho", "MS Mincho", serif;
+  --jag-cta: polygon(0 26%, 2% 6%, 4% 18%, 7% 0, 30% 0, 32.5% 10%, 35% 0, 65% 0, 67.5% 9%, 70% 0, 93% 0, 96% 16%, 98% 4%, 100% 24%, 100% 74%, 98% 94%, 96% 82%, 93% 100%, 70% 100%, 67.5% 90%, 65% 100%, 35% 100%, 32.5% 91%, 30% 100%, 7% 100%, 4% 84%, 2% 96%, 0 78%);
+  --jag-tag: polygon(0 30%, 2% 8%, 5% 20%, 8% 2%, 30% 2%, 33% 12%, 36% 2%, 64% 2%, 67% 11%, 70% 2%, 92% 2%, 95% 18%, 98% 6%, 100% 28%, 100% 72%, 98% 94%, 95% 82%, 92% 98%, 70% 98%, 67% 88%, 64% 98%, 36% 98%, 33% 89%, 30% 98%, 8% 98%, 5% 82%, 2% 94%, 0 72%);
+  --jag-tile: polygon(0 20%, 6% 0, 32% 0, 35% 10%, 38% 0, 94% 0, 100% 20%, 100% 80%, 94% 100%, 62% 100%, 59% 90%, 56% 100%, 6% 100%, 0 80%);
+  --jag-chip: polygon(0 28%, 12% 0, 88% 0, 100% 28%, 94% 100%, 6% 100%);
+  --jag-mini: polygon(0 24%, 14% 0, 100% 0, 100% 76%, 86% 100%, 0 100%);
 }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f11; }
@@ -75,56 +83,61 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 .brand-mark { width: 42px; height: 42px; display: block; object-fit: cover; border: 1px solid rgba(242, 240, 234, 0.24); border-radius: 3px; box-shadow: 0 5px 24px rgba(0, 0, 0, 0.35); }
 .brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
 
+.jag { position: relative; isolation: isolate; border: 0; border-radius: 0; background: var(--jline, var(--paper-30)); clip-path: var(--jshape, var(--jag-tag)); transition: transform 0.16s ease, color 0.16s ease; }
+.jag::before { content: ""; position: absolute; inset: 1.5px; z-index: -1; background: var(--jfill, rgba(9, 12, 13, 0.86)); clip-path: inherit; }
+
 .primary-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 26px;
-  height: 56px; padding: 0 20px 0 22px; cursor: pointer; border: 0; border-radius: 2px;
-  background: var(--amber); color: var(--ink);
-  transition: background 0.2s ease, transform 0.2s ease, color 0.2s ease;
+  height: 56px; padding: 0 22px 0 24px; cursor: pointer; --jshape: var(--jag-cta);
+  --jline: var(--ink); --jfill: var(--amber); color: var(--ink);
+  transition: transform 0.16s ease, color 0.16s ease;
 }
-.primary-btn:hover { background: var(--paper); transform: translateY(-1px); }
-.primary-btn:active { transform: translateY(0); }
+.primary-btn:hover { --jfill: var(--paper); --jline: var(--amber); transform: translateY(-1px) rotate(-0.5deg); }
+.primary-btn:active { transform: translateY(1px) rotate(0deg); }
 .primary-btn .btn-k { font: 800 italic 21px/1 var(--font-d); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-.primary-btn .btn-arrow { font: 700 22px/1 var(--font-d); transition: transform 0.2s ease; }
+.primary-btn .btn-arrow { font: 700 22px/1 var(--font-d); color: var(--red); transition: transform 0.2s ease; }
 .primary-btn:hover .btn-arrow { transform: translateX(4px); }
 
 .ghost-btn {
   display: inline-flex; align-items: center; gap: 9px;
-  height: 56px; padding: 0 18px; cursor: pointer; text-align: left;
-  border: 1px solid var(--paper-30); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
-  transition: border-color 0.2s, background 0.2s, color 0.2s;
+  height: 56px; padding: 0 20px 0 22px; cursor: pointer; text-align: left; --jshape: var(--jag-tag);
+  --jline: var(--ink); --jfill: var(--paper); color: var(--ink);
 }
 .ghost-btn span { font: 700 14px/1 var(--font-d); letter-spacing: 0.16em; text-transform: uppercase; }
-.ghost-btn:hover { border-color: var(--amber); color: var(--amber); background: rgba(9, 12, 13, 0.66); }
+.ghost-btn:hover { --jfill: var(--amber); --jline: var(--ink); color: var(--ink); transform: translateY(-1px) rotate(0.4deg); }
+.ghost-btn:active { transform: translateY(1px); }
 
 .quiet-btn {
-  padding: 10px 15px; cursor: pointer; border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.35);
-  font: 600 10.5px/1 var(--font-b); letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper-72);
-  transition: border-color 0.2s, color 0.2s, background 0.2s;
+  --jshape: var(--jag-tag); --jline: var(--ink); --jfill: var(--paper);
+  padding: 11px 17px; cursor: pointer; font: 600 10.5px/1 var(--font-b); letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink);
 }
-.quiet-btn:hover { border-color: var(--amber); color: var(--amber); background: rgba(9, 12, 13, 0.55); }
-.quiet-btn.danger:hover { border-color: var(--red); color: var(--red-hot); }
+.quiet-btn:hover { --jfill: var(--amber); --jline: var(--ink); color: var(--ink); transform: translateY(-1px) rotate(-0.4deg); }
+.quiet-btn:active { transform: translateY(1px); }
+.quiet-btn.danger { --jline: var(--ink); --jfill: var(--red); color: var(--paper); }
+.quiet-btn.danger:hover { --jfill: var(--red-hot); --jline: var(--ink); color: var(--paper); }
 
-.mode-select { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.mode-select { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; width: 100%; }
 .mode-btn {
   position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-  padding: 10px 12px 11px 14px; min-height: 58px; cursor: pointer; text-align: left; overflow: hidden;
-  border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper);
-  transition: border-color 0.2s, background 0.2s;
+  padding: 11px 13px 12px 15px; min-height: 58px; cursor: pointer; text-align: left; overflow: hidden;
+  --jshape: var(--jag-tile); --jline: var(--ink); --jfill: #ded8c8; color: var(--ink);
 }
-.mode-btn .mode-num { font: 700 italic 11px/1 var(--font-d); letter-spacing: 0.1em; color: var(--paper-52); }
+.mode-btn .mode-num { font: 700 italic 11px/1 var(--font-d); letter-spacing: 0.1em; color: var(--red); }
 .mode-btn .mode-name { font: 700 15px/1.05 var(--font-d); letter-spacing: 0.08em; text-transform: uppercase; }
-.mode-btn:hover { border-color: rgba(242, 240, 234, 0.42); background: rgba(12, 16, 17, 0.64); }
-.mode-btn.is-active { border-color: var(--amber); background: rgba(9, 12, 13, 0.72); box-shadow: inset 3px 0 0 var(--amber); }
-.mode-btn.is-active .mode-num { color: var(--amber); }
+.mode-btn:hover { --jfill: var(--paper); transform: translateY(-1px); }
+.mode-btn.is-active, .mode-btn.is-active:hover { --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
+.mode-btn.is-active .mode-num { color: rgba(11, 13, 14, 0.72); }
 
-.quality-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 16px; }
+.quality-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: -4px 0 16px; }
 .quality-label { margin-right: 4px; font: 600 9px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); }
-.q-chip { padding: 7px 11px; border: 1px solid var(--line); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper-72); font: 700 10px/1 var(--font-d); letter-spacing: 0.14em; cursor: pointer; transition: border-color 0.2s, background 0.2s, color 0.2s; }
-.q-chip:hover { border-color: rgba(242, 240, 234, 0.42); color: var(--paper); }
-.q-chip.on { border-color: var(--amber); background: rgba(9, 12, 13, 0.72); color: var(--amber); }
-.auto-quality-toggle { min-height: 28px; margin-left: auto; padding: 6px 9px; border: 1px solid rgba(242, 240, 234, 0.2); border-radius: 2px; background: rgba(9, 12, 13, 0.5); color: var(--paper-72); font: 700 9px/1 var(--font-d); letter-spacing: 0.12em; white-space: nowrap; cursor: pointer; transition: border-color 0.2s, color 0.2s, background 0.2s; }
-.auto-quality-toggle:hover, .auto-quality-toggle[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
-.auto-quality-toggle.off { border-color: rgba(242, 240, 234, 0.2); color: var(--paper-52); }
+.q-chip { --jshape: var(--jag-chip); --jline: var(--ink); --jfill: #ded8c8; padding: 8px 13px; cursor: pointer; font: 700 10px/1 var(--font-d); letter-spacing: 0.14em; color: var(--ink); }
+.q-chip:hover { --jfill: var(--paper); transform: translateY(-1px); }
+.q-chip.on, .q-chip.on:hover { --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
+.auto-quality-toggle { --jshape: var(--jag-chip); --jline: var(--ink); --jfill: var(--amber); min-height: 28px; margin-left: auto; padding: 7px 12px; cursor: pointer; font: 700 9px/1 var(--font-d); letter-spacing: 0.12em; white-space: nowrap; color: var(--ink); }
+.auto-quality-toggle:hover { --jline: var(--ink); --jfill: var(--paper); color: var(--ink); transform: translateY(-1px); }
+.auto-quality-toggle.off { --jline: var(--ink); --jfill: var(--red); color: var(--paper); }
+.auto-quality-toggle.off:hover { --jfill: var(--red-hot); --jline: var(--ink); color: var(--paper); }
 .pause-quality { margin: 16px 0 0; }
 
 .loading-screen { position: fixed; inset: 0; z-index: 30; display: block; background: transparent; color: var(--paper); transition: opacity 0.7s ease, visibility 0.7s ease; }
@@ -157,9 +170,12 @@ body:not(.title-mode) .loading-screen { display: none; }
 .start-main .mode-select { margin-bottom: 12px; }
 .start-cta { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
 .start-main .primary-btn { min-width: 270px; }
-.start-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); width: 100%; max-width: 520px; }
+.title-best { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; padding: 0 2px; font: 600 9.5px/1 var(--font-b); letter-spacing: 0.2em; color: var(--paper-52); text-transform: uppercase; }
+.title-best b { font: 800 italic 21px/1 var(--font-d); letter-spacing: 0.03em; color: var(--amber); font-variant-numeric: tabular-nums; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
+.title-best em { font-style: normal; letter-spacing: 0.16em; color: var(--paper-72); }
+.start-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); width: 100%; max-width: 520px; }
 .key-item { display: inline-flex; align-items: center; gap: 7px; font: 600 9.5px/1 var(--font-b); letter-spacing: 0.15em; color: var(--paper-52); text-transform: uppercase; white-space: nowrap; }
-.key-item b { display: inline-block; padding: 4px 6px 3px; border: 1px solid rgba(242, 240, 234, 0.26); border-radius: 2px; background: rgba(9, 12, 13, 0.42); color: var(--paper); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
+.key-item b { display: inline-block; padding: 5px 8px 4px; border: 0; border-radius: 0; background: rgba(9, 12, 13, 0.8); color: var(--amber); clip-path: var(--jag-mini); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
 
 #hud { --u: clamp(7.5px, min(1vw, 1.78vh), 26px); position: fixed; inset: 0; z-index: 8; pointer-events: none; opacity: 1; transition: opacity 0.5s ease; }
 #hud.is-hidden { opacity: 0; visibility: hidden; }
@@ -191,6 +207,8 @@ body.is-paused #hud, body.garage-open #hud { opacity: 0 !important; visibility: 
 .run-pts { font-size: calc(var(--u) * 1.55); margin-left: calc(var(--u) * 0.15); }
 .run-bar { height: max(2px, calc(var(--u) * 0.17)); background: rgba(26, 66, 32, 0.55); overflow: hidden; }
 .run-bar i { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: var(--green); }
+.run-best { display: flex; align-items: baseline; justify-content: center; gap: calc(var(--u) * 0.4); font-size: calc(var(--u) * 0.88); font-weight: 600; font-style: normal; letter-spacing: 0.24em; color: rgba(243, 244, 241, 0.68); text-transform: uppercase; }
+.run-best b { font-size: calc(var(--u) * 1.2); font-weight: 700; font-style: italic; letter-spacing: 0.05em; color: var(--amber); font-variant-numeric: tabular-nums; }
 .hud-reset {
   pointer-events: auto; position: absolute; top: calc(var(--u) * 0.55); right: calc(var(--u) * 0.75);
   width: calc(var(--u) * 4.7); height: calc(var(--u) * 4.7); padding: 0; border: 0; border-radius: 50%; background: transparent;
@@ -224,8 +242,8 @@ body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
 .photo-bar { display: flex; align-items: center; gap: 18px; max-width: min(920px, 96vw); padding: 12px 14px; border: 1px solid rgba(242, 240, 234, 0.22); background: rgba(8, 11, 12, 0.78); box-shadow: 0 16px 70px rgba(0, 0, 0, 0.4); color: var(--paper); backdrop-filter: blur(14px); }
 .photo-label { flex: 0 0 auto; color: var(--amber); font: 800 italic 18px/1 var(--font-d); letter-spacing: 0.1em; }
 .photo-help { font: 600 9px/1.5 var(--font-b); letter-spacing: 0.1em; color: var(--paper-72); text-transform: uppercase; }
-.photo-exit { pointer-events: auto; flex: 0 0 auto; border: 1px solid var(--paper-30); background: transparent; padding: 9px 12px; color: var(--paper); cursor: pointer; font: 700 10px/1 var(--font-d); letter-spacing: 0.12em; }
-.photo-exit:hover { border-color: var(--amber); color: var(--amber); }
+.photo-exit { pointer-events: auto; flex: 0 0 auto; --jshape: var(--jag-chip); --jline: var(--ink); --jfill: var(--amber); padding: 11px 16px; color: var(--ink); cursor: pointer; font: 700 10px/1 var(--font-d); letter-spacing: 0.12em; }
+.photo-exit:hover { --jline: var(--ink); --jfill: var(--paper); color: var(--ink); transform: translateY(-1px); }
 
 .results-screen { z-index: 16; display: grid; place-items: center; background: rgba(6, 9, 10, 0.72); }
 .results-card { width: min(500px, 88vw); padding: 28px 30px 26px; background: var(--paper); color: var(--ink); border-top: 5px solid var(--red); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6); }
@@ -237,10 +255,10 @@ body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
 .result-cell strong.gold { color: var(--red); }
 .result-cell strong small { font: 600 10px var(--font-b); font-style: normal; letter-spacing: 0.1em; color: rgba(11, 13, 14, 0.5); }
 .results-actions { display: flex; gap: 8px; margin-top: 18px; }
-.results-actions .primary-btn { flex: 1; min-width: 0; background: var(--ink); color: var(--paper); height: 52px; }
-.results-actions .primary-btn:hover { background: var(--red); color: var(--paper); }
-.results-card .quiet-btn { color: var(--ink); border-color: var(--line-ink); background: transparent; height: 52px; }
-.results-card .quiet-btn:hover { border-color: var(--ink); color: var(--ink); background: rgba(11, 13, 14, 0.05); }
+.results-actions .primary-btn { flex: 1; min-width: 0; height: 52px; --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
+.results-actions .primary-btn:hover { --jline: var(--ink); --jfill: var(--paper); color: var(--ink); }
+.results-card .quiet-btn { --jline: var(--ink); --jfill: #e4ddcf; color: var(--ink); height: 52px; }
+.results-card .quiet-btn:hover { --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
 
 .garage-panel {
   position: fixed; z-index: 22; top: 0; right: 0; bottom: 0; width: min(404px, 94vw);
@@ -255,9 +273,9 @@ body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
 .garage-panel.open { transform: translateX(0); visibility: visible; transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
 .garage-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
 .garage-head h2 { margin: 0; font: 800 italic 46px/0.84 var(--font-d); letter-spacing: -0.01em; text-transform: uppercase; }
-.close-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0 5px 10px; border: 0; background: transparent; cursor: pointer; font: 600 10px/1 var(--font-b); letter-spacing: 0.18em; color: rgba(11, 13, 14, 0.56); transition: color 0.2s; }
-.close-btn span { font-size: 15px; line-height: 1; }
-.close-btn:hover { color: var(--red); }
+.close-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; cursor: pointer; --jshape: var(--jag-mini); --jline: var(--ink); --jfill: var(--ink); font: 600 9px/1 var(--font-b); letter-spacing: 0.18em; color: var(--paper); }
+.close-btn span { font-size: 13px; line-height: 1; }
+.close-btn:hover { --jline: var(--ink); --jfill: var(--red); color: var(--paper); transform: translateY(-1px); }
 .garage-section { padding: 15px 0 14px; border-bottom: 1px solid var(--line-ink); }
 .garage-section:last-child { border-bottom: 0; padding-bottom: 4px; }
 .garage-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 700 12px/1 var(--font-d); letter-spacing: 0.2em; color: rgba(11, 13, 14, 0.55); text-transform: uppercase; }
@@ -266,15 +284,15 @@ body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
 .spec-year { font: 800 italic 34px/0.85 var(--font-d); letter-spacing: -0.01em; color: var(--red); }
 .garage-section #specName { margin: 4px 0 0; font: 800 26px/0.95 var(--font-d); letter-spacing: 0.015em; color: var(--ink); text-transform: uppercase; }
 .car-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 13px 0 10px; }
-.car-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 12px 9px 14px; cursor: pointer; text-align: left; overflow: hidden; border: 1px solid var(--line-ink); border-radius: 2px; background: rgba(11, 13, 14, 0.03); color: var(--ink); transition: border-color 0.2s, background 0.2s, color 0.2s; }
-.car-card small { font: 600 9px/1.2 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.52); }
+.car-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 11px 13px 11px 17px; cursor: pointer; text-align: left; overflow: hidden; --jshape: var(--jag-tile); --jline: var(--ink); --jfill: #e6e0d2; color: var(--ink); }
+.car-card small { font: 600 9px/1.2 var(--font-b); letter-spacing: 0.15em; color: rgba(11, 13, 14, 0.6); }
 .car-card b { font: 800 italic 30px/0.9 var(--font-d); letter-spacing: 0.01em; }
-.car-card span { font: 600 9px/1.25 var(--font-b); letter-spacing: 0.09em; color: rgba(11, 13, 14, 0.62); text-transform: uppercase; }
-.car-card:hover { border-color: var(--ink); }
-.car-card.on { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-.car-card.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--red); }
-.car-card.on small { color: var(--amber); }
-.car-card.on span { color: rgba(242, 240, 234, 0.72); }
+.car-card span { font: 600 9px/1.25 var(--font-b); letter-spacing: 0.09em; color: rgba(11, 13, 14, 0.66); text-transform: uppercase; }
+.car-card:hover { --jfill: var(--paper); transform: translateY(-1px); }
+.car-card:disabled { opacity: 0.42; cursor: default; transform: none; }
+.car-card.on, .car-card.on:hover { --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
+.car-card.on small { color: rgba(11, 13, 14, 0.74); }
+.car-card.on span { color: rgba(11, 13, 14, 0.86); }
 .spec-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-ink); border-left: 1px solid var(--line-ink); }
 .spec-grid > div { padding: 8px 8px 9px; border-right: 1px solid var(--line-ink); border-bottom: 1px solid var(--line-ink); min-width: 0; }
 .spec-grid small { display: block; margin-bottom: 4px; font: 600 8px/1 var(--font-b); letter-spacing: 0.13em; color: rgba(11, 13, 14, 0.5); white-space: nowrap; }
@@ -291,9 +309,9 @@ body.photo-mode #hud { opacity: 0 !important; visibility: hidden !important; }
 .spec-bar.drift i b { background: var(--red); }
 .spec-bar.weight i b { background: rgba(11, 13, 14, 0.42); }
 .garage-panel .garage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.garage-panel .quiet-btn { flex: 1; min-width: 108px; padding: 10px 12px; color: var(--ink); border-color: var(--line-ink); background: rgba(11, 13, 14, 0.03); }
-.garage-panel .quiet-btn:hover { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-.garage-panel .quiet-btn.on { border-color: var(--ink); background: var(--ink); color: var(--amber); }
+.garage-panel .quiet-btn { flex: 1; min-width: 108px; padding: 11px 13px; --jline: var(--ink); --jfill: var(--amber); color: var(--ink); }
+.garage-panel .quiet-btn:hover { --jline: var(--ink); --jfill: var(--paper); color: var(--ink); }
+.garage-panel .quiet-btn.on { --jline: var(--ink); --jfill: var(--ink); color: var(--amber); }
 
 .studio-caption { position: fixed; z-index: 16; top: clamp(22px, 4vh, 44px); left: clamp(20px, 4vw, 64px); pointer-events: none; color: var(--ink); opacity: 0; visibility: hidden; transform: translateY(10px); transition: opacity 0.5s ease 0.12s, transform 0.5s ease 0.12s, visibility 0s linear 0.62s; }
 body.garage-open .studio-caption { opacity: 1; visibility: visible; transform: none; transition: opacity 0.5s ease 0.12s, transform 0.5s ease 0.12s, visibility 0s linear 0s; }
@@ -373,6 +391,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
   <div class="hud-topcenter">
     <div class="run-stats"><span class="run-star">&#9733;</span><span id="timeHud">00:00:00</span><span id="totalScoreHud">0</span><span class="run-pts">PTS</span></div>
     <div class="run-bar"><i id="runFill"></i></div>
+    <div class="run-best"><span>BEST</span><b id="bestHud">0</b></div>
   </div>
   <button class="hud-reset" id="resetBtn" type="button" aria-label="Reset to checkpoint" title="Reset (R)">
     <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M40 24a16 16 0 1 1-5.6-12.1" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/><path d="M34.6 3.2v11.2H23.4z" fill="currentColor"/></svg>
@@ -384,8 +403,8 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 <div id="photoOverlay" aria-live="polite">
   <div class="photo-bar">
     <span class="photo-label">PHOTO MODE</span>
-    <span class="photo-help">W A S D Move · Q E Height · Hold Shift Faster · Drag to Look · F or Esc Resume</span>
-    <button class="photo-exit" id="photoExitBtn" type="button">RESUME</button>
+    <span class="photo-help">W A S D Move · Q E Height · Hold Shift Faster · Drag to Look · F or Esc Resume · Pad Sticks Move &amp; Look</span>
+    <button class="photo-exit jag" id="photoExitBtn" type="button">RESUME</button>
   </div>
 </div>
 
@@ -408,15 +427,16 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
     <div class="mode-select" id="modeSelect" role="radiogroup" aria-label="Scenery"></div>
     <div class="quality-row" role="group" aria-label="Quality">
       <span class="quality-label">QUALITY</span>
-      <button class="q-chip" type="button" data-q="0">LOW</button>
-      <button class="q-chip" type="button" data-q="1">NORMAL</button>
-      <button class="q-chip" type="button" data-q="2">ULTRA</button>
-      <button class="auto-quality-toggle" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
+      <button class="q-chip jag" type="button" data-q="0">LOW</button>
+      <button class="q-chip jag" type="button" data-q="1">NORMAL</button>
+      <button class="q-chip jag" type="button" data-q="2">ULTRA</button>
+      <button class="auto-quality-toggle jag" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
     </div>
     <div class="start-cta">
-      <button class="primary-btn" id="startBtn" type="button"><span class="btn-k">START DESCENT</span><span class="btn-arrow">&rarr;</span></button>
-      <button class="ghost-btn" id="titleGarageBtn" type="button"><span>GARAGE</span></button>
+      <button class="primary-btn jag" id="startBtn" type="button"><span class="btn-k">START DESCENT</span><span class="btn-arrow">&rarr;</span></button>
+      <button class="ghost-btn jag" id="titleGarageBtn" type="button"><span>GARAGE</span></button>
     </div>
+    <div class="title-best"><span>BEST RUN</span><b id="titleBest">0</b><em>PTS</em></div>
     <div class="start-controls">
       <div class="key-item"><b>W / &uarr;</b>THROTTLE</div>
       <div class="key-item"><b>A D</b>STEER</div>
@@ -425,6 +445,8 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="key-item"><b>C</b>CAMERA</div>
       <div class="key-item"><b>F</b>PHOTO MODE</div>
       <div class="key-item"><b>R</b>RESET</div>
+      <div class="key-item"><b>PAD</b>STICK STEER &middot; RT GAS &middot; LT BRAKE &middot; A HANDBRAKE</div>
+      <div class="key-item"><b>START</b>PAUSE &middot; <b>Y</b>PHOTO &middot; <b>X</b>CAMERA &middot; <b>B</b>BACK</div>
     </div>
   </div>
 </section>
@@ -434,23 +456,23 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
   <div class="pause-panel">
     <h2 class="pause-title">PAUSED</h2>
     <div class="pause-row">
-      <button class="primary-btn" id="pauseResumeBtn" type="button"><span class="btn-k">RESUME</span><span class="btn-arrow">&rarr;</span></button>
-      <button class="ghost-btn" id="pauseGarageBtn" type="button"><span>GARAGE</span></button>
+      <button class="primary-btn jag" id="pauseResumeBtn" type="button"><span class="btn-k">RESUME</span><span class="btn-arrow">&rarr;</span></button>
+      <button class="ghost-btn jag" id="pauseGarageBtn" type="button"><span>GARAGE</span></button>
     </div>
     <div class="pause-modes">
       <div class="mode-select" id="pauseModes" role="radiogroup" aria-label="Scenery"></div>
     </div>
     <div class="quality-row pause-quality" role="group" aria-label="Quality">
       <span class="quality-label">QUALITY</span>
-      <button class="q-chip" type="button" data-q="0">LOW</button>
-      <button class="q-chip" type="button" data-q="1">NORMAL</button>
-      <button class="q-chip" type="button" data-q="2">ULTRA</button>
-      <button class="auto-quality-toggle" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
+      <button class="q-chip jag" type="button" data-q="0">LOW</button>
+      <button class="q-chip jag" type="button" data-q="1">NORMAL</button>
+      <button class="q-chip jag" type="button" data-q="2">ULTRA</button>
+      <button class="auto-quality-toggle jag" type="button" aria-pressed="true">AUTO ON · ULTRA</button>
     </div>
     <div class="pause-actions">
-      <button class="quiet-btn" id="pauseRestartBtn" type="button">RESTART RUN</button>
-      <button class="quiet-btn" id="pauseMuteBtn" type="button">AUDIO ON</button>
-      <button class="quiet-btn danger" id="pauseQuitBtn" type="button">QUIT TO TITLE</button>
+      <button class="quiet-btn jag" id="pauseRestartBtn" type="button">RESTART RUN</button>
+      <button class="quiet-btn jag" id="pauseMuteBtn" type="button">AUDIO ON</button>
+      <button class="quiet-btn jag" id="pauseQuitBtn" type="button">QUIT TO TITLE</button>
     </div>
   </div>
 </section>
@@ -464,7 +486,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="result-cell"><span>RUN TIME</span><strong id="finalTime">00:00.000</strong></div>
       <div class="result-cell"><span>TOP SPEED</span><strong id="finalSpeed">0 <small>KM/H</small></strong></div>
     </div>
-    <div class="results-actions"><button class="primary-btn" id="restartBtn" type="button"><span class="btn-k">RUN AGAIN</span><span class="btn-arrow">&crarr;</span></button><button class="quiet-btn" id="resultsGarageBtn" type="button">GARAGE</button></div>
+    <div class="results-actions"><button class="primary-btn jag" id="restartBtn" type="button"><span class="btn-k">RUN AGAIN</span><span class="btn-arrow">&crarr;</span></button><button class="quiet-btn jag" id="resultsGarageBtn" type="button">GARAGE</button></div>
   </div>
 </section>
 
@@ -475,7 +497,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 <aside class="garage-panel" id="garagePanel" aria-hidden="true">
   <div class="garage-head">
     <h2>GARAGE</h2>
-    <button class="close-btn" id="garageClose" type="button" aria-label="Close garage">CLOSE <span>&times;</span></button>
+    <button class="close-btn jag" id="garageClose" type="button" aria-label="Close garage">CLOSE <span>&times;</span></button>
   </div>
 
   <section class="garage-section">
@@ -484,8 +506,8 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div id="specName">SPRINTER TRUENO AE86</div>
     </div>
     <div class="car-pick" role="group" aria-label="Choose car">
-      <button class="car-card on" id="carAe86Btn" type="button"><small>1985 &middot; RWD</small><b>AE86</b><span>SPRINTER TRUENO</span></button>
-      <button class="car-card" id="carR34Btn" type="button" disabled><small>2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R</span></button>
+      <button class="car-card jag on" id="carAe86Btn" type="button"><small>1985 &middot; RWD</small><b>AE86</b><span>SPRINTER TRUENO</span></button>
+      <button class="car-card jag" id="carR34Btn" type="button" disabled><small>2001 &middot; AWD</small><b>R34</b><span>SKYLINE GT-R</span></button>
     </div>
     <div class="spec-grid">
       <div><small>POWER</small><b><span id="specPower">128</span><i>PS</i></b></div>
@@ -502,7 +524,7 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
       <div class="spec-bar drift"><span>DRIFT</span><i><b id="specBarDrift"></b></i></div>
       <div class="spec-bar weight"><span>WEIGHT</span><i><b id="specBarWeight"></b></i></div>
     </div>
-    <div class="garage-actions"><button class="quiet-btn" id="carFileBtn" type="button">IMPORT RIG</button></div>
+    <div class="garage-actions"><button class="quiet-btn jag" id="carFileBtn" type="button">IMPORT RIG</button></div>
   </section>
 </aside>
 
@@ -510,6 +532,6 @@ body.garage-open #titleBackdrop { opacity: 0 !important; visibility: hidden !imp
 
 <noscript><div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#0b0f11;color:#f2f0ea;font-family:Barlow,sans-serif">This game needs JavaScript enabled.</div></noscript>
 
-<script type="module" src="./dist/app.js?v=139"></script>
+<script type="module" src="./dist/app.js?v=140"></script>
 </body>
 </html>

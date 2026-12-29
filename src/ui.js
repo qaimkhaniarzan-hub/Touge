@@ -11,7 +11,7 @@ export function formatRunTime(t) {
 export class UI {
   constructor() {
     this.el = {};
-    for (const id of ['hud', 'rpmBars', 'gearHud', 'speedHud', 'rpmHud', 'timeHud', 'totalScoreHud', 'runFill', 'resetBtn',
+    for (const id of ['hud', 'rpmBars', 'gearHud', 'speedHud', 'rpmHud', 'timeHud', 'totalScoreHud', 'bestHud', 'titleBest', 'runFill', 'resetBtn',
       'centerMessage', 'centerTitle', 'centerSub', 'toast', 'startScreen', 'resultsScreen', 'loadingScreen', 'loadStatus',
       'startBtn', 'restartBtn', 'garagePanel', 'garageClose',
       'carFileBtn', 'carFileInput',
@@ -35,11 +35,18 @@ export class UI {
       }
     }
     this.N = N;
-    this._last = { rpmLit: -1, gear: '', speed: '', rpm: '', time: '', score: '', runFill: -1 };
+    this._last = { rpmLit: -1, gear: '', speed: '', rpm: '', time: '', score: '', best: '', runFill: -1 };
     this._msgTimer = 0; this._toastTimer = 0;
   }
 
   setLoading(text) { if (this.el.loadStatus) this.el.loadStatus.textContent = text; }
+
+  setBest(best) {
+    const txt = String(Math.max(0, Math.round(best || 0)));
+    if (this.el.bestHud) this.el.bestHud.textContent = txt;
+    if (this.el.titleBest) this.el.titleBest.textContent = txt;
+    this._last.best = txt;
+  }
 
   showHud(on) {
     if (!this.el.hud) return;
@@ -97,6 +104,12 @@ export class UI {
     if (tm !== this._last.time) { this._last.time = tm; this.el.timeHud.textContent = tm; }
     const sc = String(Math.round(s.score));
     if (sc !== this._last.score) { this._last.score = sc; this.el.totalScoreHud.textContent = sc; }
+    const bst = String(Math.round(s.best || 0));
+    if (bst !== this._last.best) {
+      this._last.best = bst;
+      if (this.el.bestHud) this.el.bestHud.textContent = bst;
+      if (this.el.titleBest) this.el.titleBest.textContent = bst;
+    }
     const fill = Math.round(Math.min(1, Math.max(0, s.runFill)) * 100) / 100;
     if (fill !== this._last.runFill) {
       this._last.runFill = fill;

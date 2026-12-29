@@ -573,7 +573,7 @@ function buildModeButtons() {
     for (const id of MODE_ORDER) {
       const m = MODES[id];
       const b = document.createElement('button');
-      b.className = 'mode-btn' + (id === activeMode ? ' is-active' : '');
+      b.className = 'mode-btn jag' + (id === activeMode ? ' is-active' : '');
       b.dataset.mode = id;
       b.type = 'button';
       b.setAttribute('role', 'radio');
@@ -854,6 +854,32 @@ if (skid) skid.clear();
   try { localStorage.setItem('tougeCar', id); } catch (e) {}
 }
 let muted = false;
+const uiSfx = {
+  hover: new Audio('assets/audio/ui-hover.mp3'),
+  click: new Audio('assets/audio/ui-click.mp3'),
+};
+uiSfx.hover.preload = 'auto'; uiSfx.hover.volume = 0.42;
+uiSfx.click.preload = 'auto'; uiSfx.click.volume = 0.55;
+function playUiSfx(kind) {
+  if (muted) return;
+  const a = uiSfx[kind];
+  try {
+    a.currentTime = 0;
+    const p = a.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+}
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch') return;
+  const btn = e.target && e.target.closest ? e.target.closest('.jag') : null;
+  if (!btn || btn.disabled || (e.relatedTarget && btn.contains(e.relatedTarget))) return;
+  playUiSfx('hover');
+});
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('.jag') : null;
+  if (!btn || btn.disabled) return;
+  playUiSfx('click');
+});
 function syncAudioMute() {
 
   const silent = muted || garageOpen || pausedGame || photoMode || state === 'title';
@@ -957,7 +983,6 @@ function handleImpactEvents() {
     smoke.sparkBurst(ev.x, phys.roadY + 0.55, ev.z, nx * 0.7 + fx * 0.3, nz * 0.7 + fz * 0.3, s);
     smoke.burst(ev.x, phys.roadY + 0.3, ev.z, nx, nz, s);
     if (s > 3.2) {
-      if (run.chain > 25) ui.showMessage('CHAIN BROKEN', 'IMPACT', 'crash', 1.5);
       run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
     } else if (s > 1.5 && run.chain > 30) {
       run.chain *= 0.6;
@@ -1318,7 +1343,7 @@ function frame(nowMs) {
     reverse: phys.reverse, throttle: simInput.throttle,
   });
   audio.update({
-    rpm: phys.rpm, throttle: simInput.throttle, speed: phys.speed,
+    rpm: phys.rpm, throttle: simInput.throttle, speed: phys.speed, brake: simInput.brake, car: activeCar,
     slip: Math.abs(t.beta) * 2.4 + Math.max(0, t.wheelSpin) * 0.5 + (t.hand > 0.1 && phys.speed > 2 ? 0.45 : 0),
     reverse: phys.reverse,
   }, dt);
@@ -1441,6 +1466,7 @@ const api = {
   debug: {
     keys,
     get pad() { return padState; },
+    get uiSfx() { return uiSfx; },
     drive(inp) { debugInput = inp; },
     release() { debugInput = null; },
     pause(v) { debugPaused = !!v; },
