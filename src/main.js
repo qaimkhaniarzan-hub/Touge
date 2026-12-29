@@ -28,8 +28,18 @@ window.addEventListener('pointermove', (e) => {
   if (state !== 'title' || garageOpen) return;
   menuPointerTargetX = clamp((e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2, -1, 1);
   menuPointerTargetY = clamp((e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2, -1, 1);
+  const back = document.querySelector('#titleBackdrop .tb-bg');
+  const front = document.querySelector('#titleBackdrop .tb-fg');
+  if (back) back.style.transform = `translate3d(${(-menuPointerTargetX * 9).toFixed(1)}px, ${(-menuPointerTargetY * 7).toFixed(1)}px, 0) scale(1.035)`;
+  if (front) front.style.transform = `translate3d(${(-menuPointerTargetX * 15).toFixed(1)}px, ${(-menuPointerTargetY * 11).toFixed(1)}px, 0) scale(1.05)`;
 });
-window.addEventListener('pointerleave', () => { menuPointerTargetX = 0; menuPointerTargetY = 0; });
+window.addEventListener('pointerleave', () => {
+  menuPointerTargetX = 0; menuPointerTargetY = 0;
+  const back = document.querySelector('#titleBackdrop .tb-bg');
+  const front = document.querySelector('#titleBackdrop .tb-fg');
+  if (back) back.style.transform = 'translate3d(0, 0, 0) scale(1.035)';
+  if (front) front.style.transform = 'translate3d(0, 0, 0) scale(1.05)';
+});
 stageEl.addEventListener('pointerdown', (e) => {
   if (!photoMode || e.button !== 0) return;
   photoLookDragging = true;
@@ -239,6 +249,7 @@ async function boot() {
     cars.r34 = asset;
     scene.add(asset.root);
     asset.root.visible = activeCar === 'r34';
+    if (stage.reflection && stage.reflection.hide) stage.reflection.hide.push(asset.root);
     if (stage.probe && stage.probe.hide) stage.probe.hide.push(asset.root);
     if (stage.probe && stage.probe.ready) applyProbeToCars(stage.probe.texture);
     const r34Button = document.getElementById('carR34Btn');
@@ -370,6 +381,8 @@ function applyProbeToCars(tex) {
 function setupReflections() {
   const R = stage.reflection;
   R.enabled = true;
+  R.hide = [cars.ae86.root];
+  if (cars.r34) R.hide.push(cars.r34.root);
   R.onHide = (on) => {
     world.setReflectionPass(on);
     weather.group.visible = !on;
@@ -508,7 +521,7 @@ function setPaused(on) {
   if (on) ui.toast('PAUSED', false, 0.9);
 }
 function togglePhotoMode(on = !photoMode) {
-  if (!ready || state !== 'playing' || garageOpen) return;
+  if (!ready || state !== 'playing' || garageOpen || (pausedGame && on)) return;
   on = !!on;
   if (photoMode === on) return;
   photoMode = on;
@@ -608,7 +621,7 @@ window.addEventListener('keydown', (e) => {
     if (state === 'playing') { setPaused(true); return; }
     return;
   }
-  if (e.code === 'KeyF' && state === 'playing' && !garageOpen) { togglePhotoMode(); return; }
+  if (e.code === 'KeyF' && state === 'playing' && !garageOpen && !pausedGame) { togglePhotoMode(); return; }
   if (photoMode) return;
   if (e.code === 'KeyP') {
     if (garageOpen || state !== 'playing') return;
@@ -1078,7 +1091,7 @@ function frame(nowMs) {
   smoke.floorY = phys.roadY + 0.03;
   smoke.update(paused ? 0 : dt);
   updatePhotoCamera(dt);
-  updateCamera(photoMode ? dt : (paused ? 0.0001 : dt));
+  updateCamera(photoMode ? 0 : (paused ? 0.0001 : dt));
   weather.update(paused ? 0 : dt, stage.camera, world.road, phys.s);
   world.updateBackdrop(stage.camera);
   stage.updateShadow({ x: phys.x, y: phys.roadY, z: phys.z });
@@ -1174,6 +1187,7 @@ const api = {
   start: startRun,
   restart: restartRun,
   reset: resetToCheckpoint,
+  photoMode: togglePhotoMode,
   newRun: (seed) => newRun(seed),
   teleport(s, d = 0, headingOffset = 0, speed = 0) {
     if (!ready) return;
@@ -1237,7 +1251,7 @@ const api = {
         chunks: world.chunks.size, queue: world.queue.length, qLevel, preset: qualityPreset, presetName: PRESET_NAMES[qualityPreset], tier: effTier(), pixelRatio: stage.pixelRatio,
         tiles: world.tiles ? world.tiles.size : 0, farQ: world._farQueue ? world._farQueue.length : 0,
         buildMs: Math.round(world.buildMs), tileMs: Math.round(world._tileMs || 0), builds: world.buildCount,
-        state, paused: garageOpen || pausedGame || debugPaused, pauseMenu: pausedGame, garage: garageOpen,
+        state, paused: garageOpen || pausedGame || debugPaused || photoMode, photoMode, pauseMenu: pausedGame, garage: garageOpen,
         car: activeCar, mode: activeMode, camShift: !!camShift,
         trail: trail ? +(trail.gain * trail.carGain).toFixed(2) : 0,
         trailPts: trail ? trail.pts[0].length : 0, trailI: trail ? +trail.intensity.toFixed(2) : 0,
