@@ -982,6 +982,7 @@ function handleImpactEvents() {
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     smoke.sparkBurst(ev.x, phys.roadY + 0.55, ev.z, nx * 0.7 + fx * 0.3, nz * 0.7 + fz * 0.3, s);
     smoke.burst(ev.x, phys.roadY + 0.3, ev.z, nx, nz, s);
+    ui.showMessage('U HIT THE WALL!!!', '', 'crash', 1.6);
     if (s > 3.2) {
       run.chain = 0; run.chainTimer = 0; run.combo = 0; run.wasDrifting = false;
     } else if (s > 1.5 && run.chain > 30) {

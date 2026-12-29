@@ -42,11 +42,11 @@
   --font-d: "Barlow Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", "Segoe UI", sans-serif;
   --font-b: "Barlow", "Bahnschrift", "Segoe UI", sans-serif;
   --font-jp: "Matcha Style", "Yu Mincho", "MS Mincho", serif;
-  --jag-cta: polygon(0 26%, 2% 6%, 4% 18%, 7% 0, 30% 0, 32.5% 10%, 35% 0, 65% 0, 67.5% 9%, 70% 0, 93% 0, 96% 16%, 98% 4%, 100% 24%, 100% 74%, 98% 94%, 96% 82%, 93% 100%, 70% 100%, 67.5% 90%, 65% 100%, 35% 100%, 32.5% 91%, 30% 100%, 7% 100%, 4% 84%, 2% 96%, 0 78%);
-  --jag-tag: polygon(0 30%, 2% 8%, 5% 20%, 8% 2%, 30% 2%, 33% 12%, 36% 2%, 64% 2%, 67% 11%, 70% 2%, 92% 2%, 95% 18%, 98% 6%, 100% 28%, 100% 72%, 98% 94%, 95% 82%, 92% 98%, 70% 98%, 67% 88%, 64% 98%, 36% 98%, 33% 89%, 30% 98%, 8% 98%, 5% 82%, 2% 94%, 0 72%);
-  --jag-tile: polygon(0 20%, 6% 0, 32% 0, 35% 10%, 38% 0, 94% 0, 100% 20%, 100% 80%, 94% 100%, 62% 100%, 59% 90%, 56% 100%, 6% 100%, 0 80%);
-  --jag-chip: polygon(0 28%, 12% 0, 88% 0, 100% 28%, 94% 100%, 6% 100%);
-  --jag-mini: polygon(0 24%, 14% 0, 100% 0, 100% 76%, 86% 100%, 0 100%);
+  --jag-cta: 18px;
+  --jag-tag: 16px;
+  --jag-tile: 14px;
+  --jag-chip: 10px;
+  --jag-mini: 7px;
 }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f11; }
@@ -83,8 +83,8 @@ body.title-mode.hero-live #titleBackdrop { opacity: 0; visibility: hidden; }
 .brand-mark { width: 42px; height: 42px; display: block; object-fit: cover; border: 1px solid rgba(242, 240, 234, 0.24); border-radius: 3px; box-shadow: 0 5px 24px rgba(0, 0, 0, 0.35); }
 .brand-copy b { display: block; font: 700 14px/1 var(--font-d); letter-spacing: 0.18em; text-transform: uppercase; color: var(--paper); }
 
-.jag { position: relative; isolation: isolate; border: 0; border-radius: 0; background: var(--jline, var(--paper-30)); clip-path: var(--jshape, var(--jag-tag)); transition: transform 0.16s ease, color 0.16s ease; }
-.jag::before { content: ""; position: absolute; inset: 1.5px; z-index: -1; background: var(--jfill, rgba(9, 12, 13, 0.86)); clip-path: inherit; }
+.jag { position: relative; isolation: isolate; border: 0; border-radius: var(--jshape, var(--jag-tag)); corner-shape: squircle; background: var(--jline, var(--paper-30)); transition: transform 0.16s ease, color 0.16s ease; }
+.jag::before { content: ""; position: absolute; inset: 1.5px; z-index: -1; background: var(--jfill, rgba(9, 12, 13, 0.86)); border-radius: calc(var(--jshape, var(--jag-tag)) - 1.5px); corner-shape: squircle; }
 
 .primary-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 26px;
@@ -175,7 +175,7 @@ body:not(.title-mode) .loading-screen { display: none; }
 .title-best em { font-style: normal; letter-spacing: 0.16em; color: var(--paper-72); }
 .start-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); width: 100%; max-width: 520px; }
 .key-item { display: inline-flex; align-items: center; gap: 7px; font: 600 9.5px/1 var(--font-b); letter-spacing: 0.15em; color: var(--paper-52); text-transform: uppercase; white-space: nowrap; }
-.key-item b { display: inline-block; padding: 5px 8px 4px; border: 0; border-radius: 0; background: rgba(9, 12, 13, 0.8); color: var(--amber); clip-path: var(--jag-mini); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
+.key-item b { display: inline-block; padding: 5px 8px 4px; border: 0; border-radius: var(--jag-mini); corner-shape: squircle; background: rgba(9, 12, 13, 0.8); color: var(--amber); font: 600 9.5px/1 var(--font-b); letter-spacing: 0.07em; }
 
 #hud { --u: clamp(7.5px, min(1vw, 1.78vh), 26px); position: fixed; inset: 0; z-index: 8; pointer-events: none; opacity: 1; transition: opacity 0.5s ease; }
 #hud.is-hidden { opacity: 0; visibility: hidden; }
