@@ -7,7 +7,7 @@ export class GameAudio {
     this.ready = false;
     this.levels = { engine: 0, screech: 0, wind: 0 };
     this.rain = new Audio('assets/audio/ambient-rain.mp3');
-    this.rain.loop = true; this.rain.preload = 'auto'; this.rain.volume = 0.3;
+    this.rain.loop = true; this.rain.preload = 'none'; this.rain.volume = 0.3;
     this.brakeGain = null; this.brakeNodes = null;
   }
 

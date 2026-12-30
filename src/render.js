@@ -167,8 +167,9 @@ const GradeShader = {
 
       vec2 ca = c * (uAberration * 0.0034) * (0.25 + r * r * 3.0);
 
-      float blur = uSpeed * (0.035 + 0.08 * smoothstep(0.14, 0.74, r));
-      vec2 flow = c * blur + uPan;
+      float side = smoothstep(0.22, 0.62, r);
+      float blur = uSpeed * (0.003 + 0.17 * side);
+      vec2 flow = c * blur + uPan * (0.10 + 0.90 * side);
       vec3 col = vec3(0.0);
       if (dot(flow, flow) > 2.5e-7) {
         float tot = 0.0;

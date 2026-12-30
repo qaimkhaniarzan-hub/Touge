@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-export const TEX = 'assets/touge/textures/';
-export const FUJI = 'assets/touge/fuji/';
-export const MODELS = 'assets/touge/models_opt/';
-export const CAR_URL = 'assets/touge/1985_toyota_sprinter_trueno_ae86_project_d.glb';
-export const SKY_URL = 'assets/touge/sky/kloofendal_misty_morning_puresky_4k.hdr';
+export const TEX = 'assets/touge/min/textures/';
+export const FUJI = 'assets/touge/min/fuji/';
+export const MODELS = 'assets/touge/min/models_opt/';
+export const CAR_URL = 'assets/touge/min/models_opt/1985_toyota_sprinter_trueno_ae86_project_d.glb';
+export const SKY_URL = 'assets/touge/min/sky/kloofendal_misty_morning_puresky_1k.hdr';
 
 export const NOISE_GLSL = `
 vec2 hash22(vec2 p){ p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453123); }
@@ -62,9 +62,9 @@ function loadTex(manager, url, srgb = false, repeat = true, aniso = 8) {
 }
 
 export function createRoadMaterial(manager) {
-  const map = loadTex(manager, TEX + 'asphalt_03_Diffuse_2k.jpg', true);
-  const nor = loadTex(manager, TEX + 'asphalt_03_nor_gl_2k.jpg', false);
-  const arm = loadTex(manager, TEX + 'asphalt_03_arm_2k.jpg', false);
+  const map = loadTex(manager, TEX + 'asphalt_03_Diffuse_2k.webp', true);
+  const nor = loadTex(manager, TEX + 'asphalt_03_nor_gl_2k.webp', false);
+  const arm = loadTex(manager, TEX + 'asphalt_03_arm_2k.webp', false);
 
   const patches = loadTex(manager, FUJI + 'patches.webp', true);
   patches.anisotropy = 4;
@@ -282,13 +282,13 @@ ${NOISE_GLSL}`)
 }
 
 export function createTerrainMaterial(manager) {
-  const map = loadTex(manager, TEX + 'grass_ground_Diffuse_2k.jpg', true);
-  const nor = loadTex(manager, TEX + 'grass_ground_nor_gl_2k.jpg', false);
-  const arm = loadTex(manager, TEX + 'grass_ground_arm_2k.jpg', false);
-  const rockMap = loadTex(manager, TEX + 'mossy_rock_Diffuse_2k.jpg', true);
-  const rockNor = loadTex(manager, TEX + 'mossy_rock_nor_gl_2k.jpg', false);
-  const rockArm = loadTex(manager, TEX + 'mossy_rock_arm_2k.jpg', false);
-  const floorMap = loadTex(manager, TEX + 'forest_floor_Diffuse_2k.jpg', true);
+  const map = loadTex(manager, TEX + 'grass_ground_Diffuse_2k.webp', true);
+  const nor = loadTex(manager, TEX + 'grass_ground_nor_gl_2k.webp', false);
+  const arm = loadTex(manager, TEX + 'grass_ground_arm_2k.webp', false);
+  const rockMap = loadTex(manager, TEX + 'mossy_rock_Diffuse_2k.webp', true);
+  const rockNor = loadTex(manager, TEX + 'mossy_rock_nor_gl_2k.webp', false);
+  const rockArm = loadTex(manager, TEX + 'mossy_rock_arm_2k.webp', false);
+  const floorMap = loadTex(manager, TEX + 'forest_floor_Diffuse_2k.webp', true);
 
   const turf = loadTex(manager, FUJI + 'turf.webp', true);
   const duff = loadTex(manager, FUJI + 'duff.webp', true);
@@ -505,9 +505,9 @@ export function createMetalMaterial(manager) {
 
 export function createFoliageMaterial(manager) {
   const dir = TEX + 'foliage/';
-  const map = loadTex(manager, dir + 'fir_tree_01_twig_diff_2k.jpg', true, false);
-  const nor = loadTex(manager, dir + 'fir_tree_01_twig_nor_gl_2k.jpg', false, false);
-  const alpha = loadTex(manager, dir + 'fir_tree_01_twig_alpha_2k.jpg', false, false);
+  const map = loadTex(manager, dir + 'fir_tree_01_twig_diff_2k.webp', true, false);
+  const nor = loadTex(manager, dir + 'fir_tree_01_twig_nor_gl_2k.webp', false, false);
+  const alpha = loadTex(manager, dir + 'fir_tree_01_twig_alpha_2k.webp', false, false);
   const mat = new THREE.MeshStandardMaterial({
     map, normalMap: nor, alphaMap: alpha, alphaTest: 0.42, side: THREE.DoubleSide,
     roughness: 0.9, metalness: 0.0, color: 0x8da58e, envMapIntensity: 0.36,
@@ -536,8 +536,8 @@ export function createFoliageMaterial(manager) {
 
 export function createBarkMaterial(manager) {
   const dir = TEX + 'foliage/';
-  const map = loadTex(manager, dir + 'fir_tree_01_bark_diff_2k.jpg', true);
-  const nor = loadTex(manager, dir + 'fir_tree_01_bark_nor_gl_2k.jpg', false);
+  const map = loadTex(manager, dir + 'fir_tree_01_bark_diff_2k.webp', true);
+  const nor = loadTex(manager, dir + 'fir_tree_01_bark_nor_gl_2k.webp', false);
   const mat = new THREE.MeshStandardMaterial({
     map, normalMap: nor, roughness: 0.9, metalness: 0.0, color: 0x746a5f, envMapIntensity: 0.4,
   });
@@ -626,7 +626,7 @@ attribute vec2 aUvOff;`)
 
 export function createFarConiferMaterial(manager) {
   const dir = TEX + 'foliage/';
-  const map = loadTex(manager, dir + 'fir_tree_01_twig_diff_2k.jpg', true, false);
+  const map = loadTex(manager, dir + 'fir_tree_01_twig_diff_2k.webp', true, false);
   const mat = new THREE.MeshStandardMaterial({
     map, roughness: 0.95, metalness: 0.0, color: 0x4c6153, envMapIntensity: 0.3,
     vertexColors: true, side: THREE.DoubleSide,

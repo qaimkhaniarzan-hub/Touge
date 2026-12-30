@@ -1273,7 +1273,7 @@ function updateCamera(dt) {
   if (Math.abs(cam.fov - cs.fov) > 0.008) { cam.fov = cs.fov; cam.updateProjectionMatrix(); }
 
   const gu = stage.grade.uniforms;
-  gu.uSpeed.value = clamp((speed - 12) / 42, 0, 1) * 0.8;
+  gu.uSpeed.value = photoMode ? 0 : clamp((speed - 12) / 42, 0, 1) * 0.8;
   gu.uTime.value = tt;
   if (dt > 0.0005 && !photoMode && !wasSnap) {
     cam.updateMatrixWorld();

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { getGlowTexture, makeHeadlightBeam, aimBeam } from './car.js';
 
-const BASE = './assets/touge/r34/';
+const BASE = './assets/touge/min/r34/';
 const WHEEL_RADIUS = 0.3266;
 
 function glowSprite(color, size, opacity) {
