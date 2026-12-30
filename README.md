@@ -74,5 +74,5 @@ Ae86 - Sketchfab
 
 ## AI usage:
 Disclaimer! Ai was used for this project. Since I am very new to gamedev, AI helped with syntax and managing the repository, which is why it added credits for iteself in readmes before.
-The three.js wiring was done by ai and the wiring to the engine synthesizer
-i did actually spend all the tracked time on the project.
+The three.js wiring was done by ai, the motion blur, the garage setting, the high score counter, and the wiring to the engine synthesizer
+i did actually spend all the tracked time on the project tho
